@@ -86,7 +86,7 @@ public sealed partial class WallStage
         var b = bmp.Bounds;
         var dev = ds.Device;
         float scale = pw / 1920f;
-        double k = Math.Max(pw / b.Width, ph * 0.66 / b.Height);
+        double k = Math.Max(pw / b.Width, ph * 0.9 / b.Height);   // 11-29：再放大，模糊区压到卡片后面（卡片上沿约 0.6 屏高）
         float hw = (float)(b.Width * k), hh = (float)(b.Height * k), hx = (pw - hw) / 2;
         var heroRect = new Windows.Foundation.Rect(hx, 0, hw, hh);
         if (hh >= ph * 0.98f)
@@ -106,7 +106,7 @@ public sealed partial class WallStage
             using var s2 = tiny.CreateDrawingSession();
             s2.DrawImage(pre, new Windows.Foundation.Rect(0, 0, 16, 1), new Windows.Foundation.Rect(0, 0, 256, 32), 1, CanvasImageInterpolation.HighQualityCubic);
         }
-        float fieldTop = hh * 0.5f;
+        float fieldTop = hh * 0.62f;
         using (var field = new CanvasCommandList(dev))
         {
             using (var s = field.CreateDrawingSession())
@@ -119,7 +119,7 @@ public sealed partial class WallStage
         using var hero = new CanvasCommandList(dev);
         using (var s = hero.CreateDrawingSession()) s.DrawImage(bmp, heroRect, b, 1, CanvasImageInterpolation.HighQualityCubic);
         using (var blurred = new GaussianBlurEffect { Source = hero, BlurAmount = 34 * scale, BorderMode = EffectBorderMode.Hard, Optimization = EffectOptimization.Quality })
-        using (var m = RwFadeMask(dev, pw, hh, hh * 0.45f, hh))
+        using (var m = RwFadeMask(dev, pw, hh, hh * 0.66f, hh))
         using (var masked = new AlphaMaskEffect { Source = blurred, AlphaMask = m })
             ds.DrawImage(masked);
         // 往下压暗（盖在色场和模糊层上，清晰横幅不受影响）
@@ -130,10 +130,10 @@ public sealed partial class WallStage
             new CanvasGradientStop { Position = 0.6f, Color = Windows.UI.Color.FromArgb(60, 0, 0, 0) },
             new CanvasGradientStop { Position = 1f, Color = Windows.UI.Color.FromArgb(104, 0, 0, 0) },
         };
-        using (var dim = new CanvasLinearGradientBrush(ds, stops) { StartPoint = new Vector2(0, hh * 0.6f), EndPoint = new Vector2(0, ph) })
-            ds.FillRectangle(0, hh * 0.6f, pw, ph - hh * 0.6f, dim);
+        using (var dim = new CanvasLinearGradientBrush(ds, stops) { StartPoint = new Vector2(0, hh * 0.72f), EndPoint = new Vector2(0, ph) })
+            ds.FillRectangle(0, hh * 0.72f, pw, ph - hh * 0.72f, dim);
         // ③ 清晰横幅：50 % → 92 % 渐隐
-        using (var m = RwFadeMask(dev, pw, hh, hh * 0.5f, hh * 0.92f))
+        using (var m = RwFadeMask(dev, pw, hh, hh * 0.7f, hh * 0.97f))
         using (var masked = new AlphaMaskEffect { Source = hero, AlphaMask = m })
             ds.DrawImage(masked);
     }
