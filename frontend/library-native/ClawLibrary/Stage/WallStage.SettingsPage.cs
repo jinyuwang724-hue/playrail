@@ -658,6 +658,26 @@ public sealed partial class WallStage
             _stRows.Add(new PerfRow { Title = "选择壁纸…", Value = b.Wallpaper.Length > 0 ? Path.GetFileName(b.Wallpaper) : "", Press = () => _ = PickWallpaper(setBg) });
     }
 
+    private async Task PickCocoonBg()
+    {
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker
+            {
+                ViewMode = Windows.Storage.Pickers.PickerViewMode.Thumbnail,
+                SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.PicturesLibrary,
+            };
+            foreach (var ext in new[] { ".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".mp4", ".webm", ".mkv", ".mov" }) picker.FileTypeFilter.Add(ext);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(_window));
+            var file = await picker.PickSingleFileAsync();
+            if (file == null) return;
+            SaveUi(_prefs with { CocoonBg = 2, CocoonBgPath = file.Path });
+            RwBgChanged();
+            Repaint();
+        }
+        catch (Exception ex) { Log.Warn($"pick cocoon bg: {ex.Message}"); }
+    }
+
     private async Task PickWallpaper(Action<BackgroundSettings> setBg)
     {
         try
@@ -697,6 +717,14 @@ public sealed partial class WallStage
             case UiTheme.Cocoon:
             {
                 _stRows.Add(StToggle("暗色模式", _prefs.CocoonDark, SetCocoonDark, false));
+                // 11-28 jinyu：首页背景三选一；桌面壁纸兼容 Wallpaper Engine（视频壁纸直接播），自定义可以是图片或视频
+                _stRows.Add(StPick("背景", new[] { "游戏封面", "桌面壁纸", "自定义" }, _prefs.CocoonBg, i =>
+                {
+                    if (i == 2 && !File.Exists(_prefs.CocoonBgPath)) { _ = PickCocoonBg(); return; }
+                    SaveUi(_prefs with { CocoonBg = i }); RwBgChanged(); Repaint();
+                }, 1));
+                if (_prefs.CocoonBg == 2)
+                    _stRows.Add(new PerfRow { Title = "选择图片或视频", Value = Path.GetFileName(_prefs.CocoonBgPath), Sub = true, Press = () => _ = PickCocoonBg() });
                 // 11-28 jinyu：一排颜色珠就是预设，「自定义」单独一个容器；不写说明文字
                 _stRows.Add(new PerfRow { Section = true, Title = "主题色" });
                 var swatchNames = CocoonPalette.Presets.Select(p => p.Name).ToArray();

@@ -99,6 +99,51 @@ public sealed partial class WallStage
         Log.Info("recdarkfade done");
     }
 
+    /// <summary>首页背景（--state=recbg）：临时切到「游戏封面」录首页，焦点右移两格（不按 A）录换背景的过程；--bgvideo=文件 再试自定义视频；最后恢复原设置。帧存 recg-*。</summary>
+    internal async Task RecBgAsync()
+    {
+        await Task.Delay(2500);
+        string dir = Path.Combine(App.CacheDir, "rec");
+        var saved = _prefs;
+        async Task Still(string name)
+        {
+            await Task.Delay(500);
+            var r = new FrameRecorder { Full = true };
+            if (!r.Start(HostWindow)) return;
+            await Task.Delay(200);
+            Log.Info($"recbg {name}: {await r.StopAndSaveAsync(Path.Combine(dir, "bg-" + name), System.Diagnostics.Stopwatch.GetTimestamp())} frames");
+        }
+        async Task Rec(string name, Action act, int ms)
+        {
+            var r = new FrameRecorder();
+            if (!r.Start(HostWindow)) { act(); await Task.Delay(ms); return; }
+            long m = System.Diagnostics.Stopwatch.GetTimestamp();
+            await Task.Delay(100); act(); await Task.Delay(ms);
+            Log.Info($"recbg {name}: {await r.StopAndSaveAsync(Path.Combine(dir, "bg-" + name), m)} frames");
+        }
+        try
+        {
+            if (_cs?.Page is not { Style: HomeStyle.Row } p) throw new InvalidOperationException("not row home");
+            SaveUi(_prefs with { CocoonBg = 0 }); RwBgChanged(); await Task.Delay(1800);
+            await Still("cover");
+            await Rec("follow", () => { Move(Direction.Right); }, 1400);
+            Move(Direction.Right); await Task.Delay(1500);
+            await Still("cover2");
+            if (Program.Args.FirstOrDefault(a => a.StartsWith("--bgvideo="))?[10..] is { } vid && File.Exists(vid))
+            {
+                SaveUi(_prefs with { CocoonBg = 2, CocoonBgPath = vid }); RwBgChanged(); await Task.Delay(3500);
+                await Still("video");
+                await Task.Delay(1000);
+                await Still("video2");
+            }
+            Move(Direction.Left); await Task.Delay(200); Move(Direction.Left); await Task.Delay(300);
+        }
+        catch (Exception ex) { Log.Error("recbg", ex); }
+        SaveUi(saved); RwBgChanged();
+        await Task.Delay(800);
+        Log.Info("recbg done");
+    }
+
     /// <summary>暗色组件静帧（--state=recdarkmenu）：首页 Y 菜单、编辑页、编辑页里的下拉；只在确认焦点在「编辑」上时才按 A（第 0 行是启动），全程不改设置。帧存 recdmenu-*。</summary>
     internal async Task RecDarkMenuAsync()
     {

@@ -615,6 +615,7 @@ public sealed partial class WallStage
         var g = CsSpotItem();
         if (g == null) return;
         _csSpot = g.Id;
+        if (_cs?.Page is { Style: HomeStyle.Row } bgp) RwBgFollow(bgp);   // 背景选「游戏封面」时跟着焦点换
         _ccGameId = g.Id;
         _ccGameArt = g.Art is { } k && k.Has('p') ? k.File('p') : null;
     }

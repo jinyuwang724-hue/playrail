@@ -149,6 +149,7 @@ public sealed partial class WallStage
     {
         if (page.Rw is not { } rw || rw.Disposed || rw.StatusBusy) return;
         if (_cs == null || (_cs.Page != page && !_cs.Leaving.Contains(page))) { rw.Tick?.Stop(); return; }
+        RwVideoPause(!(_windowActive && !_ccOpen && page.Tab == 0 && _cs.Page == page));   // 视频背景：看不到就停
         rw.StatusBusy = true;
         _ = Task.Run(() =>
         {
@@ -189,7 +190,19 @@ public sealed partial class WallStage
         var rw = page.Rw!;
         var w = _rwWall[mode];
         rw.Sharp = w.Sharp; rw.Soft = w.Soft; rw.WallSurf = w.Surf;
-        rw.Wall.Brush = G.C.CreateSurfaceBrush(w.Surf);
+        var brush = G.C.CreateSurfaceBrush(w.Surf);
+        if (!entry && !Reduced && rw.Wall.Brush is CompositionSurfaceBrush { Surface: not null } && rw.Wall.Parent is ContainerVisual host)
+        {
+            // 换背景（游戏封面跟着焦点、外观里换了背景）：新背景盖在旧的上面淡入，淡完再换到底层
+            var fade = G.Sprite(brush, relative: false);
+            fade.Size = rw.Wall.Size;
+            host.Children.InsertAbove(fade, rw.Wall);
+            fade.Opacity = 0;
+            fade.StartAnimation("Opacity", CsS(1, 360, Bezier.EaseOut));
+            var wall = rw.Wall;
+            After(380, () => { try { wall.Brush = brush; host.Children.Remove(fade); fade.Dispose(); } catch (ObjectDisposedException) { } });
+        }
+        else rw.Wall.Brush = brush;
         try { if (!rw.Disposed) RwPaintPanels(page); } catch (Exception ex) { Log.Error("row panels", ex); }
         CsBgReady(page, entry);
     }
@@ -216,38 +229,48 @@ public sealed partial class WallStage
         _rwWall[1] = (sharp, soft, surf);
     }
 
+    private int _rwBgGen;
+
     private void RwLoadWallpaper(CsPage page, bool entry)
     {
         var rw = page.Rw!;
         int mode = page.Tab == 0 ? 0 : 1;
-        string? path = RwWallpaperPath();
+        var src = RwBgSource(page);
+        string? path = src.Path;
         var dev = G.Device;
         float R = CsRaster;
         rw.Raster = R;
-        string key = $"{path}|{(path != null ? File.GetLastWriteTimeUtc(path).Ticks : 0)}|{R}";
-        if (key != _rwWallKey && _rwWall.Count > 0)
-        {
-            // 换了壁纸 / 缩放：旧的像素等离场页面淡完再释放
-            var old = _rwWall.Values.ToList();
-            _rwWall.Clear();
-            After(3000, () => { foreach (var o in old) { o.Sharp.Dispose(); o.Soft.Dispose(); o.Surf.Dispose(); } });
-        }
+        string key = RwBgKey(src);
+        int gen = ++_rwBgGen;
+        if (!src.Video) RwVideoClose();
         if (key == _rwWallKey && _rwWall.ContainsKey(0))
         {
             _dq.TryEnqueue(() =>
             {
                 if (rw.Disposed) return;
-                try { if (!_rwWall.ContainsKey(mode)) RwDeriveDim(); RwApplyWall(page, entry, mode); }
+                try
+                {
+                    if (!_rwWall.ContainsKey(mode)) RwDeriveDim();
+                    RwApplyWall(page, entry, mode);
+                    if (src.Video && mode == 0 && _rwVideo is { } v) RwVideoAttach(page, v);
+                }
                 catch (Exception ex) { Log.Error("row wallpaper", ex); CsBgReady(page, entry); }
             });
             return;
         }
+        var video = src.Video && path != null ? RwVideoOpen(path) : null;
         _ = Task.Run(async () =>
         {
             CanvasBitmap? bmp = null;
             try
             {
-                if (path != null)
+                if (video != null)
+                {
+                    // 视频：等第一帧（最多 4 秒），磨砂玻璃和网格页的压暗版都用它
+                    var first = await Task.WhenAny(video.First.Task, Task.Delay(4000));
+                    if (first == video.First.Task) bmp = video.First.Task.Result;
+                }
+                else if (path != null)
                 {
                     // 读进内存再解码：壁纸文件可能正被资源管理器占着
                     using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -262,33 +285,42 @@ public sealed partial class WallStage
             {
                 try
                 {
-                    if (rw.Disposed) { bmp?.Dispose(); return; }
-                    if (!_rwWall.ContainsKey(0))
+                    if (rw.Disposed || gen != _rwBgGen) { bmp?.Dispose(); return; }   // 已经有更新的请求（翻得快）
+                    if (_rwWall.Count > 0)
                     {
-                        int pw = (int)Math.Ceiling(CsW * R), ph = (int)Math.Ceiling(CsH * R);
-                        var sharp = new CanvasRenderTarget(dev, pw, ph, 96);
-                        var soft = new CanvasRenderTarget(dev, pw, ph, 96);
-                        using (var ds = sharp.CreateDrawingSession())
+                        // 换了背景 / 缩放：旧的像素等淡完再释放
+                        var old = _rwWall.Values.ToList();
+                        _rwWall.Clear();
+                        After(3000, () => { foreach (var o in old) { o.Sharp.Dispose(); o.Soft.Dispose(); o.Surf.Dispose(); } });
+                    }
+                    int pw = (int)Math.Ceiling(CsW * R), ph = (int)Math.Ceiling(CsH * R);
+                    var sharp = new CanvasRenderTarget(dev, pw, ph, 96);
+                    var soft = new CanvasRenderTarget(dev, pw, ph, 96);
+                    using (var ds = sharp.CreateDrawingSession())
+                    {
+                        ds.Clear(Gfx.Rgba(0x1b, 0x1b, 0x22));
+                        if (bmp != null)
                         {
-                            ds.Clear(Gfx.Rgba(0x1b, 0x1b, 0x22));
-                            if (bmp != null)
+                            if (src.Cover) RwDrawCoverBg(ds, bmp, pw, ph);
+                            else
                             {
                                 double cover = Math.Max(pw / bmp.Bounds.Width, ph / bmp.Bounds.Height);
                                 var dest = new Windows.Foundation.Rect((pw - bmp.Bounds.Width * cover) / 2, (ph - bmp.Bounds.Height * cover) / 2, bmp.Bounds.Width * cover, bmp.Bounds.Height * cover);
                                 ds.DrawImage(bmp, dest, bmp.Bounds, 1, CanvasImageInterpolation.HighQualityCubic);
                             }
                         }
-                        using (var ds = soft.CreateDrawingSession())
-                        using (var blur = new GaussianBlurEffect { Source = sharp, BlurAmount = 3 * RwDp * R, BorderMode = EffectBorderMode.Hard, Optimization = EffectOptimization.Quality })
-                            ds.DrawImage(blur);
-                        var surf = G.Surface(pw, ph);
-                        using (var ds = CanvasComposition.CreateDrawingSession(surf)) ds.DrawImage(sharp);
-                        _rwWall[0] = (sharp, soft, surf);
-                        _rwWallKey = key;
                     }
+                    using (var ds = soft.CreateDrawingSession())
+                    using (var blur = new GaussianBlurEffect { Source = sharp, BlurAmount = 3 * RwDp * R, BorderMode = EffectBorderMode.Hard, Optimization = EffectOptimization.Quality })
+                        ds.DrawImage(blur);
+                    var surf = G.Surface(pw, ph);
+                    using (var ds = CanvasComposition.CreateDrawingSession(surf)) ds.DrawImage(sharp);
+                    _rwWall[0] = (sharp, soft, surf);
+                    _rwWallKey = key;
                     bmp?.Dispose();
                     if (!_rwWall.ContainsKey(mode)) RwDeriveDim();
                     RwApplyWall(page, entry, mode);
+                    if (video != null && mode == 0 && !video.Disposed) RwVideoAttach(page, video);
                 }
                 catch (Exception ex) { Log.Error("row wallpaper paint", ex); CsBgReady(page, entry); }
             });
@@ -319,7 +351,27 @@ public sealed partial class WallStage
         float dx = MathF.Round(clockW - RwClockW0);
         var panelR = (X: 1496 - dx, Y: 23f, W: 386 + dx, H: 112f, R: 36f, Kind: 0);
         RwPanel(rw, ref rw.LSurf, rw.PanelL, RwPanelL, R, ds => RwDrawLeft(ds, rw));
-        RwPanel(rw, ref rw.RSurf, rw.PanelR, panelR, R, ds => RwDrawRight(ds, rw, -dx, clock, ampm));
+        // 背景暗（深色壁纸、游戏横幅、视频）时磨砂也是暗的：时间改白字，不然看不清
+        Color? ink = !CocoonPalette.Dark && RwPanelLum(rw, panelR.X, panelR.Y, panelR.W, panelR.H, R) < 0.42f ? Color.FromArgb(255, 0xF2, 0xF3, 0xF6) : null;
+        RwPanel(rw, ref rw.RSurf, rw.PanelR, panelR, R, ds => RwDrawRight(ds, rw, -dx, clock, ampm, ink));
+    }
+
+    /// <summary>面板那块背景（模糊后）的平均亮度，算上磨砂往中灰拉的那 20 %。</summary>
+    private static float RwPanelLum(RwChrome rw, float x, float y, float w, float h, float R)
+    {
+        try
+        {
+            if (rw.Soft == null) return 1;
+            int x0 = Math.Max(0, (int)(x * R)), y0 = Math.Max(0, (int)(y * R));
+            int pw = Math.Min((int)rw.Soft.SizeInPixels.Width - x0, (int)(w * R)), ph = Math.Min((int)rw.Soft.SizeInPixels.Height - y0, (int)(h * R));
+            if (pw <= 0 || ph <= 0) return 1;
+            var px = rw.Soft.GetPixelBytes(x0, y0, pw, ph);
+            double sum = 0; int n = 0;
+            for (int i = 0; i < px.Length; i += 4 * 16) { sum += (0.114 * px[i] + 0.587 * px[i + 1] + 0.299 * px[i + 2]) / 255.0; n++; }
+            float l = n > 0 ? (float)(sum / n) : 1;
+            return l + (0.353f - l) * 0.2f;
+        }
+        catch { return 1; }
     }
 
     private float RwClockWidth(ICanvasResourceCreator dev, string clock, string ampm)

@@ -576,6 +576,7 @@ public static class Bench
                 case "recaccent": await s.RecAccentAsync(); break;
                 case "recdarkmenu": await s.RecDarkMenuAsync(); break;
                 case "recdarkfade": await s.RecDarkFadeAsync(); break;
+                case "recbg": await s.RecBgAsync(); break;
                 case "recthemes": await s.RecThemesAsync(); break;
                 case "gstest": s.DemoGameSessionProbe(); break;
                 case "npattach": s.DemoAttachRunningGame(); break;
