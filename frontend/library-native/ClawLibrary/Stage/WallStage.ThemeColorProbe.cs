@@ -129,6 +129,10 @@ public sealed partial class WallStage
             await Rec("follow", () => { Move(Direction.Right); }, 1400);
             Move(Direction.Right); await Task.Delay(1500);
             await Still("cover2");
+            Move(Direction.Right); await Task.Delay(1500); await Still("cover3");
+            Move(Direction.Right); await Task.Delay(1500); await Still("cover4");
+            Move(Direction.Right); await Task.Delay(1500); await Still("cover5");
+            Move(Direction.Left); await Task.Delay(200); Move(Direction.Left); await Task.Delay(200); Move(Direction.Left); await Task.Delay(300);
             if (Program.Args.FirstOrDefault(a => a.StartsWith("--bgvideo="))?[10..] is { } vid && File.Exists(vid))
             {
                 SaveUi(_prefs with { CocoonBg = 2, CocoonBgPath = vid }); RwBgChanged(); await Task.Delay(3500);

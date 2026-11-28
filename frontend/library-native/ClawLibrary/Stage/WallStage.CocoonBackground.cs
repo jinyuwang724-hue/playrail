@@ -6,6 +6,7 @@ using System.Numerics;
 using ClawLibrary.Data;
 using ClawLibrary.Engine;
 using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Brushes;
 using Microsoft.Graphics.Canvas.Effects;
 using Microsoft.Graphics.Canvas.UI.Composition;
 using Microsoft.UI.Composition;
@@ -74,29 +75,73 @@ public sealed partial class WallStage
     }
 
     /// <summary>
-    /// 游戏横幅画成背景：横幅按宽铺满、完整显示在顶部，下沿 30 % 渐隐；底下先铺同一张图放大到盖满屏、模糊 40、压到 55 % 亮度的色场。
+    /// 游戏横幅画成背景（11-28 jinyu：放大糊掉的整图垫底很丑；逐列拉伸又会拉出竖条纹）：
+    ///   横幅按宽铺满、完整显示在顶部。下面是一片很平滑的色场：取横幅下部 30 % 那一带，先缩成 16 × 1 个色块（每块是那一段的平均色），
+    ///   再双线性放大回整屏宽、大半径柔化——得到一条和横幅下部颜色左右对应、但没有任何细节和条纹的横向渐变；
+    ///   竖向从横幅里接出来，往屏幕底部慢慢压暗。横幅自己下沿 34 % 按平滑曲线渐隐进这片色场。
     /// </summary>
     private static void RwDrawCoverBg(CanvasDrawingSession ds, CanvasBitmap bmp, int pw, int ph)
     {
         var b = bmp.Bounds;
-        double cover = Math.Max(pw / b.Width, ph / b.Height);
-        var fill = new Windows.Foundation.Rect((pw - b.Width * cover) / 2, (ph - b.Height * cover) / 2, b.Width * cover, b.Height * cover);
-        using (var cl = new CanvasCommandList(ds))
-        {
-            using (var s = cl.CreateDrawingSession()) s.DrawImage(bmp, fill, b, 1, CanvasImageInterpolation.Linear);
-            using var blur = new GaussianBlurEffect { Source = cl, BlurAmount = 40 * pw / 1920f, BorderMode = EffectBorderMode.Hard };
-            using var dim = new ColorMatrixEffect { Source = blur, ColorMatrix = new Matrix5x4 { M11 = 0.55f, M22 = 0.55f, M33 = 0.55f, M44 = 1 } };
-            ds.DrawImage(dim);
-        }
         double k = pw / b.Width;
         float hh = (float)(b.Height * k);
-        if (hh >= ph) { ds.DrawImage(bmp, fill, b, 1, CanvasImageInterpolation.HighQualityCubic); return; }
-        using var hero = new CanvasCommandList(ds);
+        if (hh >= ph * 0.92f)
+        {
+            double cover = Math.Max(pw / b.Width, ph / b.Height);
+            ds.DrawImage(bmp, new Windows.Foundation.Rect((pw - b.Width * cover) / 2, (ph - b.Height * cover) / 2, b.Width * cover, b.Height * cover), b, 1, CanvasImageInterpolation.HighQualityCubic);
+            return;
+        }
+        var dev = ds.Device;
+        float scale = pw / 1920f;
+        // 1. 色块：横幅下部 30 % → 先模糊再缩成 16×1（先糊再缩，平均色不会被个别亮点带偏）
+        var band = new Windows.Foundation.Rect(b.X, b.Bottom - b.Height * 0.3, b.Width, b.Height * 0.3);
+        using var tiny = new CanvasRenderTarget(dev, 16, 1, 96);
+        using (var bandCl = new CanvasCommandList(dev))
+        {
+            using (var s = bandCl.CreateDrawingSession()) s.DrawImage(bmp, new Windows.Foundation.Rect(0, 0, 256, 32), band, 1, CanvasImageInterpolation.HighQualityCubic);
+            using var pre = new GaussianBlurEffect { Source = bandCl, BlurAmount = 10, BorderMode = EffectBorderMode.Hard };
+            using var s2 = tiny.CreateDrawingSession();
+            s2.DrawImage(pre, new Windows.Foundation.Rect(0, 0, 16, 1), new Windows.Foundation.Rect(0, 0, 256, 32), 1, CanvasImageInterpolation.HighQualityCubic);
+        }
+        // 2. 色场：16×1 双线性放大到整屏，再柔化一遍去掉折线感
+        float fieldTop = hh * 0.55f;
+        using (var field = new CanvasCommandList(dev))
+        {
+            using (var s = field.CreateDrawingSession())
+                s.DrawImage(tiny, new Windows.Foundation.Rect(-pw / 32.0, fieldTop, pw + pw / 16.0, ph - fieldTop + 200 * scale), new Windows.Foundation.Rect(0, 0, 16, 1), 1, CanvasImageInterpolation.Linear);
+            using var smooth = new GaussianBlurEffect { Source = field, BlurAmount = 70 * scale, BorderMode = EffectBorderMode.Hard, Optimization = EffectOptimization.Quality };
+            using (ds.CreateLayer(1f, new Windows.Foundation.Rect(0, fieldTop, pw, ph - fieldTop)))
+                ds.DrawImage(smooth);
+        }
+        // 3. 往下压暗（平滑曲线，色标多一点免得出色带）
+        var stops = new[]
+        {
+            new CanvasGradientStop { Position = 0f, Color = Windows.UI.Color.FromArgb(0, 0, 0, 0) },
+            new CanvasGradientStop { Position = 0.25f, Color = Windows.UI.Color.FromArgb(22, 0, 0, 0) },
+            new CanvasGradientStop { Position = 0.5f, Color = Windows.UI.Color.FromArgb(56, 0, 0, 0) },
+            new CanvasGradientStop { Position = 0.75f, Color = Windows.UI.Color.FromArgb(88, 0, 0, 0) },
+            new CanvasGradientStop { Position = 1f, Color = Windows.UI.Color.FromArgb(108, 0, 0, 0) },
+        };
+        using (var dim = new CanvasLinearGradientBrush(ds, stops) { StartPoint = new Vector2(0, hh * 0.8f), EndPoint = new Vector2(0, ph) })
+            ds.FillRectangle(0, hh * 0.8f, pw, ph - hh * 0.8f, dim);
+        // 4. 横幅，下沿 34 % 按 smoothstep 渐隐
+        using var hero = new CanvasCommandList(dev);
         using (var s = hero.CreateDrawingSession()) s.DrawImage(bmp, new Windows.Foundation.Rect(0, 0, pw, hh), b, 1, CanvasImageInterpolation.HighQualityCubic);
-        using var mask = new CanvasCommandList(ds);
+        const int N = 9;
+        var mstops = new CanvasGradientStop[N];
+        for (int i = 0; i < N; i++)
+        {
+            float t = i / (float)(N - 1), a = 1 - t * t * (3 - 2 * t);
+            mstops[i] = new CanvasGradientStop { Position = t, Color = Windows.UI.Color.FromArgb((byte)(a * 255), 255, 255, 255) };
+        }
+        float f0 = hh * 0.66f;
+        using var mask = new CanvasCommandList(dev);
         using (var s = mask.CreateDrawingSession())
-        using (var g = new Microsoft.Graphics.Canvas.Brushes.CanvasLinearGradientBrush(s, Microsoft.UI.Colors.White, Windows.UI.Color.FromArgb(0, 255, 255, 255)) { StartPoint = new Vector2(0, hh * 0.7f), EndPoint = new Vector2(0, hh) })
-            s.FillRectangle(0, 0, pw, hh, g);
+        {
+            s.FillRectangle(0, 0, pw, f0, Microsoft.UI.Colors.White);
+            using var g = new CanvasLinearGradientBrush(s, mstops) { StartPoint = new Vector2(0, f0), EndPoint = new Vector2(0, hh) };
+            s.FillRectangle(0, f0, pw, hh - f0 + 1, g);
+        }
         using var masked = new AlphaMaskEffect { Source = hero, AlphaMask = mask };
         ds.DrawImage(masked);
     }
