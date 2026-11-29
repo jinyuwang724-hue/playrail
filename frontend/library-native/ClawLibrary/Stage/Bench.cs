@@ -579,6 +579,7 @@ public static class Bench
                 case "recbg": await s.RecBgAsync(); break;
                 case "recthemes": await s.RecThemesAsync(); break;
                 case "recgaps": await s.RecGapsAsync(); break;
+                case "recadd": await s.RecAddAsync(); break;
                 case "gstest": s.DemoGameSessionProbe(); break;
                 case "npattach": s.DemoAttachRunningGame(); break;
                 case "recplaying": await RecPlayingAsync(s); break;

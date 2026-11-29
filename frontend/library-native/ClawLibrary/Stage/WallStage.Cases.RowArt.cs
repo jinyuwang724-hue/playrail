@@ -34,7 +34,8 @@ public sealed partial class WallStage
         public readonly HashSet<string> Searched = new();
     }
 
-    private static readonly (string Kind, string Title)[] RaKinds = { ("p", "封面"), ("header", "横封面"), ("hero", "背景"), ("logo", "标志") };   // 横封面 = Steam 的横版封面（460×215）
+    // 11-29：统一 Steam 标准五种图（竖封面 600×900、横封面 920×430、背景 3840×1240、标志、图标），页签下写标准尺寸
+    private static readonly (string Kind, string Title)[] RaKinds = { ("p", "竖封面"), ("header", "横封面"), ("hero", "背景"), ("logo", "标志"), ("icon", "图标") };
     private const float RaLeftX = 124, RaLeftW = 584, RaRightX = 728, RaRightW = 1068, RaTop = 196, RaBottom = 1100;
     private const float RaPrevH = 250;
     private const int RaCols = 5;
@@ -56,7 +57,7 @@ public sealed partial class WallStage
             Title = "封面管理",
             Build = () => new(),
             Paint = ds => RaPaint(ds, a),
-            PaintHeaderExtra = ds => RaPaintTabs(ds, a),
+            PaintHeaderExtra = ds => CaPaintKindTabs(ds, a.Tab),
             Move = dir => RaMove(a, dir),
             Activate = () => RaActivate(a, g),
             Tab = delta => { a.Tab = (a.Tab + delta + RaKinds.Length) % RaKinds.Length; a.Idx = 0; a.Scroll = 0; a.Src = Math.Min(a.Src, RaSources(a).Count - 1); },
@@ -183,7 +184,7 @@ public sealed partial class WallStage
         var cands = RaCands(a);
         float gx = RaRightX + 36, gy = RaTop - 10 + RaPrevH + 30, gw = RaRightW - 72;
         float cellW = (gw - (RaCols - 1) * 20) / RaCols;
-        float aspect = kind switch { "hero" => 0.32f, "logo" => 0.45f, "header" => 0.467f, _ => 1.5f };
+        float aspect = kind switch { "hero" => 0.32f, "logo" => 0.45f, "header" => 0.467f, "icon" => 1f, _ => 1.5f };
         float cellH = cellW * aspect;
         int rowsVisible = Math.Max(1, (int)((RaBottom - 20 - gy) / (cellH + 20)));
         if (cands.Count == 0)
@@ -210,6 +211,10 @@ public sealed partial class WallStage
                         ds.DrawImage(bmp, new Windows.Foundation.Rect(x + cellW / 2 - iw / 2, y + cellH / 2 - ih / 2, iw, ih), bmp.Bounds, 1, CanvasImageInterpolation.HighQualityCubic);
                     }
                 if (a.D is { } dd && RaIsCurrent(dd, kind, cands[i].Url)) RaCheck(ds, x + cellW - 26, y + 26);
+                // 不是 Steam 标准尺寸的图：左下角一个黄色「尺寸不符」
+                if (a.D is { } d2 && cands[i].Url is { } cu && d2.Sizes.TryGetValue(cu, out var sz) && sz.Split('×') is [var sw, var sh]
+                    && int.TryParse(sw.Trim(), out var iw0) && int.TryParse(sh.Trim(), out var ih0) && !LocalScrape.IsSteamSize(kind, iw0, ih0))
+                    CaChipLeft(ds, "尺寸不符", x + 8, y + cellH - 28, 2);
                 if (a.Zone == 1 && i == a.Idx) RaFocusRect(ds, x, y, cellW, cellH, 14);
             }
     }
@@ -400,6 +405,12 @@ public sealed partial class WallStage
         RsPaintSoon();
         try
         {
+            // 识别时记着 SteamGridDB 编号：直接用，不再按名字搜
+            if (d.Matches.Count == 0 && d.Match < 0 && RwMetaOf(g).TryGetValue(LocalScrape.IdKey("sgdb"), out var sgId))
+            {
+                d.Matches.Add(new JsonObject { ["source"] = "sgdb", ["id"] = sgId, ["name"] = g.Title });
+                d.Match = 0;
+            }
             if (d.Matches.Count == 0 && d.Match < 0)
             {
                 d.Query = g.Title;

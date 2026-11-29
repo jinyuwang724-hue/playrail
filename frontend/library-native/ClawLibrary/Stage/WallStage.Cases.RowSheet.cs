@@ -1560,14 +1560,26 @@ public sealed partial class WallStage
 
     // ---------------- 页面：编辑 / 编辑元数据 ----------------
 
+    /// <summary>
+    /// 编辑（11-29 原型）：顶上一行是这款游戏的身份（认出的库和编号）；「刮削游戏」改名「重新识别」——
+    /// 本地游戏 / 文件夹游戏走新的识别流程（WallStage.CocoonAddGame.cs），Steam 游戏仍是原来的刮削页。
+    /// </summary>
     private RsPage RsEditPage(LibraryItem g, CsPage p) => new()
     {
         Title = "编辑",
-        Build = () => new()
+        Build = () =>
         {
-            new RsRow { Kind = RsKind.Nav, Icon = "info", Title = "编辑元数据", Press = () => RsPush(RsMetaPage(g)) },
-            new RsRow { Kind = RsKind.Nav, Icon = "artwork", Title = "封面管理", Press = () => RsPush(RaPage(g)) },
-            new RsRow { Kind = RsKind.Nav, Icon = "scrape", Title = "刮削游戏", Press = () => RsPush(RsScrapePage(g)) },
+            var rows = new List<RsRow>();
+            var meta = RwMetaOf(g);
+            string ids = string.Join(" · ", new[] { "vndb", "steam", "sgdb", "bangumi" }.Where(k => meta.ContainsKey(LocalScrape.IdKey(k))).Select(k => $"{LocalScrape.SourceName(k)} {meta[LocalScrape.IdKey(k)]}"));
+            if (ids.Length > 0) rows.Add(new RsRow { Kind = RsKind.Info, Icon = "", Title = "识别", Value = ids });
+            else if (g.Platform == "steam") rows.Add(new RsRow { Kind = RsKind.Info, Icon = "", Title = "识别", Value = $"Steam {g.Id}" });
+            bool local = g.Platform is "local" or "folder" or "other";
+            rows.Add(new RsRow { Kind = RsKind.Nav, Icon = "info", Title = "编辑元数据", Break = rows.Count > 0, Press = () => RsPush(RsMetaPage(g)) });
+            rows.Add(new RsRow { Kind = RsKind.Nav, Icon = "artwork", Title = "封面管理", Press = () => RsPush(RaPage(g)) });
+            rows.Add(new RsRow { Kind = RsKind.Nav, Icon = "scrape", Title = "重新识别", Press = () => { if (local) CaRescrape(g); else RsPush(RsScrapePage(g)); } });
+            if (local && (g.LocalExePath ?? g.ExePath) is { } exe) rows.Add(new RsRow { Kind = RsKind.Info, Icon = "", Break = true, Title = "程序", Value = exe });
+            return rows;
         },
     };
 
@@ -1589,13 +1601,18 @@ public sealed partial class WallStage
         };
         // 草稿：没改过的字段显示游戏库自带的值
         var draft = RsMetaFields.ToDictionary(f => f.Key, f => saved.TryGetValue(f.Key, out var v) ? v : Orig(f.Key));
-        var rows = RsMetaFields.Select(f => new RsRow { Kind = RsKind.Field, Title = f.Title, Key = f.Key, Value = draft[f.Key], Multiline = f.Multi }).ToList();
+        // 字段名后面标来源（识别时记的 _src_字段）；手动改过的标「手动」——刮削 / 重新识别默认不覆盖它
+        var manualNow = (saved.TryGetValue(RwManualKey, out var mk0) ? mk0.Split(',', StringSplitOptions.RemoveEmptyEntries) : Array.Empty<string>()).ToHashSet();
+        string Label(string key, string title) => manualNow.Contains(key) ? $"{title} · 手动" : saved.TryGetValue("_src_" + key, out var src) ? $"{title} · {src}" : title;
+        var rows = RsMetaFields.Select(f => new RsRow { Kind = RsKind.Field, Title = Label(f.Key, f.Title), Key = f.Key, Value = draft[f.Key], Multiline = f.Multi }).ToList();
         var page = new RsPage { Title = "编辑元数据", TitleIcon = "pencil", Build = () => rows };
         page.Dirty = () => rows.Any(r => r.Key != null && (r.Value ?? "") != draft[r.Key]);
         page.Save = () =>
         {
             var m = new Dictionary<string, string>();
             foreach (var r in rows) if (r.Key != null && (r.Value ?? "") != Orig(r.Key)) m[r.Key] = r.Value ?? "";
+            // 识别时记的编号和来源留着（不在可编辑字段里）
+            foreach (var (k, v) in saved) if (k.StartsWith('_') && k != RwManualKey) m[k] = v;
             // 手动改过的字段记下来：刮削默认不覆盖它们（Cocoon 的「Replace protected fields」）
             var manual = (saved.TryGetValue(RwManualKey, out var mk) ? mk.Split(',', StringSplitOptions.RemoveEmptyEntries) : Array.Empty<string>()).ToHashSet();
             foreach (var r in rows) if (r.Key != null && (r.Value ?? "") != draft[r.Key]) manual.Add(r.Key);
