@@ -149,6 +149,7 @@ public sealed partial class WallStage
     //   466 起    每一行的内容逐行出现，间隔 33 ms：0.96 倍放大到 1、淡入 100 ms；
     //   最后一行出现后约 230 ms 焦点框直接出现（不带动画），下箭头同时出现。
     // 页内进 / 退一层：内容清空，骨架从中心放大（150 ms），100 ms 标题，170 ms 起逐行。
+    // 11-29 起不再照这个时间线：面板和内容一起从 0.86 放大（160 ms），行 40 ms 起每行 12 ms，焦点框 ≤ 260 ms（见 RsEnter）。
     // 退回菜单：面板缩回中心消失（70 ms），菜单白卡和焦点框回来，封面从左边飞回原位（170 ms）。
 
     private void RsOpen(LibraryItem g, CsPage p, RsPage first)
@@ -212,20 +213,23 @@ public sealed partial class WallStage
         int seq = ++rs.EnterSeq;
         var page = rs.Stack[^1];
         var outQuint = new Bezier(0.22f, 1f, 0.36f, 1f);
-        double tBody = open ? 150 : 0, durBody = open ? 190 : 150, tTitle = open ? 400 : 100, tRows = open ? 466 : 170;
+        // 11-29：原来照 Cocoon 视频逐帧（面板 80 ms 起、骨架 150、标题 400、行 466 起每行 33 ms、焦点框再晚 230 ms），
+        // 按 A 后要 ~1 s 才能用，中间先露一块空白面板。现在面板和内容一起放大，标题跟着面板，行 40 ms 起每行 12 ms，焦点框 ≤ 260 ms 到位。
+        float from = open ? 0.86f : 0.94f;
+        double durBody = open ? 160 : 140, tRows = open ? 40 : 30, stagger = 12;
         if (open)
         {
-            rs.Sheet.Scale = new Vector3(0.3f, 0.3f, 1);
+            rs.Sheet.Scale = new Vector3(from, from, 1);
             rs.Sheet.Opacity = 0;
-            rs.Sheet.StartAnimation("Scale", CsV3(Vector3.One, 150, outQuint, 80));
-            rs.Sheet.StartAnimation("Opacity", CsS(1, 40, Bezier.EaseOut, 80));
+            rs.Sheet.StartAnimation("Scale", CsV3(Vector3.One, durBody, outQuint, 0));
+            rs.Sheet.StartAnimation("Opacity", CsS(1, 60, Bezier.EaseOut, 0));
         }
-        rs.Body.Scale = new Vector3(0.3f, 0.3f, 1);
+        rs.Body.Scale = new Vector3(from, from, 1);
         rs.Body.Opacity = 0;
-        rs.Body.StartAnimation("Scale", CsV3(Vector3.One, durBody, outQuint, tBody));
-        rs.Body.StartAnimation("Opacity", CsS(1, 50, Bezier.EaseOut, tBody));
-        rs.Title.Opacity = 0;
-        rs.Title.StartAnimation("Opacity", CsS(1, 70, Bezier.EaseOut, tTitle));
+        rs.Body.StartAnimation("Scale", CsV3(Vector3.One, durBody, outQuint, 0));
+        rs.Body.StartAnimation("Opacity", CsS(1, open ? 80 : 60, Bezier.EaseOut, 0));
+        rs.Title.StopAnimation("Opacity");
+        rs.Title.Opacity = 1;
         // 自绘页（封面管理）的内容当成第一行
         var items = new List<(Visual V, float Target)>();
         if (page.Paint != null) items.Add((rs.Custom, 1));
@@ -233,16 +237,16 @@ public sealed partial class WallStage
         for (int k = 0; k < items.Count; k++)
         {
             var (v, target) = items[k];
-            double d = tRows + 33 * k;
+            double d = tRows + stagger * k;
             v.Opacity = 0;
-            v.StartAnimation("Opacity", CsS(target, 100, Bezier.EaseOut, d));
-            v.Scale = new Vector3(0.96f, 0.96f, 1);
-            v.StartAnimation("Scale", CsV3(Vector3.One, 130, outQuint, d));
+            v.StartAnimation("Opacity", CsS(target, 90, Bezier.EaseOut, d));
+            v.Scale = new Vector3(0.98f, 0.98f, 1);
+            v.StartAnimation("Scale", CsV3(Vector3.One, 120, outQuint, d));
         }
-        // 焦点框和下箭头：最后一行出来后约 230 ms 直接出现
+        // 焦点框和下箭头：面板放大到位时直接出现（最晚 260 ms）
         bool cursor = page.Rows.Count > 0 && page.Paint == null;
         foreach (var v in new Visual[] { rs.Glow, rs.Line, rs.Line2, rs.Rim, rs.Chev }) v.Opacity = 0;
-        After(tRows + 33 * Math.Max(0, items.Count - 1) + 230, () =>
+        After(Math.Min(260, Math.Max(durBody, tRows + stagger * Math.Max(0, items.Count - 1) + 90)), () =>
         {
             if (_rs != rs || rs.EnterSeq != seq || rs.Stack.Count == 0 || rs.Stack[^1] != page) return;
             if (cursor) foreach (var v in new Visual[] { rs.Glow, rs.Line, rs.Line2, rs.Rim }) v.Opacity = 1;
@@ -358,8 +362,11 @@ public sealed partial class WallStage
                 using var clip = CanvasGeometry.CreateRoundedRectangle(ds.Device, RsX, RsY, RsW, RsH, RsR, RsR);
                 using (ds.CreateLayer(1, clip))
                 {
-                    using var fade = new CanvasLinearGradientBrush(ds.Device, Color.FromArgb(170, RsBg.R, RsBg.G, RsBg.B), Color.FromArgb(0, RsBg.R, RsBg.G, RsBg.B)) { StartPoint = new Vector2(0, RsY), EndPoint = new Vector2(0, RsTop - 6) };
-                    ds.FillRectangle(RsX, RsY, RsW, RsTop - 6 - RsY, fade);
+                    // 11-29：标题栏那一段要完全盖住（以前 170 透明度，滚上去那行的字会和标题叠在一起），只在标题下面留一条渐隐
+                    const float solidTo = RsTop - 18;
+                    using (var solid = new CanvasSolidColorBrush(ds.Device, RsBg)) ds.FillRectangle(RsX, RsY, RsW, solidTo - RsY, solid);
+                    using var fade = new CanvasLinearGradientBrush(ds.Device, RsBg, Color.FromArgb(0, RsBg.R, RsBg.G, RsBg.B)) { StartPoint = new Vector2(0, solidTo), EndPoint = new Vector2(0, RsTop - 6) };
+                    ds.FillRectangle(RsX, solidTo, RsW, RsTop - 6 - solidTo, fade);
                 }
             }
             RsPaintPills(ds, page.YAction != null, page.NoY);
@@ -1363,6 +1370,7 @@ public sealed partial class WallStage
         float k = _cs.K;
         RsShowEditPanel(rs, row.Title);
         var box = _rsBox!;
+        box.SelectionHighlightColor = CkSelectionBrush();
         box.Text = row.Value ?? "";
         box.AcceptsReturn = row.Multiline;
         box.TextWrapping = TextWrapping.Wrap;
@@ -1477,6 +1485,9 @@ public sealed partial class WallStage
         RsHideEditPanel(_rs);
         if (_rs is { } rs) RsPaint(rs);
     }
+
+    /// <summary>输入框选中文字的底色：主题深色（白字在上面浅色 / 暗色都读得清），不用系统蓝。每次显示输入框时取，跟着主题色变。</summary>
+    private static Microsoft.UI.Xaml.Media.SolidColorBrush CkSelectionBrush() => new(CocoonPalette.Current.Deep);
 
     private void RsEnsureBox()
     {

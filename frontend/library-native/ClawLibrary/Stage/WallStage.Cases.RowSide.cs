@@ -1315,6 +1315,7 @@ public sealed partial class WallStage
     private void SpEditBegin(SpState sp, QamWireless.Entry e)
     {
         var box = SpEnsurePw();
+        box.SelectionHighlightColor = CkSelectionBrush();
         var ed = new SpEditState { Net = e };
         _spEdit = ed;
         Cue(Sfx.Activate);

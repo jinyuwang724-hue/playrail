@@ -264,6 +264,7 @@ public sealed partial class WallStage
                 IsSpellCheckEnabled = false, IsTextPredictionEnabled = false, MaxLength = 64,
                 VerticalContentAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed,
                 FontFamily = new FontFamily(TextKit.XamlUi),
+                SelectionHighlightColor = CkSelectionBrush(),
             };
             var clear = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
             foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused", "TextControlBackgroundDisabled",

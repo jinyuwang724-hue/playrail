@@ -82,7 +82,7 @@ public static class CocoonPalette
         SelectionBorder: Hex(0xD1C4FF),
         ActiveCardTint:  Color.FromArgb(150, 0xA5, 0x96, 0xFF),
         ChordBorder:     Hex(0x6935F2),
-        SelectedOption:  Hex(0x4F9DF2),
+        SelectedOption:  Hex(0x7A4CFF),   // 11-29：原来照 Cocoon 是蓝 #4F9DF2，和紫色主题不搭，改成跟墨色一致
         TileGlow:        Color.FromArgb(89, 115, 64, 255));
 
     public static CocoonThemeColors Current { get; private set; } = DefaultTheme;
