@@ -708,16 +708,18 @@ public static class LocalScrape
                 if (!f.Art.TryGetValue(k, out var list)) f.Art[k] = list = new();
                 list.Add(a);
             }
+        // VNDB 的图不和 SteamGridDB 混在一起（11-29 jinyu）：某种图 SteamGridDB 取到了就只用 SteamGridDB 的，取不到才用 VNDB 的
+        bool NoSgdb(string kind) => !f.Art.TryGetValue(kind, out var l) || !l.Any(a => a.Src == "SteamGridDB");
         if (vn != null)
         {
             var img = vn["image"];
-            if (img != null && I(img["sexual"]) < 1 && S(img["url"]) is { Length: > 0 } u)
+            if (NoSgdb("p") && img != null && I(img["sexual"]) < 1 && S(img["url"]) is { Length: > 0 } u)
             {
                 int w = I(img["dims"]?[0]), h = I(img["dims"]?[1]);
                 if (!f.Art.TryGetValue("p", out var pl)) f.Art["p"] = pl = new();
                 pl.Add(new LsArt(u, u, w, h, "VNDB"));
             }
-            if (Arr(vn["screenshots"]).FirstOrDefault(s => I(s["sexual"]) < 1) is { } shot)
+            if (NoSgdb("hero") && Arr(vn["screenshots"]).FirstOrDefault(s => I(s["sexual"]) < 1) is { } shot)
             {
                 if (!f.Art.TryGetValue("hero", out var hl)) f.Art["hero"] = hl = new();
                 hl.Add(new LsArt(S(shot["url"]), S(shot["url"]), I(shot["dims"]?[0]), I(shot["dims"]?[1]), "VNDB 截图"));
