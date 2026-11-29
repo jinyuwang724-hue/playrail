@@ -60,8 +60,9 @@ public sealed partial class WallStage
     private bool CaOpenAdd()
     {
         if (CurrentTheme != UiTheme.Cocoon || _cs?.Page == null) return false;
-        if (_ccOpen) HideControlCenter();
-        After(_ccOpen ? 320 : 0, () => CaOpenSheet(CaBrowsePage(null)));
+        bool cc = _ccOpen;
+        if (cc) { _ccFadeClose = true; CloseControlCenter(); }   // 正常关控制中心（首页淡回来）；只 Hide 不复原首页会黑屏
+        After(cc ? 320 : 0, () => CaOpenSheet(CaBrowsePage(null)));
         return true;
     }
 
@@ -69,7 +70,7 @@ public sealed partial class WallStage
     private bool CaOpenFolders()
     {
         if (CurrentTheme != UiTheme.Cocoon || _cs?.Page == null || _prefs.Folders.Length == 0) return false;
-        if (_ccOpen) HideControlCenter();
+        if (_ccOpen) { _ccFadeClose = true; CloseControlCenter(); }   // 正常关控制中心（首页淡回来）；只 Hide 不复原首页会黑屏
         After(320, () => { if (CaOpenSheet(CaBrowsePage(null))) CaStartBatch(_prefs.Folders.Length == 1 ? _prefs.Folders[0] : null); });
         return true;
     }
