@@ -56,6 +56,7 @@ public sealed partial class WallStage
     private void ApplyUiPrefsBeforeLoad()
     {
         _prefs = UiPrefs.Load();
+        CocoonPalette.ApplyFromPrefs(_prefs);
         Library.ShowHidden = _prefs.ShowHiddenGames;
         Library.IncludeSteam = _prefs.SourceSteam;
         _connections = new PlatformConnectionStore(App.CacheDir);
@@ -98,6 +99,7 @@ public sealed partial class WallStage
     private void SaveUi(UiPrefs next)
     {
         _prefs = next;
+        CocoonPalette.ApplyFromPrefs(_prefs);
         _prefs.Save();
     }
 
@@ -251,6 +253,7 @@ public sealed partial class WallStage
     {
         if (!_stOpen || _st == null) return;
         if (!instant) { Cue(Sfx.ModalHide); LsPageClosed(); }
+        if (_ctp != null) CtpDispose();
         if (_agOpen) { _agOpen = false; _agDraft = null; AgHideBox(); if (_ag != null) _ag.IsVisible = false; }
         _stOpen = false;
         GsArtReset();
@@ -655,6 +658,26 @@ public sealed partial class WallStage
             _stRows.Add(new PerfRow { Title = "选择壁纸…", Value = b.Wallpaper.Length > 0 ? Path.GetFileName(b.Wallpaper) : "", Press = () => _ = PickWallpaper(setBg) });
     }
 
+    private async Task PickCocoonBg()
+    {
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker
+            {
+                ViewMode = Windows.Storage.Pickers.PickerViewMode.Thumbnail,
+                SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.PicturesLibrary,
+            };
+            foreach (var ext in new[] { ".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".mp4", ".webm", ".mkv", ".mov" }) picker.FileTypeFilter.Add(ext);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(_window));
+            var file = await picker.PickSingleFileAsync();
+            if (file == null) return;
+            SaveUi(_prefs with { CocoonBg = 2, CocoonBgPath = file.Path });
+            RwBgChanged();
+            Repaint();
+        }
+        catch (Exception ex) { Log.Warn($"pick cocoon bg: {ex.Message}"); }
+    }
+
     private async Task PickWallpaper(Action<BackgroundSettings> setBg)
     {
         try
@@ -690,8 +713,39 @@ public sealed partial class WallStage
                 _stRows.Add(StPick("强调色", accentNames, _prefs.Accent + 1, i => { SaveUi(_prefs with { Accent = i - 1 }); Repaint(); CcRepaintPages(); }, 0));
                 break;
             case UiTheme.Cases:
-            case UiTheme.Cocoon:
                 break;
+            case UiTheme.Cocoon:
+            {
+                _stRows.Add(StToggle("暗色模式", _prefs.CocoonDark, SetCocoonDark, false));
+                // 11-28 jinyu：首页背景三选一；桌面壁纸兼容 Wallpaper Engine（视频壁纸直接播），自定义可以是图片或视频
+                _stRows.Add(StPick("背景", new[] { "游戏封面", "桌面壁纸", "自定义" }, _prefs.CocoonBg, i =>
+                {
+                    if (i == 2 && !File.Exists(_prefs.CocoonBgPath)) { _ = PickCocoonBg(); return; }
+                    SaveUi(_prefs with { CocoonBg = i }); RwBgChanged(); Repaint();
+                }, 1));
+                if (_prefs.CocoonBg == 2)
+                    _stRows.Add(new PerfRow { Title = "选择图片或视频", Value = Path.GetFileName(_prefs.CocoonBgPath), Sub = true, Press = () => _ = PickCocoonBg() });
+                // 11-28 jinyu：一排颜色珠就是预设，「自定义」单独一个容器；不写说明文字
+                _stRows.Add(new PerfRow { Section = true, Title = "主题色" });
+                var swatchNames = CocoonPalette.Presets.Select(p => p.Name).ToArray();
+                int curIdx = _prefs.CocoonTheme >= 0 && _prefs.CocoonTheme < CocoonPalette.Presets.Length ? _prefs.CocoonTheme : -1;
+                _stRows.Add(new PerfRow
+                {
+                    EditId = "cocoon-swatches",
+                    Title = "主题色预设",
+                    Value = CocoonPalette.ActiveName(_prefs),
+                    Options = swatchNames,
+                    Choice = curIdx,
+                    Numeric = true,
+                    Changed = _prefs.CocoonTheme != 0,
+                    Reset = () => ApplyCocoonPreset(0),
+                    Select = i => { if (i >= 0 && i < CocoonPalette.Presets.Length) ApplyCocoonPreset(i); },
+                    Step = d => ApplyCocoonPreset(Math.Clamp(Math.Max(curIdx, 0) + d, 0, swatchNames.Length - 1)),
+                });
+                _stRows.Add(new PerfRow { Section = true, Title = "自定义" });
+                _stRows.Add(new PerfRow { EditId = "cocoon-picker", Sub = true, Title = "自定义", Press = CtpOpen });
+                break;
+            }
         }
     }
 

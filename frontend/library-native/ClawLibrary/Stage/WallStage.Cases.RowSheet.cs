@@ -132,8 +132,11 @@ public sealed partial class WallStage
     private const float RsGap = 32, RsGroupR = 30;
     private const float RsPad = 50;
     // 面板底 #FAFAFA，分组卡片 #F7F8FA，分隔线 #E2E3E5（从视频像素取）
-    private static readonly Color RsBg = Color.FromArgb(255, 0xFA, 0xFA, 0xFA), RsGroup = Color.FromArgb(255, 0xF7, 0xF8, 0xFA),
-        RsLine = Color.FromArgb(255, 0xE2, 0xE3, 0xE5), RsSub = Color.FromArgb(255, 0x5F, 0x61, 0x68);
+    /// <summary>面板底：浅色 #FAFAFA；暗色比卡片（#303137）低一级，卡片才浮得起来。</summary>
+    private static Color RsBg => CocoonPalette.Dark ? DkRgb(0x232428) : Color.FromArgb(255, 0xFA, 0xFA, 0xFA);
+    private static Color RsGroup => Ck(Color.FromArgb(255, 0xF7, 0xF8, 0xFA));
+    private static Color RsLine => Ck(Color.FromArgb(255, 0xE2, 0xE3, 0xE5));
+    private static Color RsSub => Ck(Color.FromArgb(255, 0x5F, 0x61, 0x68));
     /// <summary>中文用 PingFang Medium（500）；拉丁字母用 Poppins SemiBold。中文要 600 会被合成加粗，糊成一团。</summary>
     private static Windows.UI.Text.FontWeight RsWt(string text, ushort latin = 600) => new(text.Any(ch => ch >= 0x2E80) ? (ushort)500 : latin);
 
@@ -146,6 +149,7 @@ public sealed partial class WallStage
     //   466 起    每一行的内容逐行出现，间隔 33 ms：0.96 倍放大到 1、淡入 100 ms；
     //   最后一行出现后约 230 ms 焦点框直接出现（不带动画），下箭头同时出现。
     // 页内进 / 退一层：内容清空，骨架从中心放大（150 ms），100 ms 标题，170 ms 起逐行。
+    // 11-29 起不再照这个时间线：面板和内容一起从 0.86 放大（160 ms），行 40 ms 起每行 12 ms，焦点框 ≤ 260 ms（见 RsEnter）。
     // 退回菜单：面板缩回中心消失（70 ms），菜单白卡和焦点框回来，封面从左边飞回原位（170 ms）。
 
     private void RsOpen(LibraryItem g, CsPage p, RsPage first)
@@ -209,20 +213,23 @@ public sealed partial class WallStage
         int seq = ++rs.EnterSeq;
         var page = rs.Stack[^1];
         var outQuint = new Bezier(0.22f, 1f, 0.36f, 1f);
-        double tBody = open ? 150 : 0, durBody = open ? 190 : 150, tTitle = open ? 400 : 100, tRows = open ? 466 : 170;
+        // 11-29：原来照 Cocoon 视频逐帧（面板 80 ms 起、骨架 150、标题 400、行 466 起每行 33 ms、焦点框再晚 230 ms），
+        // 按 A 后要 ~1 s 才能用，中间先露一块空白面板。现在面板和内容一起放大，标题跟着面板，行 40 ms 起每行 12 ms，焦点框 ≤ 260 ms 到位。
+        float from = open ? 0.86f : 0.94f;
+        double durBody = open ? 160 : 140, tRows = open ? 40 : 30, stagger = 12;
         if (open)
         {
-            rs.Sheet.Scale = new Vector3(0.3f, 0.3f, 1);
+            rs.Sheet.Scale = new Vector3(from, from, 1);
             rs.Sheet.Opacity = 0;
-            rs.Sheet.StartAnimation("Scale", CsV3(Vector3.One, 150, outQuint, 80));
-            rs.Sheet.StartAnimation("Opacity", CsS(1, 40, Bezier.EaseOut, 80));
+            rs.Sheet.StartAnimation("Scale", CsV3(Vector3.One, durBody, outQuint, 0));
+            rs.Sheet.StartAnimation("Opacity", CsS(1, 60, Bezier.EaseOut, 0));
         }
-        rs.Body.Scale = new Vector3(0.3f, 0.3f, 1);
+        rs.Body.Scale = new Vector3(from, from, 1);
         rs.Body.Opacity = 0;
-        rs.Body.StartAnimation("Scale", CsV3(Vector3.One, durBody, outQuint, tBody));
-        rs.Body.StartAnimation("Opacity", CsS(1, 50, Bezier.EaseOut, tBody));
-        rs.Title.Opacity = 0;
-        rs.Title.StartAnimation("Opacity", CsS(1, 70, Bezier.EaseOut, tTitle));
+        rs.Body.StartAnimation("Scale", CsV3(Vector3.One, durBody, outQuint, 0));
+        rs.Body.StartAnimation("Opacity", CsS(1, open ? 80 : 60, Bezier.EaseOut, 0));
+        rs.Title.StopAnimation("Opacity");
+        rs.Title.Opacity = 1;
         // 自绘页（封面管理）的内容当成第一行
         var items = new List<(Visual V, float Target)>();
         if (page.Paint != null) items.Add((rs.Custom, 1));
@@ -230,16 +237,16 @@ public sealed partial class WallStage
         for (int k = 0; k < items.Count; k++)
         {
             var (v, target) = items[k];
-            double d = tRows + 33 * k;
+            double d = tRows + stagger * k;
             v.Opacity = 0;
-            v.StartAnimation("Opacity", CsS(target, 100, Bezier.EaseOut, d));
-            v.Scale = new Vector3(0.96f, 0.96f, 1);
-            v.StartAnimation("Scale", CsV3(Vector3.One, 130, outQuint, d));
+            v.StartAnimation("Opacity", CsS(target, 90, Bezier.EaseOut, d));
+            v.Scale = new Vector3(0.98f, 0.98f, 1);
+            v.StartAnimation("Scale", CsV3(Vector3.One, 120, outQuint, d));
         }
-        // 焦点框和下箭头：最后一行出来后约 230 ms 直接出现
+        // 焦点框和下箭头：面板放大到位时直接出现（最晚 260 ms）
         bool cursor = page.Rows.Count > 0 && page.Paint == null;
         foreach (var v in new Visual[] { rs.Glow, rs.Line, rs.Line2, rs.Rim, rs.Chev }) v.Opacity = 0;
-        After(tRows + 33 * Math.Max(0, items.Count - 1) + 230, () =>
+        After(Math.Min(260, Math.Max(durBody, tRows + stagger * Math.Max(0, items.Count - 1) + 90)), () =>
         {
             if (_rs != rs || rs.EnterSeq != seq || rs.Stack.Count == 0 || rs.Stack[^1] != page) return;
             if (cursor) foreach (var v in new Visual[] { rs.Glow, rs.Line, rs.Line2, rs.Rim }) v.Opacity = 1;
@@ -316,6 +323,7 @@ public sealed partial class WallStage
                 var t = ds.Transform; ds.Transform = Matrix3x2.Identity; ds.DrawImage(op); ds.Transform = t;
             }
             ds.FillRoundedRectangle(RsX, RsY, RsW, RsH, RsR, RsR, RsBg);
+            if (CocoonPalette.Dark) DkEdge(ds, RsX, RsY, RsW, RsH, RsR);
         }
         ((CompositionSurfaceBrush)rs.Sheet.Brush).Surface = rs.SheetSurf;
         rs.Sheet.Size = new Vector2(w, h);
@@ -354,8 +362,11 @@ public sealed partial class WallStage
                 using var clip = CanvasGeometry.CreateRoundedRectangle(ds.Device, RsX, RsY, RsW, RsH, RsR, RsR);
                 using (ds.CreateLayer(1, clip))
                 {
-                    using var fade = new CanvasLinearGradientBrush(ds.Device, Color.FromArgb(170, RsBg.R, RsBg.G, RsBg.B), Color.FromArgb(0, RsBg.R, RsBg.G, RsBg.B)) { StartPoint = new Vector2(0, RsY), EndPoint = new Vector2(0, RsTop - 6) };
-                    ds.FillRectangle(RsX, RsY, RsW, RsTop - 6 - RsY, fade);
+                    // 11-29：标题栏那一段要完全盖住（以前 170 透明度，滚上去那行的字会和标题叠在一起），只在标题下面留一条渐隐
+                    const float solidTo = RsTop - 18;
+                    using (var solid = new CanvasSolidColorBrush(ds.Device, RsBg)) ds.FillRectangle(RsX, RsY, RsW, solidTo - RsY, solid);
+                    using var fade = new CanvasLinearGradientBrush(ds.Device, RsBg, Color.FromArgb(0, RsBg.R, RsBg.G, RsBg.B)) { StartPoint = new Vector2(0, solidTo), EndPoint = new Vector2(0, RsTop - 6) };
+                    ds.FillRectangle(RsX, solidTo, RsW, RsTop - 6 - solidTo, fade);
                 }
             }
             RsPaintPills(ds, page.YAction != null, page.NoY);
@@ -516,6 +527,7 @@ public sealed partial class WallStage
     {
         var dev = ds.Device;
         float r = RsGroupR;
+        if (CocoonPalette.Dark) { DkCard(ds, x, y0, w, y1 - y0, r, seps, sepH); return; }
         {
             float h = y1 - y0;
             using (var cl = new CanvasCommandList(dev))
@@ -533,9 +545,9 @@ public sealed partial class WallStage
                 using var shade = new CanvasLinearGradientBrush(dev, Color.FromArgb(0, 0, 0, 0), Color.FromArgb(14, 0, 0, 0)) { StartPoint = new Vector2(0, y1 - 26), EndPoint = new Vector2(0, y1) };
                 ds.FillRectangle(x, y1 - 26, w, 26, shade);
                 foreach (var sy in seps) ds.FillRectangle(x, sy, w, sepH, RsLine);
-                ds.DrawLine(x + r, y0 + 1, x + w - r, y0 + 1, Color.FromArgb(255, 0xFF, 0xFF, 0xFF), 1.5f);
+                ds.DrawLine(x + r, y0 + 1, x + w - r, y0 + 1, Ck(Color.FromArgb(255, 0xFF, 0xFF, 0xFF)), 1.5f);
             }
-            using var edge = new CanvasLinearGradientBrush(dev, Color.FromArgb(255, 0xE8, 0xE9, 0xEC), Color.FromArgb(255, 0xBC, 0xBD, 0xC1)) { StartPoint = new Vector2(0, y0), EndPoint = new Vector2(0, y1) };
+            using var edge = new CanvasLinearGradientBrush(dev, Ck(Color.FromArgb(255, 0xE8, 0xE9, 0xEC)), Ck(Color.FromArgb(255, 0xBC, 0xBD, 0xC1))) { StartPoint = new Vector2(0, y0), EndPoint = new Vector2(0, y1) };
             ds.DrawRoundedRectangle(x + 0.75f, y0 + 0.75f, w - 1.5f, h - 1.5f, r, r, edge, 1.5f);
         }
     }
@@ -618,8 +630,8 @@ public sealed partial class WallStage
     private void RsPaintPills(CanvasDrawingSession ds, bool play = false, bool noY = false)
     {
         var dev = ds.Device;
-        ds.FillRoundedRectangle(134, 104, 134, 74, 37, 37, Color.FromArgb(255, 0xE2, 0xE3, 0xE7));
-        ds.FillCircle(170, 141, 21, Color.FromArgb(255, 0x9A, 0x9C, 0xA3));
+        ds.FillRoundedRectangle(134, 104, 134, 74, 37, 37, Ck(Color.FromArgb(255, 0xE2, 0xE3, 0xE7)));
+        ds.FillCircle(170, 141, 21, Ck(Color.FromArgb(255, 0x9A, 0x9C, 0xA3)));
         using (var f = new CanvasTextFormat { FontFamily = RwPoppinsB, FontSize = 22, FontWeight = new Windows.UI.Text.FontWeight(700), HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center })
             ds.DrawText("B", new Windows.Foundation.Rect(149, 120, 42, 42), Color.FromArgb(255, 0xF2, 0xF2, 0xF4), f);
         using (var pb = new CanvasPathBuilder(dev))
@@ -632,16 +644,16 @@ public sealed partial class WallStage
         if (noY) return;
         using (var cl = new CanvasCommandList(dev))
         {
-            using (var s = cl.CreateDrawingSession()) { s.Transform = ds.Transform; s.FillRoundedRectangle(1656, 112, 126, 70, 35, 35, Color.FromArgb(255, 0x7A, 0x3C, 0xFF)); }
+            using (var s = cl.CreateDrawingSession()) { s.Transform = ds.Transform; s.FillRoundedRectangle(1656, 112, 126, 70, 35, 35, CpPillEnd); }
             using var blur = new GaussianBlurEffect { Source = cl, BlurAmount = 9 * CsRaster, BorderMode = EffectBorderMode.Soft };
             using var op = new OpacityEffect { Source = blur, Opacity = 0.45f };
             var t = ds.Transform; ds.Transform = Matrix3x2.Identity; ds.DrawImage(op); ds.Transform = t;
         }
-        using (var br = new CanvasLinearGradientBrush(dev, Color.FromArgb(255, 0x8A, 0x7B, 0xFF), Color.FromArgb(255, 0x7A, 0x3C, 0xFF)) { StartPoint = new Vector2(1652, 104), EndPoint = new Vector2(1786, 178) })
+        using (var br = new CanvasLinearGradientBrush(dev, CpPillStart, CpPillEnd) { StartPoint = new Vector2(1652, 104), EndPoint = new Vector2(1786, 178) })
             ds.FillRoundedRectangle(1652, 104, 134, 74, 37, 37, br);
-        ds.FillCircle(1689, 141, 21, Color.FromArgb(255, 0xB9, 0xA9, 0xFF));
+        ds.FillCircle(1689, 141, 21, CpPillBadge);
         using (var f = new CanvasTextFormat { FontFamily = RwPoppinsB, FontSize = 22, FontWeight = new Windows.UI.Text.FontWeight(700), HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center })
-            ds.DrawText("Y", new Windows.Foundation.Rect(1668, 120, 42, 42), Color.FromArgb(255, 0x7A, 0x4C, 0xFF), f);
+            ds.DrawText("Y", new Windows.Foundation.Rect(1668, 120, 42, 42), CpPillInk, f);
         if (play)
         {
             // Y ▶：白色实心三角（Cocoon 刮削页右上是「开始」）
@@ -657,7 +669,7 @@ public sealed partial class WallStage
         {
             pb.BeginFigure(1740, 141); pb.AddLine(1747, 148); pb.AddLine(1760, 134); pb.EndFigure(CanvasFigureLoop.Open);
             using var tick = CanvasGeometry.CreatePath(pb);
-            ds.DrawGeometry(tick, Color.FromArgb(255, 0x7A, 0x4C, 0xFF), 5, RwRoundStroke);
+            ds.DrawGeometry(tick, CpPillInk, 5, RwRoundStroke);
         }
     }
 
@@ -693,7 +705,7 @@ public sealed partial class WallStage
             ds.DrawText(row.Title, textX, y + 20, RsSub, lf);
             string v = string.IsNullOrWhiteSpace(row.Value) ? "未设置" : row.Value!.Replace('\n', ' ');
             using var vf = new CanvasTextFormat { FontFamily = RmFont(v), FontSize = 40, FontWeight = RsWt(v), WordWrapping = CanvasWordWrapping.NoWrap, TrimmingGranularity = CanvasTextTrimmingGranularity.Character, TrimmingSign = CanvasTrimmingSign.Ellipsis };
-            ds.DrawText(v, new Windows.Foundation.Rect(textX, y + 62, 1520 - textX, 60), string.IsNullOrWhiteSpace(row.Value) ? Color.FromArgb(255, 0x9A, 0x9C, 0xA3) : ink, vf);
+            ds.DrawText(v, new Windows.Foundation.Rect(textX, y + 62, 1520 - textX, 60), string.IsNullOrWhiteSpace(row.Value) ? Ck(Color.FromArgb(255, 0x9A, 0x9C, 0xA3)) : ink, vf);
             if (row.Kind == RsKind.Field) RsGlyph(ds, row.Key == "released" ? "calendar" : "pencil", 1748, cy, RmInk, 0.8f);
             return;
         }
@@ -715,7 +727,7 @@ public sealed partial class WallStage
         {
             // 来源优先级：灰色胶囊里「↓ ↑」（到头的那边变淡），右边开关（Cocoon 的刮削来源行）
             float px = 1468, pw = 164, ph = 84, py = cy - ph / 2;
-            ds.FillRoundedRectangle(px, py, pw, ph, ph / 2, ph / 2, Color.FromArgb(255, 0xE4, 0xE5, 0xE9));
+            if (CocoonPalette.Dark) DkWell(ds, px, py, pw, ph, ph / 2); else ds.FillRoundedRectangle(px, py, pw, ph, ph / 2, ph / 2, Color.FromArgb(255, 0xE4, 0xE5, 0xE9));
             void Chev(float x, bool up, bool on)
             {
                 using var pb = new CanvasPathBuilder(ds.Device);
@@ -723,7 +735,7 @@ public sealed partial class WallStage
                 pb.BeginFigure(x - 13, cy - 6 * d); pb.AddLine(x, cy + 7 * d); pb.AddLine(x + 13, cy - 6 * d);
                 pb.EndFigure(CanvasFigureLoop.Open);
                 using var g = CanvasGeometry.CreatePath(pb);
-                ds.DrawGeometry(g, on ? RmInk : Color.FromArgb(255, 0xB4, 0xB6, 0xBC), 7, RwRoundStroke);
+                ds.DrawGeometry(g, on ? RmInk : Ck(Color.FromArgb(255, 0xB4, 0xB6, 0xBC)), 7, RwRoundStroke);
             }
             Chev(px + 42, false, row.CanDown);
             Chev(px + pw - 42, true, row.CanUp);
@@ -751,11 +763,10 @@ public sealed partial class WallStage
                 }
                 else
                 {
-                    ds.FillRoundedRectangle(x, ty, 120, 76, 38, 38, Color.FromArgb(255, 0xE4, 0xE5, 0xE9));
-                    ds.DrawRoundedRectangle(x + 2, ty + 2, 116, 72, 36, 36, Color.FromArgb(255, 0x9A, 0x9C, 0xA3), 4);
+                    CpToggleOffTrack(ds, x, ty, 120, 76, 4);
                 }
                 RsSoftShadow(ds, (on ? x + 82 : x + 38) - 27, cy - 27 + 3, 54, 54, 27, 4, 0.22f);
-                ds.FillCircle(on ? x + 82 : x + 38, cy, 27, Color.FromArgb(255, 0xFA, 0xFA, 0xFA));
+                ds.FillCircle(on ? x + 82 : x + 38, cy, 27, CpKnobFill(on));
                 break;
             }
             case RsKind.Pick:
@@ -783,9 +794,13 @@ public sealed partial class WallStage
     private void RsPaintPickPill(CanvasDrawingSession ds, float px, float py, float pw, float ph, string val, bool open, float fontSize, bool text = true)
     {
         float cy = py + ph / 2, k = ph / 84;
-        RsSoftShadow(ds, px, py + 3 * k, pw, ph, ph / 2, 6 * k, 0.14f);
-        ds.FillRoundedRectangle(px, py, pw, ph, ph / 2, ph / 2, Color.FromArgb(255, 0xFF, 0xFF, 0xFF));
-        ds.DrawRoundedRectangle(px + 0.5f, py + 0.5f, pw - 1, ph - 1, ph / 2, ph / 2, Color.FromArgb(255, 0xEC, 0xED, 0xF0), 1);
+        if (CocoonPalette.Dark) DkRaised(ds, px, py, pw, ph, ph / 2);   // 亮色是带投影的白胶囊（凸起），暗色同样凸起
+        else
+        {
+            RsSoftShadow(ds, px, py + 3 * k, pw, ph, ph / 2, 6 * k, 0.14f);
+            ds.FillRoundedRectangle(px, py, pw, ph, ph / 2, ph / 2, Color.FromArgb(255, 0xFF, 0xFF, 0xFF));
+            ds.DrawRoundedRectangle(px + 0.5f, py + 0.5f, pw - 1, ph - 1, ph / 2, ph / 2, Color.FromArgb(255, 0xEC, 0xED, 0xF0), 1);
+        }
         if (text) RsPaintPickText(ds, px, py, pw, ph, val, fontSize);
         float tx = px + pw - 43 * k, a = 7 * k, b = 4.5f * k;
         using var pb = new CanvasPathBuilder(ds.Device);
@@ -815,19 +830,19 @@ public sealed partial class WallStage
     {
         var opts = row.Options!;
         float h = opts.Length * optH, cr = MathF.Min(30, optH * 0.4f);
-        RsSoftShadow(ds, x0, y0 + 5, w, h, cr, 8, 0.18f);
         using var card = CanvasGeometry.CreateRoundedRectangle(ds.Device, x0, y0, w, h, cr, cr);
-        ds.FillGeometry(card, Color.FromArgb(255, 0xFC, 0xFC, 0xFD));
+        if (CocoonPalette.Dark) DkPop(ds, x0, y0, w, h, cr);
+        else { RsSoftShadow(ds, x0, y0 + 5, w, h, cr, 8, 0.18f); ds.FillGeometry(card, Color.FromArgb(255, 0xFC, 0xFC, 0xFD)); }
         int cur = row.Current?.Invoke() ?? -1;
         using (ds.CreateLayer(1, card))
             for (int k = 0; k < opts.Length; k++)
             {
                 float oy = y0 + k * optH;
-                if (row.Multi && k == row.OpenSel) ds.FillRectangle(x0, oy, w, optH, Color.FromArgb(255, 0xEC, 0xE6, 0xFF));
-                if (k > 0) ds.FillRectangle(x0 + 28, oy - 1, w - 56, 2, Color.FromArgb(255, 0xE6, 0xE7, 0xEA));
+                if (row.Multi && k == row.OpenSel) ds.FillRectangle(x0, oy, w, optH, CpSelectionTint);
+                if (k > 0) ds.FillRectangle(x0 + 28, oy - 1, w - 56, 2, Ck(Color.FromArgb(255, 0xE6, 0xE7, 0xEA)));
                 bool sel = !row.Multi && k == cur;
                 using var tf = new CanvasTextFormat { FontFamily = RmFont(opts[k]), FontSize = fontSize, FontWeight = RsWt(opts[k]), VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap, TrimmingGranularity = CanvasTextTrimmingGranularity.Character, TrimmingSign = CanvasTrimmingSign.Ellipsis };
-                ds.DrawText(opts[k], new Windows.Foundation.Rect(x0 + 30 * fontSize / 36, oy, w - (row.Multi ? 110 : 60), optH), sel ? Color.FromArgb(255, 0x4F, 0x9D, 0xF2) : RmInk, tf);
+                ds.DrawText(opts[k], new Windows.Foundation.Rect(x0 + 30 * fontSize / 36, oy, w - (row.Multi ? 110 : 60), optH), sel ? CocoonPalette.Current.SelectedOption : RmInk, tf);
                 if (row.Multi)
                 {
                     float cx = x0 + w - 52, ccy = oy + optH / 2;
@@ -842,10 +857,10 @@ public sealed partial class WallStage
                         using var tick = CanvasGeometry.CreatePath(pb);
                         ds.DrawGeometry(tick, Color.FromArgb(255, 0xFA, 0xFA, 0xFA), 4.5f, RwRoundStroke);
                     }
-                    else ds.DrawCircle(cx, ccy, 19, Color.FromArgb(255, 0xB4, 0xB6, 0xBC), 3.5f);
+                    else ds.DrawCircle(cx, ccy, 19, Ck(Color.FromArgb(255, 0xB4, 0xB6, 0xBC)), 3.5f);
                 }
             }
-        ds.DrawRoundedRectangle(x0 + 0.5f, y0 + 0.5f, w - 1, h - 1, cr, cr, Color.FromArgb(255, 0xE6, 0xE7, 0xEA), 1);
+        ds.DrawRoundedRectangle(x0 + 0.5f, y0 + 0.5f, w - 1, h - 1, cr, cr, Ck(Color.FromArgb(255, 0xE6, 0xE7, 0xEA)), 1);
     }
 
     /// <summary>一圈很淡的投影（下拉框胶囊、开关圆钮）。</summary>
@@ -868,8 +883,8 @@ public sealed partial class WallStage
         {
             case "info":
                 ds.FillCircle(cx, cy, 34, ink);
-                ds.FillCircle(cx, cy - 14, 5, Color.FromArgb(255, 0xFA, 0xFA, 0xFA));
-                ds.FillRoundedRectangle(cx - 4.5f, cy - 4, 9, 22, 4.5f, 4.5f, Color.FromArgb(255, 0xFA, 0xFA, 0xFA));
+                ds.FillCircle(cx, cy - 14, 5, Ck(Color.FromArgb(255, 0xFA, 0xFA, 0xFA)));
+                ds.FillRoundedRectangle(cx - 4.5f, cy - 4, 9, 22, 4.5f, 4.5f, Ck(Color.FromArgb(255, 0xFA, 0xFA, 0xFA)));
                 break;
             case "artwork":
                 ds.DrawRoundedRectangle(cx - 30, cy - 30, 60, 60, 6, 6, ink, 7);
@@ -904,7 +919,7 @@ public sealed partial class WallStage
                 ds.FillEllipse(cx - 2, cy + 10, 30, 20, ink);
                 ds.FillCircle(cx + 10, cy - 12, 15, ink);
                 ds.FillEllipse(cx + 28, cy - 9, 10, 5, ink);
-                ds.FillCircle(cx + 14, cy - 15, 3.5f, Color.FromArgb(255, 0xFA, 0xFA, 0xFA));
+                ds.FillCircle(cx + 14, cy - 15, 3.5f, Ck(Color.FromArgb(255, 0xFA, 0xFA, 0xFA)));
                 break;
             case "magpie":
                 // 放大镜里一个「+」：超分 / 放大
@@ -915,10 +930,10 @@ public sealed partial class WallStage
                 break;
             case "pad":
                 ds.FillRoundedRectangle(cx - 32, cy - 16, 64, 36, 18, 18, ink);
-                ds.FillRectangle(cx - 21, cy - 1, 14, 4, Color.FromArgb(255, 0xFA, 0xFA, 0xFA));
-                ds.FillRectangle(cx - 16, cy - 6, 4, 14, Color.FromArgb(255, 0xFA, 0xFA, 0xFA));
-                ds.FillCircle(cx + 14, cy - 3, 3.5f, Color.FromArgb(255, 0xFA, 0xFA, 0xFA));
-                ds.FillCircle(cx + 21, cy + 4, 3.5f, Color.FromArgb(255, 0xFA, 0xFA, 0xFA));
+                ds.FillRectangle(cx - 21, cy - 1, 14, 4, Ck(Color.FromArgb(255, 0xFA, 0xFA, 0xFA)));
+                ds.FillRectangle(cx - 16, cy - 6, 4, 14, Ck(Color.FromArgb(255, 0xFA, 0xFA, 0xFA)));
+                ds.FillCircle(cx + 14, cy - 3, 3.5f, Ck(Color.FromArgb(255, 0xFA, 0xFA, 0xFA)));
+                ds.FillCircle(cx + 21, cy + 4, 3.5f, Ck(Color.FromArgb(255, 0xFA, 0xFA, 0xFA)));
                 break;
             case "power":
             {
@@ -996,7 +1011,7 @@ public sealed partial class WallStage
                 pb.EndFigure(CanvasFigureLoop.Closed);
                 using var hex = CanvasGeometry.CreatePath(pb);
                 ds.FillGeometry(hex, ink);
-                var light = Color.FromArgb(255, 0xFA, 0xFA, 0xFA);
+                var light = Ck(Color.FromArgb(255, 0xFA, 0xFA, 0xFA));
                 ds.DrawLine(cx, cy, cx, cy + 26, light, 3.5f);
                 ds.DrawLine(cx, cy, cx - 23, cy - 13, light, 3.5f);
                 ds.DrawLine(cx, cy, cx + 23, cy - 13, light, 3.5f);
@@ -1355,6 +1370,7 @@ public sealed partial class WallStage
         float k = _cs.K;
         RsShowEditPanel(rs, row.Title);
         var box = _rsBox!;
+        box.SelectionHighlightColor = CkSelectionBrush();
         box.Text = row.Value ?? "";
         box.AcceptsReturn = row.Multiline;
         box.TextWrapping = TextWrapping.Wrap;
@@ -1385,9 +1401,10 @@ public sealed partial class WallStage
             ds.Transform = Matrix3x2.CreateTranslation(pad - RsEdX, pad - RsEdY) * Matrix3x2.CreateScale(R);
             RsSoftShadow(ds, RsEdX, RsEdY + 10, RsEdW, RsEdH, 60, 18, 0.35f);
             ds.FillRoundedRectangle(RsEdX, RsEdY, RsEdW, RsEdH, 60, 60, RsBg);
+            if (CocoonPalette.Dark) DkEdge(ds, RsEdX, RsEdY, RsEdW, RsEdH, 60);
             // 左上：灰胶囊里 ✕ 圆章 + 返回箭头
-            ds.FillRoundedRectangle(58, 50, 134, 74, 37, 37, Color.FromArgb(255, 0xE2, 0xE3, 0xE7));
-            ds.FillCircle(94, 87, 21, Color.FromArgb(255, 0x9A, 0x9C, 0xA3));
+            ds.FillRoundedRectangle(58, 50, 134, 74, 37, 37, Ck(Color.FromArgb(255, 0xE2, 0xE3, 0xE7)));
+            ds.FillCircle(94, 87, 21, Ck(Color.FromArgb(255, 0x9A, 0x9C, 0xA3)));
             ds.DrawLine(87, 80, 101, 94, Color.FromArgb(255, 0xF2, 0xF2, 0xF4), 4, RwRoundStroke);
             ds.DrawLine(101, 80, 87, 94, Color.FromArgb(255, 0xF2, 0xF2, 0xF4), 4, RwRoundStroke);
             using (var pb = new CanvasPathBuilder(dev))
@@ -1404,25 +1421,27 @@ public sealed partial class WallStage
                     ds.DrawText(note, new Windows.Foundation.Rect(1100, 50, 600, 74), err ? RmRed : RsSub, nf);
             // 右上：紫胶囊里 ▶（确认键）+ 白色对勾圆
             RsSoftShadow(ds, 1734, 58, 126, 70, 35, 9, 0.45f);
-            using (var br = new CanvasLinearGradientBrush(dev, Color.FromArgb(255, 0x8A, 0x7B, 0xFF), Color.FromArgb(255, 0x7A, 0x3C, 0xFF)) { StartPoint = new Vector2(1730, 50), EndPoint = new Vector2(1864, 124) })
+            using (var br = new CanvasLinearGradientBrush(dev, CpPillStart, CpPillEnd) { StartPoint = new Vector2(1730, 50), EndPoint = new Vector2(1864, 124) })
                 ds.FillRoundedRectangle(1730, 50, 134, 74, 37, 37, br);
-            ds.FillCircle(1767, 87, 21, Color.FromArgb(255, 0xB9, 0xA9, 0xFF));
+            ds.FillCircle(1767, 87, 21, CpPillBadge);
             using (var pb = new CanvasPathBuilder(dev))
             {
                 pb.BeginFigure(1760, 77); pb.AddLine(1777, 87); pb.AddLine(1760, 97); pb.EndFigure(CanvasFigureLoop.Closed);
                 using var tri = CanvasGeometry.CreatePath(pb);
-                ds.FillGeometry(tri, Color.FromArgb(255, 0x7A, 0x4C, 0xFF));
+                ds.FillGeometry(tri, CpPillInk);
             }
             ds.FillCircle(1828, 87, 21, Color.FromArgb(255, 0xFA, 0xFA, 0xFA));
             using (var pb = new CanvasPathBuilder(dev))
             {
                 pb.BeginFigure(1818, 87); pb.AddLine(1825, 94); pb.AddLine(1838, 80); pb.EndFigure(CanvasFigureLoop.Open);
                 using var tick = CanvasGeometry.CreatePath(pb);
-                ds.DrawGeometry(tick, Color.FromArgb(255, 0x7A, 0x4C, 0xFF), 5, RwRoundStroke);
+                ds.DrawGeometry(tick, CpPillInk, 5, RwRoundStroke);
             }
             // 输入框：浅灰，上浅下深
-            using (var field = new CanvasLinearGradientBrush(dev, Color.FromArgb(255, 0xF2, 0xF3, 0xF6), Color.FromArgb(255, 0xE1, 0xE2, 0xE8)) { StartPoint = new Vector2(0, RsFieldY), EndPoint = new Vector2(0, RsFieldY + RsFieldH) })
-                ds.FillRoundedRectangle(RsFieldX, RsFieldY, RsFieldW, RsFieldH, 48, 48, field);
+            if (CocoonPalette.Dark) DkWell(ds, RsFieldX, RsFieldY, RsFieldW, RsFieldH, 48);
+            else
+                using (var field = new CanvasLinearGradientBrush(dev, Color.FromArgb(255, 0xF2, 0xF3, 0xF6), Color.FromArgb(255, 0xE1, 0xE2, 0xE8)) { StartPoint = new Vector2(0, RsFieldY), EndPoint = new Vector2(0, RsFieldY + RsFieldH) })
+                    ds.FillRoundedRectangle(RsFieldX, RsFieldY, RsFieldW, RsFieldH, 48, 48, field);
         }
         if (_rsEdPanel == null || _rsEdPanel.Parent != parent)
         {
@@ -1467,6 +1486,9 @@ public sealed partial class WallStage
         if (_rs is { } rs) RsPaint(rs);
     }
 
+    /// <summary>输入框选中文字的底色：主题深色（白字在上面浅色 / 暗色都读得清），不用系统蓝。每次显示输入框时取，跟着主题色变。</summary>
+    private static Microsoft.UI.Xaml.Media.SolidColorBrush CkSelectionBrush() => new(CocoonPalette.Current.Deep);
+
     private void RsEnsureBox()
     {
         if (_rsBox != null) return;
@@ -1476,7 +1498,7 @@ public sealed partial class WallStage
             BorderThickness = new Thickness(0),
             Padding = new Thickness(0),
             VerticalContentAlignment = VerticalAlignment.Center,
-            RequestedTheme = ElementTheme.Light,
+            RequestedTheme = CocoonPalette.Dark ? ElementTheme.Dark : ElementTheme.Light,
             IsSpellCheckEnabled = false,
             IsTextPredictionEnabled = false,
             Visibility = Visibility.Collapsed,

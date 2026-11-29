@@ -24,7 +24,8 @@ public sealed partial class WallStage
 {
     private const float LsW = 672, LsRad = 30;
     private static readonly Color LsScrim = Color.FromArgb(140, 24, 24, 28);
-    private static readonly Color LsSep = Color.FromArgb(255, 0xE6, 0xE7, 0xEA), LsGrey = Color.FromArgb(255, 0x8E, 0x90, 0x98);
+    private static Color LsSep => Ck(Color.FromArgb(255, 0xE6, 0xE7, 0xEA));
+    private static Color LsGrey => Ck(Color.FromArgb(255, 0x8E, 0x90, 0x98));
 
     private static readonly (string Id, string Label)[] LsMain =
     {
@@ -159,6 +160,26 @@ public sealed partial class WallStage
         ls.Panel.StartAnimation("Offset", CsV3(new Vector3(-LsW - 40, 0, 0), 200, new Bezier(0.4f, 0f, 0.6f, 1f)));
         After(230, () => { if (_ls == ls && ls.Gen == gen) LsDispose(); });
         Log.Info("left panel close");
+    }
+
+    /// <summary>
+    /// 进全屏页时收侧栏（11-28 jinyu：进手柄页会闪、还看到一个矩形框）：以前是侧栏滑走、首页去模糊、首页卡片的焦点框淡回来，
+    /// 同时页面才开始淡入——于是先露出一下清晰的首页和卡片焦点框。现在侧栏和首页的模糊原样留着，页面直接淡入盖在上面，
+    /// 等页面完全不透明了再在底下悄悄拆掉侧栏、去掉模糊（不显示首页焦点框，回来时由 LsPageClosed 重新打开侧栏）。
+    /// </summary>
+    private void LsCloseUnder(LsState ls)
+    {
+        if (!ls.Open) return;
+        ls.Open = false;
+        int gen = ++ls.Gen;
+        CurShow(ls.Cur, false, 60);
+        After(Reduced ? 1 : 520, () =>
+        {
+            if (_ls != ls || ls.Gen != gen) return;
+            RwBackdropFx(ls.Page, false, 1);
+            if (ls.Page.Rw is { PanelFocus: < 0, Disposed: false }) RwCursorShow(ls.Page, true);   // 页面已经盖住了，看不到
+            LsDispose();
+        });
     }
 
     private void LsDispose()
@@ -306,8 +327,8 @@ public sealed partial class WallStage
             ds.Clear(Colors.Transparent);
             ds.Transform = Matrix3x2.CreateTranslation(LsCardPad, LsCardPad) * Matrix3x2.CreateScale(R);
             RsSoftShadow(ds, 0, 6, LsCardW, LsCardH, LsCardR, 12, 0.12f);
-            ds.FillRoundedRectangle(0, 0, LsCardW, LsCardH, LsCardR, LsCardR, Color.FromArgb(255, 0xFF, 0xFF, 0xFF));
-            ds.DrawRoundedRectangle(0.5f, 0.5f, LsCardW - 1, LsCardH - 1, LsCardR, LsCardR, Color.FromArgb(255, 0xE8, 0xE9, 0xEC), 1);
+            ds.FillRoundedRectangle(0, 0, LsCardW, LsCardH, LsCardR, LsCardR, Ck(Color.FromArgb(255, 0xFF, 0xFF, 0xFF)));
+            ds.DrawRoundedRectangle(0.5f, 0.5f, LsCardW - 1, LsCardH - 1, LsCardR, LsCardR, Ck(Color.FromArgb(255, 0xE8, 0xE9, 0xEC)), 1);
         }
         ls.Card = G.Sprite(G.C.CreateSurfaceBrush(ls.CardSurf), relative: false);
         ls.Card.Size = new Vector2(w, h);
@@ -353,7 +374,7 @@ public sealed partial class WallStage
     private void LsGo(LsState ls, string id)
     {
         Log.Info($"left panel → {id}");
-        LsClose(instant: false);
+        LsCloseUnder(ls);
         _ccLight = true;   // Cocoon 样式页面（WallStage.CocoonPages.cs）
         CpReset();
         OpenControlCenter(quiet: true);

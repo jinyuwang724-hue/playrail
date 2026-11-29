@@ -44,8 +44,10 @@ public sealed partial class WallStage
     private static float SpPickRowH => SpPickPitch - SpSepH;
     private const float SpSubY = 217, SpSubRowH = 84;
 
-    private static readonly Color SpOn1 = Color.FromArgb(255, 0x8F, 0x8B, 0xFF), SpOn2 = Color.FromArgb(255, 0x73, 0x40, 0xFF);
-    private static readonly Color SpTileInk = Color.FromArgb(255, 0x2A, 0x2A, 0x31), SpMute = Color.FromArgb(255, 0x5D, 0x5D, 0x68);
+    private static Color SpOn1 => CocoonPalette.Current.SoftStart;
+    private static Color SpOn2 => CocoonPalette.Current.Deep;
+    private static Color SpTileInk => Ck(Color.FromArgb(255, 0x2A, 0x2A, 0x31));
+    private static Color SpMute => Ck(Color.FromArgb(255, 0x5D, 0x5D, 0x68));
 
     private static readonly (string Id, string Icon)[] SpTiles =
     {
@@ -346,7 +348,7 @@ public sealed partial class WallStage
             {
                 ds.Clear(Colors.Transparent);
                 ds.Transform = Matrix3x2.CreateScale(CsRaster);
-                using var br = new CanvasLinearGradientBrush(ds.Device, RwC1, Color.FromArgb(255, 0x73, 0x40, 0xFF)) { StartPoint = new Vector2(0, 0), EndPoint = new Vector2(SpTrackW, 0) };
+                using var br = new CanvasLinearGradientBrush(ds.Device, RwC1, SpOn2) { StartPoint = new Vector2(0, 0), EndPoint = new Vector2(SpTrackW, 0) };
                 ds.FillRoundedRectangle(0, 0, SpTrackW, 8, 4, 4, br);
             }
             ((CompositionSurfaceBrush)fillV.Brush).Surface = fs;
@@ -361,8 +363,8 @@ public sealed partial class WallStage
             {
                 ds.Clear(Colors.Transparent);
                 ds.Transform = Matrix3x2.CreateTranslation(kp, kp) * Matrix3x2.CreateScale(CsRaster);
-                SpShadow(ds, 0, 3, 56, 56, 28, 5, Color.FromArgb(89, 80, 40, 200));
-                using var br = new CanvasLinearGradientBrush(ds.Device, Color.FromArgb(255, 0x9A, 0x9C, 0xFF), Color.FromArgb(255, 0x6F, 0x3C, 0xFF)) { StartPoint = new Vector2(8, 0), EndPoint = new Vector2(48, 56) };
+                SpShadow(ds, 0, 3, 56, 56, 28, 5, CocoonPalette.Current.KnobShadow);
+                using var br = new CanvasLinearGradientBrush(ds.Device, CpKnobStart, CpKnobEnd) { StartPoint = new Vector2(8, 0), EndPoint = new Vector2(48, 56) };
                 ds.FillCircle(28, 28, 28, br);
             }
             ((CompositionSurfaceBrush)knob.Brush).Surface = ks;
@@ -398,9 +400,9 @@ public sealed partial class WallStage
             {
                 CompositionBrush brush = layer switch
                 {
-                    0 => G.Solid(Color.FromArgb(255, 0xD6, 0xD7, 0xDD)),
-                    1 => G.Solid(Color.FromArgb(255, 0x2B, 0x2B, 0x33)),
-                    _ => SpVGrad(Color.FromArgb(255, 0x9A, 0x9C, 0xFF), SpOn2),
+                    0 => CocoonPalette.Dark ? G.Solid(DkRgb(0x45464E)) : G.Solid(Color.FromArgb(255, 0xD6, 0xD7, 0xDD)),   // 面板换明暗时整个重建
+                    1 => CocoonPalette.Dark ? G.Solid(DkRgb(0xE6E7EC)) : G.Solid(Color.FromArgb(255, 0x2B, 0x2B, 0x33)),
+                    _ => SpVGrad(CpKnobStart, SpOn2),
                 };
                 var v = G.Sprite(brush, relative: false);
                 v.Size = new Vector2(6, th);
@@ -452,7 +454,11 @@ public sealed partial class WallStage
         var g = G.C.CreateLinearGradientBrush();
         g.StartPoint = new Vector2(0, 0); g.EndPoint = new Vector2(0, 1);
         float H = SpH1;
-        foreach (var (y, c) in new (float, int)[] { (0, 0xFAFAFA), (60 - SpT, 0xFAFAFA), (400 - SpT, 0xF6F7FA), (600 - SpT + 120, 0xF6F7FA), (1000 - SpT + 120, 0xF2F6FA), (H - 10, 0xF2F6FA), (H, 0xE7EAF1) })
+        // 暗色：上 #2C2D33 → 下 #222328，底边往里压暗到 #1B1C20（面板换明暗时整个重建，不用登记）
+        var stops = CocoonPalette.Dark
+            ? new (float, int)[] { (0, 0x2C2D33), (400 - SpT, 0x27282D), (1000 - SpT + 120, 0x222328), (H - 10, 0x222328), (H, 0x1B1C20) }
+            : new (float, int)[] { (0, 0xFAFAFA), (60 - SpT, 0xFAFAFA), (400 - SpT, 0xF6F7FA), (600 - SpT + 120, 0xF6F7FA), (1000 - SpT + 120, 0xF2F6FA), (H - 10, 0xF2F6FA), (H, 0xE7EAF1) };
+        foreach (var (y, c) in stops)
             g.ColorStops.Add(G.C.CreateColorGradientStop(Math.Clamp(y / H, 0, 1), C(c)));
         return g;
     }
@@ -461,8 +467,8 @@ public sealed partial class WallStage
     {
         var g = G.C.CreateLinearGradientBrush();
         g.StartPoint = new Vector2(0, 0); g.EndPoint = new Vector2(0, 1);
-        g.ColorStops.Add(G.C.CreateColorGradientStop(0, a));
-        g.ColorStops.Add(G.C.CreateColorGradientStop(1, b));
+        g.ColorStops.Add(CkStop(0, a));
+        g.ColorStops.Add(CkStop(1, b));
         return g;
     }
 
@@ -533,7 +539,7 @@ public sealed partial class WallStage
         ds.Clear(Colors.Transparent);
         ds.Transform = Matrix3x2.CreateTranslation(-x0, -y0) * Matrix3x2.CreateScale(CsRaster);
         ds.Antialiasing = CanvasAntialiasing.Antialiased;
-        RwDrawRight(ds, rw, -dx, clock, ampm);
+        RwDrawRight(ds, rw, -dx, clock, ampm, RmInk);   // 快捷面板是白卡（暗色模式下深灰），时间跟着换色
     }
 
     /// <summary>不随数值动的部分：滑块两端圆按钮和轨道、分组卡片（照二级页）、功耗单位。</summary>
@@ -550,16 +556,16 @@ public sealed partial class WallStage
             float y = k == 0 ? SpBriY : SpVolY, cy = y + SpSlH / 2;
             foreach (var (cx, icon) in new[] { (SpBX + 38, k == 0 ? "sp.sunlo" : muted ? "qam.mute" : "sp.vol0"), (SpBX + SpBW - 38, k == 0 ? "qam.sun" : "qam.vol") })
             {
-                ds.FillCircle(cx, cy, 38, Color.FromArgb(255, 0xE8, 0xE8, 0xEE));
+                if (CocoonPalette.Dark) DkOrb(ds, cx, cy, 38); else ds.FillCircle(cx, cy, 38, Color.FromArgb(255, 0xE8, 0xE8, 0xEE));
                 SpIcon(ds, icon, cx, cy, 34, SpTileInk, 2);
             }
-            ds.FillRoundedRectangle(SpTrackX0, cy - 4, SpTrackW, 8, 4, 4, Color.FromArgb(255, 0xDC, 0xDC, 0xE3));
+            if (CocoonPalette.Dark) DkWell(ds, SpTrackX0 - 2, cy - 5, SpTrackW + 4, 10, 5); else ds.FillRoundedRectangle(SpTrackX0, cy - 4, SpTrackW, 8, 4, 4, Color.FromArgb(255, 0xDC, 0xDC, 0xE3));
         }
         var seps = new List<float> { SpGY0 + SpPwH };
         for (int i = 1; i < 3; i++) seps.Add(SpGY0 + SpPwH + i * SpPickPitch);
         RsPaintGroupAt(ds, SpBX, SpBW, SpGY0, SpGY1, seps, SpSepH);
         using var uf = new CanvasTextFormat { FontFamily = RwPoppins, FontSize = 26, FontWeight = new Windows.UI.Text.FontWeight(600), VerticalAlignment = CanvasVerticalAlignment.Bottom };
-        ds.DrawText("W", new Windows.Foundation.Rect(SpRollX + 96, SpRollY, 40, 66 - 10), Color.FromArgb(255, 0x5F, 0x61, 0x68), uf);
+        ds.DrawText("W", new Windows.Foundation.Rect(SpRollX + 96, SpRollY, 40, 66 - 10), Ck(Color.FromArgb(255, 0x5F, 0x61, 0x68)), uf);
     }
 
     private bool SpTileOn(string id) => id switch
@@ -582,16 +588,20 @@ public sealed partial class WallStage
         {
             ds.Clear(Colors.Transparent);
             ds.Transform = Matrix3x2.CreateScale(CsRaster);
-            SpShadow(ds, pad, pad + 5, SpTile, SpTile, SpTile / 2, 6, Color.FromArgb(31, 30, 30, 50));
-            ds.FillCircle(c, c, SpTile / 2, Color.FromArgb(255, 0xF5, 0xF6, 0xF9));   // 关着的开关底（Cocoon 视频取色）
-            ds.DrawCircle(c, c, SpTile / 2 - 0.75f, Color.FromArgb(150, 255, 255, 255), 1.5f);
+            if (CocoonPalette.Dark) DkOrb(ds, c, c, SpTile / 2);   // 暗色：凸起的深色圆钮，顶上亮边
+            else
+            {
+                SpShadow(ds, pad, pad + 5, SpTile, SpTile, SpTile / 2, 6, Color.FromArgb(31, 30, 30, 50));
+                ds.FillCircle(c, c, SpTile / 2, Color.FromArgb(255, 0xF5, 0xF6, 0xF9));   // 关着的开关底（Cocoon 视频取色）
+                ds.DrawCircle(c, c, SpTile / 2 - 0.75f, Color.FromArgb(150, 255, 255, 255), 1.5f);
+            }
             SpIcon(ds, icon, c, c, 46, SpTileInk, 2.2f);
         }
         using (var ds = CanvasComposition.CreateDrawingSession(t.SOn))
         {
             ds.Clear(Colors.Transparent);
             ds.Transform = Matrix3x2.CreateScale(CsRaster);
-            SpShadow(ds, pad, pad + 6, SpTile, SpTile, SpTile / 2, 8, Color.FromArgb(89, 115, 64, 255));
+            SpShadow(ds, pad, pad + 6, SpTile, SpTile, SpTile / 2, 8, CocoonPalette.Current.TileGlow);
             using var br = new CanvasLinearGradientBrush(ds.Device, SpOn1, SpOn2) { StartPoint = new Vector2(pad + 20, pad), EndPoint = new Vector2(pad + SpTile - 20, pad + SpTile) };
             ds.FillCircle(c, c, SpTile / 2, br);
             SpIcon(ds, icon, c, c, 46, Colors.White, 2.2f);
@@ -1137,9 +1147,9 @@ public sealed partial class WallStage
                 {
                     float tw = 84, th = 50, tx = SpBX + SpBW - 6 - tw, ty = cy - th / 2;
                     if (on) { using var br = new CanvasLinearGradientBrush(ds.Device, RwC1, RwC2) { StartPoint = new Vector2(tx, ty), EndPoint = new Vector2(tx + tw, ty + th) }; ds.FillRoundedRectangle(tx, ty, tw, th, th / 2, th / 2, br); }
-                    else { ds.FillRoundedRectangle(tx, ty, tw, th, th / 2, th / 2, Color.FromArgb(255, 0xE4, 0xE5, 0xE9)); ds.DrawRoundedRectangle(tx + 1.5f, ty + 1.5f, tw - 3, th - 3, th / 2 - 1.5f, th / 2 - 1.5f, Color.FromArgb(255, 0x9A, 0x9C, 0xA3), 3); }
+                    else { CpToggleOffTrack(ds, tx, ty, tw, th, 3); }
                     RsSoftShadow(ds, (on ? tx + tw - 25 : tx + 25) - 18, cy - 18 + 2, 36, 36, 18, 3, 0.22f);
-                    ds.FillCircle(on ? tx + tw - 25 : tx + 25, cy, 18, Color.FromArgb(255, 0xFA, 0xFA, 0xFA));
+                    ds.FillCircle(on ? tx + tw - 25 : tx + 25, cy, 18, CpKnobFill(on));
                 }
                 else if (right == "lock") SpIcon(ds, "qam.lock", SpBX + SpBW - 24, cy, 26, SpMute, 2);
                 else if (right.Length > 0)
@@ -1147,7 +1157,7 @@ public sealed partial class WallStage
                     using var rf = new CanvasTextFormat { FontFamily = RmFont(right), FontSize = 22, FontWeight = RsWt(right, 500), HorizontalAlignment = CanvasHorizontalAlignment.Right, VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap };
                     ds.DrawText(right, new Windows.Foundation.Rect(SpBX + 300, y, SpBW - 306, SpSubRowH), SpMute, rf);
                 }
-                if (i > 0) ds.FillRectangle(SpBX + 62, y - 1, SpBW - 68, 2, Color.FromArgb(255, 0xE6, 0xE7, 0xEA));
+                if (i > 0) ds.FillRectangle(SpBX + 62, y - 1, SpBW - 68, 2, Ck(Color.FromArgb(255, 0xE6, 0xE7, 0xEA)));
             }
         }
     }
@@ -1257,7 +1267,7 @@ public sealed partial class WallStage
         for (int i = 0; i < 4; i++)
         {
             float h = 8 + i * 6, x = cx - 14 + i * 8;
-            ds.FillRoundedRectangle(x, cy + 13 - h, 5, h, 2.5f, 2.5f, i < bars ? SpTileInk : Color.FromArgb(255, 0xC9, 0xCB, 0xD2));
+            ds.FillRoundedRectangle(x, cy + 13 - h, 5, h, 2.5f, 2.5f, i < bars ? SpTileInk : Ck(Color.FromArgb(255, 0xC9, 0xCB, 0xD2)));
         }
     }
 
@@ -1305,6 +1315,7 @@ public sealed partial class WallStage
     private void SpEditBegin(SpState sp, QamWireless.Entry e)
     {
         var box = SpEnsurePw();
+        box.SelectionHighlightColor = CkSelectionBrush();
         var ed = new SpEditState { Net = e };
         _spEdit = ed;
         Cue(Sfx.Activate);

@@ -514,6 +514,9 @@ public static class Bench
         try
         {
             await Task.Delay(1800);
+            // --dark：录屏自测期间临时开 Cocoon 暗色模式，跑完恢复
+            bool darkProbe = Program.Args.Contains("--dark"), darkWas = s.ProbeDark(darkProbe ? true : null);
+            try {
             switch (state)
             {
                 case "expand": s.Activate(); break;
@@ -570,7 +573,12 @@ public static class Bench
                 case "recgpc": await s.RecGpcAsync(); break;
                 case "recalbum": await s.RecAlbumAsync(); break;
                 case "recplay": await s.RecPlayAsync(); break;
+                case "recaccent": await s.RecAccentAsync(); break;
+                case "recdarkmenu": await s.RecDarkMenuAsync(); break;
+                case "recdarkfade": await s.RecDarkFadeAsync(); break;
+                case "recbg": await s.RecBgAsync(); break;
                 case "recthemes": await s.RecThemesAsync(); break;
+                case "recgaps": await s.RecGapsAsync(); break;
                 case "gstest": s.DemoGameSessionProbe(); break;
                 case "npattach": s.DemoAttachRunningGame(); break;
                 case "recplaying": await RecPlayingAsync(s); break;
@@ -652,6 +660,7 @@ public static class Bench
                     break;
                 }
             }
+            } finally { if (darkProbe) s.ProbeDark(darkWas); }
             Log.Info($"state {state} reached");
         }
         catch (Exception ex) { Log.Error("state", ex); }
