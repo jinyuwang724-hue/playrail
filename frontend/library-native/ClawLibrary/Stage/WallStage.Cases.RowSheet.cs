@@ -152,7 +152,10 @@ public sealed partial class WallStage
     // 11-29 起不再照这个时间线：面板和内容一起从 0.86 放大（160 ms），行 40 ms 起每行 12 ms，焦点框 ≤ 260 ms（见 RsEnter）。
     // 退回菜单：面板缩回中心消失（70 ms），菜单白卡和焦点框回来，封面从左边飞回原位（170 ms）。
 
-    private void RsOpen(LibraryItem g, CsPage p, RsPage first)
+    /// <summary>二级页开在控制中心上面（设置 › 添加游戏）：面板挂在最上层，输入先给它，关掉回到设置。</summary>
+    private bool _rsOverCc;
+
+    private void RsOpen(LibraryItem g, CsPage p, RsPage first, bool overCc = false)
     {
         if (_cs == null) return;
         RsCloseAll(instant: true);
@@ -187,7 +190,15 @@ public sealed partial class WallStage
         scroll.Children.InsertAtTop(rows);
         foreach (var v in new Visual[] { scroll, rs.Skel, rs.Custom, rs.Title, rs.Chev }) body.Children.InsertAtTop(v);
         foreach (var v in new Visual[] { scrim, rs.Sheet, body, rs.Glow, rs.Line, rs.Line2, rs.Rim }) root.Children.InsertAtTop(v);
-        _cs.Root.Children.InsertAtTop(root);
+        _rsOverCc = overCc;
+        if (overCc)
+        {
+            // 和首页同一套 1920×1200 坐标：照抄首页层的缩放和偏移
+            root.Scale = _cs.Root.Scale;
+            root.Offset = _cs.Root.Offset;
+            _top.Children.InsertAtTop(root);
+        }
+        else _cs.Root.Children.InsertAtTop(root);
         RsPaintSheet(rs);
         RsPaintCursor(rs);
         if (fromMenu) RmHideForSheet();
@@ -273,11 +284,12 @@ public sealed partial class WallStage
         if (_rs is not { } rs) return;
         RsEndEdit(commit: false);
         _rs = null;
+        _rsOverCc = false;
         rs.EnterSeq++;
         if (_rsOwnsGs) { _rsOwnsGs = false; _gsItem = null; _gsState = null; }
         void Drop()
         {
-            _cs?.Root.Children.Remove(rs.Root);
+            (rs.Root.Parent as ContainerVisual)?.Children.Remove(rs.Root);
             foreach (var s in new[] { rs.SheetSurf, rs.GlowSurf, rs.LineSurf, rs.RimSurf, rs.SkelSurf, rs.GroupsSurf, rs.TitleSurf, rs.CustomSurf, rs.ChevSurf }) s?.Dispose();
             foreach (var s in rs.RowSurf) s.Dispose();
             foreach (var s in rs.GroupSurf) s?.Dispose();

@@ -60,9 +60,7 @@ public sealed partial class WallStage
     private bool CaOpenAdd()
     {
         if (CurrentTheme != UiTheme.Cocoon || _cs?.Page == null) return false;
-        bool cc = _ccOpen;
-        if (cc) { _ccFadeClose = true; CloseControlCenter(); }   // 正常关控制中心（首页淡回来）；只 Hide 不复原首页会黑屏
-        After(cc ? 320 : 0, () => CaOpenSheet(CaBrowsePage(null)));
+        CaOpenSheet(CaBrowsePage(null));   // 在设置上面压一层（11-29 jinyu：不要先跳回游戏库）
         return true;
     }
 
@@ -70,15 +68,14 @@ public sealed partial class WallStage
     private bool CaOpenFolders()
     {
         if (CurrentTheme != UiTheme.Cocoon || _cs?.Page == null || _prefs.Folders.Length == 0) return false;
-        if (_ccOpen) { _ccFadeClose = true; CloseControlCenter(); }   // 正常关控制中心（首页淡回来）；只 Hide 不复原首页会黑屏
-        After(320, () => { if (CaOpenSheet(CaBrowsePage(null))) CaStartBatch(_prefs.Folders.Length == 1 ? _prefs.Folders[0] : null); });
+        if (CaOpenSheet(CaBrowsePage(null))) CaStartBatch(_prefs.Folders.Length == 1 ? _prefs.Folders[0] : null);
         return true;
     }
 
     private bool CaOpenSheet(RsPage first)
     {
         if (_cs?.Page is not { } p) return false;
-        RsOpen(new LibraryItem { Id = "__add", Title = "添加游戏", Kind = ItemKind.Game }, p, first);
+        RsOpen(new LibraryItem { Id = "__add", Title = "添加游戏", Kind = ItemKind.Game }, p, first, overCc: _ccOpen);
         return true;
     }
 

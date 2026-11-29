@@ -396,6 +396,7 @@ public sealed partial class WallStage
         MarkInput();
         if (_ob != null) return;
         if (MorphIntercept()) return;
+        if (_ccOpen && _rsOverCc && _rs != null) { RsSave(); return; }
         if (_ccOpen && CtpPadY()) return;
         if (_ccOpen && _agOpen) { AgY(); return; }
         if (_ccOpen && _gpOpen) { GpPadButton(isY: true); return; }

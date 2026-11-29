@@ -802,6 +802,7 @@ public sealed partial class WallStage : IDisposable
         if (_ob != null) { ObMove(dir); return; }
         if (LaunchMotionIntercept(false, dir)) { if (_lm?.Mode != LmMode.Playing) Cue(Sfx.None); return; }
         if (MorphIntercept()) return;
+        if (_ccOpen && _rsOverCc && _rs != null) { RsMove(dir); return; }
         if (_ccOpen) { CcMove(dir); return; }
         if (CsActive) { CsMove(dir); return; }
         if (RailMove(dir)) return;
@@ -828,6 +829,7 @@ public sealed partial class WallStage : IDisposable
         if (_ob != null) { ObActivate(); return; }
         if (LaunchMotionIntercept(false, activate: true)) { if (_lm?.Mode != LmMode.Playing) Cue(Sfx.None); return; }
         if (MorphIntercept()) return;
+        if (_ccOpen && _rsOverCc && _rs != null) { RsActivate(); return; }
         if (_ccOpen) { CcActivate(); return; }
         if (CsActive) { CsActivate(); return; }
         if (RailActivate()) return;
@@ -913,6 +915,7 @@ public sealed partial class WallStage : IDisposable
         if (_ob != null) { ObBack(); return; }
         if (LaunchMotionIntercept(true)) return;
         if (MorphIntercept()) return;
+        if (_ccOpen && _rsOverCc && _rs != null) { RsBack(); return; }
         if (_ccOpen) { if (!CcChromeBack()) CloseControlCenter(); return; }
         if (CsActive)
         {
@@ -1140,6 +1143,7 @@ public sealed partial class WallStage : IDisposable
         if (ConsumeScreensaverWake()) return;
         if (_backgroundSettingsOpen) return;
         MarkInput();
+        if (_ccOpen && _rsOverCc && _rs != null) { RsTab(delta); return; }
         if (_ccOpen && CtpSwitchTab(delta)) return;
         if (_ccOpen && _agOpen) { AgSwitchTab(delta); return; }   // 添加游戏页换图种
         if (_ccOpen && _gpOpen) { GpSwitchTab(delta); return; }   // 手柄页「选择指令」里 LB / RB 换页签
