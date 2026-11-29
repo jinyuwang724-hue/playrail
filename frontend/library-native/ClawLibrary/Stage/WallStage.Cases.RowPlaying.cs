@@ -1,10 +1,10 @@
 // 「单行」样式的正在游玩（11-21 jinyu：照 Cocoon「game quit」视频，替换原来的「正在游戏」整屏面板）：
 //   回到游戏库：不弹整屏面板，首页照常显示，正在跑的那张卡盖一层淡紫、右上角一个红色 ✕ 角标，焦点落到它上面；
 //     A 回到游戏，X（或点 ✕ 角标）弹「退出游戏」小窗；
-//   退出游戏小窗：标题栏「B ←  退出游戏」、游戏图标、「未保存的进度会丢失」、一整条绿色「Ⓐ 强制退出」；
+//   退出游戏小窗：标题栏「B ←  退出游戏」、游戏图标、「未保存的进度会丢失」、一整条红色「Ⓐ 强制退出」（11-29 起，原来是绿色）；
 //     按下后按钮变「正在关闭游戏…」，关掉后小窗直接消失，右上角弹一张会话卡「游戏名 / 已保存 · 本次玩了 N 分钟」；
-//   另一款在跑时启动新游戏：「切换游戏」小窗——两个图标中间一个紫色箭头、一段说明、
-//     白色「Ⓨ 直接启动」（两个都开着）和绿色「Ⓐ 退出并启动」。
+//   另一款在跑时启动新游戏：「切换游戏」小窗——两个图标中间一个紫色箭头（11-29 起不写说明段落）、
+//     白色「Ⓨ 直接启动」（两个都开着）和主题色「Ⓐ 退出并启动」。
 // 小窗背景和游戏菜单同一套：首页组件层模糊 + 深灰遮罩；出现约 80 ms（0.94 → 1 放大 + 淡入），关掉几乎是一帧。
 using System.Numerics;
 using ClawLibrary.Data;
@@ -52,31 +52,12 @@ public sealed partial class WallStage
     private (float H, float TextBottom) RqMeasure(RqState rq)
     {
         float y = RqCoverY + RqCoverH + 44;
-        if (rq.Next != null)
-        {
-            using var lay = RqTextLayout(G.Device, rq);
-            y += (float)lay.LayoutBounds.Height;
-            y += 28;
-        }
+        // 11-29 jinyu：切换游戏不再写说明段落（两张封面 + 箭头已经说清楚），提示直接在封面下面
         float textBottom = y;
         float warnBottom = y + 44;
         return (warnBottom + 36 + RqBtnH + 40, textBottom);
     }
 
-    private static string RqSwitchText(RqState rq) => $"「{rq.Running.Item.Title}」还在运行。先退出它再启动「{rq.Next!.Title}」，或者直接启动，两个游戏同时开着。";
-
-    private static CanvasTextLayout RqTextLayout(ICanvasResourceCreator dev, RqState rq)
-    {
-        string a = rq.Running.Item.Title, b = rq.Next!.Title, text = RqSwitchText(rq);
-        using var tf = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 36, FontWeight = new Windows.UI.Text.FontWeight(400), HorizontalAlignment = CanvasHorizontalAlignment.Center, WordWrapping = CanvasWordWrapping.Wrap };
-        var lay = new CanvasTextLayout(dev, text, tf, RqTextW, 400);
-        lay.SetFontWeight(1, a.Length, new Windows.UI.Text.FontWeight(600));
-        int bi = text.IndexOf(b, a.Length + 2, StringComparison.Ordinal);
-        if (bi >= 0) lay.SetFontWeight(bi, b.Length, new Windows.UI.Text.FontWeight(600));
-        lay.LineSpacingMode = CanvasLineSpacingMode.Proportional;
-        lay.LineSpacing = 1.3f;
-        return lay;
-    }
     private static readonly Color RqGreenA = Color.FromArgb(255, 0x72, 0xE0, 0x96), RqGreenB = Color.FromArgb(255, 0x0E, 0xCB, 0xAA);
     private static readonly Color RqBadge = Color.FromArgb(255, 0xF2, 0x56, 0x6E);
 
@@ -345,8 +326,6 @@ public sealed partial class WallStage
             if (sw)
             {
                 RqArrow(ds, RqW / 2, RqCoverY + RqCoverH / 2);
-                using var lay = RqTextLayout(ds.Device, rq);
-                ds.DrawTextLayout(lay, (RqW - RqTextW) / 2, RqCoverY + RqCoverH + 44, RmInk);
             }
             string warn = rq.Failed ? "没能结束游戏，可以再试一次" : "未保存的进度会丢失";
             using (var wf = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 32, FontWeight = new Windows.UI.Text.FontWeight(500), HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center })
@@ -355,9 +334,9 @@ public sealed partial class WallStage
             if (sw)
             {
                 RqButton(ds, 37, by, 404, "Y", "直接启动", green: false, busy: false);
-                RqButton(ds, 479, by, 404, "A", rq.Busy ? "正在关闭游戏…" : "退出并启动", green: true, busy: rq.Busy);
+                RqButton(ds, 479, by, 404, "A", rq.Busy ? "正在关闭游戏…" : "退出并启动", green: true, busy: rq.Busy, accent: true);
             }
-            else RqButton(ds, 37, by, RqW - 74, "A", rq.Busy ? "正在关闭游戏…" : "强制退出", green: true, busy: rq.Busy);
+            else RqButton(ds, 37, by, RqW - 74, "A", rq.Busy ? "正在关闭游戏…" : "强制退出", green: true, busy: rq.Busy, red: true);
         }
         ((CompositionSurfaceBrush)rq.Card.Brush).Surface = rq.CardSurf;
         rq.Card.Size = new Vector2(w, hh);

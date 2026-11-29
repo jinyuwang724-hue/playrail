@@ -377,9 +377,6 @@ public sealed partial class WallStage
                     Id = "mode",
                     Kind = CgpRowKind.Dropdown,
                     Title = "当前控制模式",
-                    Sub = desk
-                        ? (GpWantDesktop ? "游戏库在前台时保持手柄导航，离开后自动切为键鼠" : "切换到桌面模式后，以下键鼠映射将在桌面生效")
-                        : (GpWantDesktop ? "游戏库在前台时保持手柄导航，离开后自动切为键鼠" : "简单改键直写固件零延迟，多触发自动启用输入层"),
                     Options = new[] { "手柄模式（XInput）", "桌面模式（键鼠）" },
                     Choice = modeIdx,
                     Disabled = _gpFw == null,
@@ -438,7 +435,6 @@ public sealed partial class WallStage
                     Id = "swap",
                     Kind = CgpRowKind.Toggle,
                     Title = "左右摇杆互换",
-                    Sub = "直接写入手柄固件，全局生效",
                     Choice = swap ? 1 : 0,
                     Changed = swap,
                     Disabled = _gpFw == null,
@@ -540,7 +536,7 @@ public sealed partial class WallStage
                     Id = "qt",
                     Kind = CgpRowKind.Toggle,
                     Title = "快速触发",
-                    Sub = tl == null ? fwMissing : quick ? "开 · 轻按即触发满行程" : "关 · 保持线性模拟行程",
+                    Sub = tl == null ? fwMissing : null,
                     Choice = quick ? 1 : 0,
                     Changed = quick,
                     Disabled = tl == null,

@@ -28,7 +28,7 @@ public sealed partial class WallStage
         public int Idx;                // 网格里的焦点
         public int Scroll;             // 网格第一行
         public bool Busy;
-        public string Status = "选好来源按 A 获取图片";
+        public string Status = "";
         public List<string>? Local;
         public readonly Dictionary<string, int> Orig = new();
         public readonly HashSet<string> Searched = new();
@@ -96,7 +96,7 @@ public sealed partial class WallStage
             }
             foreach (var (kind, _) in RaKinds) a.Orig[kind] = d.Pick.GetValueOrDefault(kind, -1);
             a.D = d;
-            a.Status = "选好来源按 A 获取图片";
+            a.Status = "";
         }
         catch (Exception ex) { Log.Warn($"art page load: {ex.Message}"); a.Status = "没读到这款游戏的图"; }
         a.Busy = false;
