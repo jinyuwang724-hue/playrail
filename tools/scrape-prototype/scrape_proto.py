@@ -198,7 +198,7 @@ def markers(title):
     s = re.sub(r"(?<![a-z])(plus)(?![a-z])", " + ", s)
     s = re.sub(rf"(?i)(?<![a-z])({EDITION_WORDS})(?![a-z])", " ", s)   # editions do not make another work
     found = set()
-    for n in re.findall(r"(?<![\d.])(\d{1,2})(?![\d.])", s):
+    for n in re.findall(r"(?<!\d)(?<!\d\.)(\d{1,2})(?![\d.]?\d)", s):   # vol.2 counts, 1.20 does not
         found.add(str(int(n)))
     if re.search(r"(?<![a-z])(ss|second\s*season)(?![a-z])", s):
         found.add("ss")

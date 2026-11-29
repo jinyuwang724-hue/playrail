@@ -248,7 +248,8 @@ public static class LocalScrape
         s = Regex.Replace(s, @"(?<![a-z])(plus)(?![a-z])", " + ");
         s = Edition.Replace(s, " ");
         var found = new HashSet<string>();
-        foreach (Match m in Regex.Matches(s, @"(?<![\d.])(\d{1,2})(?![\d.])")) found.Add(int.Parse(m.Value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture));
+        // vol.2 也算；1.20 这种版本号不算
+        foreach (Match m in Regex.Matches(s, @"(?<!\d)(?<!\d\.)(\d{1,2})(?![\d.]?\d)")) found.Add(int.Parse(m.Value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture));
         if (Regex.IsMatch(s, @"(?<![a-z])(ss|second\s*season)(?![a-z])")) found.Add("ss");
         if (Regex.IsMatch(s, @"(?<![a-z])(fd|fan\s*disc)(?![a-z])")) found.Add("fd");
         if (s.Contains('+')) found.Add("+");
@@ -598,7 +599,7 @@ public static class LocalScrape
             var r = await GetJson("https://api.vndb.org/kana/vn", new JsonObject
             {
                 ["filters"] = new JsonArray("id", "=", pick.Id),
-                ["fields"] = "title,alttitle,titles.title,titles.lang,released,developers.name,description,image.url,image.sexual,image.dims,screenshots.url,screenshots.sexual,screenshots.dims,extlinks.name,extlinks.id",
+                ["fields"] = "title,alttitle,aliases,titles.title,titles.latin,titles.lang,released,developers.name,description,image.url,image.sexual,image.dims,screenshots.url,screenshots.sexual,screenshots.dims,extlinks.name,extlinks.id",
             }, vndb: true);
             vn = Arr(r?["results"]).FirstOrDefault();
             foreach (var l in Arr(vn?["extlinks"]))
@@ -649,16 +650,53 @@ public static class LocalScrape
         }
         if (vn != null) Put("description", Regex.Replace(S(vn["description"]), @"\[/?[a-z]+[^\]]*\]", "").Trim(), "VNDB · 英文");
         if (pick.Source == "steam") Put("title", pick.Name, "Steam");
-        // 图：SteamGridDB（按英文名 / 罗马音 / Steam 英文名精确匹配）→ Steam 官方 → VNDB
+        // 图：SteamGridDB → Steam 官方 → VNDB。
+        // 找 SteamGridDB 上的同一款（11-29：VNDB 认出来的有一半在 SteamGridDB 上没对上）：
+        //   搜英文名、罗马音、日文原名、前两个别名、Steam 英文名；SteamGridDB 的名字和 VNDB 的任何一个标题（含别名）
+        //   归一后相同，或者去掉副标题后相同 / 一个是另一个的开头（≥ 6 字，年份相同或缺），都算——但续作标记必须一致
+        //   （Amakano+ 不能落到 Amakano，Vol.2 不能落到 Vol.3）。+ 和 Plus 当成一样。
         string? sg = pick.Source == "sgdb" ? pick.Id : null;
-        // 「Amakano+」在 SteamGridDB 上叫「Amakano Plus」：+ 和 Plus 当成一样
         static string NormPlus(string? s) => Norm(Regex.Replace(s ?? "", @"\s*\+", " plus "));
-        if (sg == null)
-            foreach (var q in new[] { en, vn != null ? S(vn["title"]) : null, enSteam, pick.Source == "steam" ? pick.Name : null }.Where(x => !string.IsNullOrEmpty(x)).SelectMany(x => x!.Contains('+') ? new[] { x!, Regex.Replace(x!, @"\s*\+", " Plus") } : new[] { x! }))
+        static string Base(string s) => NormPlus(Regex.Split(Regex.Replace(Nfkc(s), @"\s*[(\[（【][^)\]）】]*[)\]）】]", " "), @"\s+[-~:：]\s*|\s*[~:：]\s*")[0]);   // 去掉括号（Adult Version）和副标题
+        var vnTitles = new List<string>();
+        if (vn != null)
+        {
+            vnTitles.Add(S(vn["title"])); vnTitles.Add(S(vn["alttitle"]));
+            foreach (var t in Arr(vn["titles"])) { vnTitles.Add(S(t["title"])); vnTitles.Add(S(t["latin"])); }
+            // 别名里有「Zombie」这种很短的俗称，会对上 SteamGridDB 上同名的别的游戏：短于 8 个字的别名不拿来比
+            foreach (var a in Arr(vn["aliases"])) if (Norm(S(a)).Length >= 8) vnTitles.Add(S(a));
+        }
+        foreach (var x in new[] { enSteam, pick.Source == "steam" ? pick.Name : null }) if (!string.IsNullOrEmpty(x)) vnTitles.Add(x);
+        vnTitles = vnTitles.Where(t => t.Length > 0).Distinct().ToList();
+        string year = vn != null && S(vn["released"]) is { Length: >= 4 } rel ? rel[..4] : "";
+        bool Same(LsCand g)
+        {
+            string gn = NormPlus(g.Name), gb = Base(g.Name);
+            var gm = Markers(Regex.Replace(g.Name, @"(?i)plus", "+"));
+            foreach (var t in vnTitles)
             {
-                var hit = (await SgdbSearch(q)).FirstOrDefault(g => NormPlus(g.Name) == NormPlus(q));
+                if (!Markers(Regex.Replace(t, @"(?i)plus", "+")).SetEquals(gm)) continue;
+                string tn = NormPlus(t);
+                if (gn == tn) return true;
+                string tb = Base(t);
+                if (gb.Length >= 6 && gb == tb) return true;
+                bool yearOk = year.Length == 0 || g.Year.Length == 0 || g.Year == year;
+                if (yearOk && Math.Min(gn.Length, tn.Length) >= 6 && Math.Min(gn.Length, tn.Length) >= 0.6 * Math.Max(gn.Length, tn.Length) && (gn.StartsWith(tn) || tn.StartsWith(gn))) return true;
+            }
+            return false;
+        }
+        if (sg == null)
+        {
+            var queries = new List<string?> { en, vn != null ? S(vn["title"]) : null, vn != null ? S(vn["alttitle"]) : null };
+            queries.AddRange(Arr(vn?["aliases"]).Take(2).Select(S));
+            queries.Add(enSteam);
+            if (pick.Source == "steam") queries.Add(pick.Name);
+            foreach (var q in queries.Where(x => !string.IsNullOrEmpty(x)).Distinct().SelectMany(x => x!.Contains('+') ? new[] { x!, Regex.Replace(x!, @"\s*\+", " Plus") } : new[] { x! }))
+            {
+                var hit = (await SgdbSearch(q)).FirstOrDefault(Same);
                 if (hit != null) { sg = hit.Id; break; }
             }
+        }
         if (sg != null)
         {
             f.Ids["sgdb"] = sg;
