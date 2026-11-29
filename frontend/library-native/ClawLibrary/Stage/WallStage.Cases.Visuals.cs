@@ -427,9 +427,19 @@ public sealed partial class WallStage
         var root = G.Container(relative: false);
         root.Size = size;
         var shadow = G.Sprite(_csShadowBrush);
-        shadow.Size = new Vector2(CsSoftPad * 2 - 30, CsSoftPad * 2 - 30);
-        shadow.Offset = new Vector3(-CsSoftPad + 15, -CsSoftPad + 15 + 10, 0);
-        shadow.Opacity = 0.45f;
+        if (circle)
+        {
+            // Cocoon 封面在同色系横幅背景上容易融边：阴影略往外展并沉一点，稳住卡片轮廓
+            shadow.Size = new Vector2(CsSoftPad * 2 - 14, CsSoftPad * 2 - 14);
+            shadow.Offset = new Vector3(-CsSoftPad + 7, -CsSoftPad + 7 + 12, 0);
+            shadow.Opacity = 0.52f;
+        }
+        else
+        {
+            shadow.Size = new Vector2(CsSoftPad * 2 - 30, CsSoftPad * 2 - 30);
+            shadow.Offset = new Vector3(-CsSoftPad + 15, -CsSoftPad + 15 + 10, 0);
+            shadow.Opacity = 0.45f;
+        }
         var glow = G.Sprite(tint.Glow);
         glow.Size = new Vector2(CsSoftPad * 2 - 20, CsSoftPad * 2 - 20);
         glow.Offset = new Vector3(-CsSoftPad + 10, -CsSoftPad + 10 + 18, 0);
@@ -502,6 +512,25 @@ public sealed partial class WallStage
         face.Children.InsertAtTop(c.Shine);
         c.Dim.Opacity = 0;
         face.Children.InsertAtTop(c.Dim);
+        if (circle)
+        {
+            // 双层极细内轮廓：外层 1.5px 轻暗边防亮黄/亮白同色背景融边，内层 1px 微白边在暗底上提亮轮廓
+            var edgeVis = G.C.CreateShapeVisual();
+            edgeVis.RelativeSizeAdjustment = Vector2.One;
+            foreach (var (inset, col, th) in new[] { (0.75f, Gfx.Rgba(0, 0, 0, 0.24), 1.5f), (1.75f, Gfx.Rgba(255, 255, 255, 0.20), 1f) })
+            {
+                var eg = G.C.CreateRoundedRectangleGeometry();
+                eg.Offset = new Vector2(inset, inset);
+                eg.CornerRadius = new Vector2(MathF.Max(0, r0 - inset));
+                var ee = G.C.CreateExpressionAnimation($"Vector2(v.Size.X - {(inset * 2).ToString(System.Globalization.CultureInfo.InvariantCulture)}, v.Size.Y - {(inset * 2).ToString(System.Globalization.CultureInfo.InvariantCulture)})");
+                ee.SetReferenceParameter("v", root);
+                eg.StartAnimation("Size", ee);
+                var es = G.C.CreateSpriteShape(eg);
+                es.StrokeBrush = G.Solid(col); es.StrokeThickness = th; es.IsStrokeNonScaling = true;
+                edgeVis.Shapes.Add(es);
+            }
+            face.Children.InsertAtTop(edgeVis);
+        }
         // 焦点描边：圆角外面 3 px 白（box-shadow 0 0 0 3px #fff）
         c.Ring.RelativeSizeAdjustment = Vector2.One;
         c.Ring.Size = new Vector2(12, 12);

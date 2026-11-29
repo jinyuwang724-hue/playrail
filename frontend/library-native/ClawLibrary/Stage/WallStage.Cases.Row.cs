@@ -24,8 +24,10 @@ namespace ClawLibrary.Stage;
 
 public sealed partial class WallStage
 {
-    private const float RwW = 280, RwH = 420, RwPitch = 330, RwX = 62, RwBottom = 64, RwFocus = 1.15f, RwRound = 0.17391305f;
+    private const float RwW = 280, RwH = 420, RwPitch = 330, RwX = 62, RwBottom = 76, RwFocus = 1.15f, RgFocus = 1.10f, RwRound = 0.17391305f;
     private const float RwY = CsH - RwBottom - RwH;
+    private static float RwFocusOf(CsPage p) => p.Tab == 0 ? RwFocus : RgFocus;
+    private static float RwFocusOf(CsCase c) => c.Size.X < RwW - 1 ? RgFocus : RwFocus;
     /// <summary>Cocoon 设备上 1 dp ≈ 1.75 px（截图反推）；规格里的 dp 数值都乘这个换成我们的设计单位。</summary>
     private const float RwDp = 1.75f;
     private const float RwThick = 0.6f, RwSw = 8 * RwDp * RwThick;
@@ -351,27 +353,39 @@ public sealed partial class WallStage
         float dx = MathF.Round(clockW - RwClockW0);
         var panelR = (X: 1496 - dx, Y: 23f, W: 386 + dx, H: 112f, R: 36f, Kind: 0);
         RwPanel(rw, ref rw.LSurf, rw.PanelL, RwPanelL, R, ds => RwDrawLeft(ds, rw));
-        // 背景暗（深色壁纸、游戏横幅、视频）时磨砂也是暗的：时间改白字，不然看不清
-        Color? ink = !CocoonPalette.Dark && RwPanelLum(rw, panelR.X, panelR.Y, panelR.W, panelR.H, R) < 0.42f ? Color.FromArgb(255, 0xF2, 0xF3, 0xF6) : null;
+        // 只按时钟文字正后方的磨砂像素算对比度（整块面板求均值会在左亮右暗/中灰壁纸上误判成深字）
+        Color? ink = !CocoonPalette.Dark && RwClockNeedsLightInk(rw, 1680 - dx, 54, clockW + 12, 46, R) ? Color.FromArgb(255, 0xF6, 0xF7, 0xFA) : null;
         RwPanel(rw, ref rw.RSurf, rw.PanelR, panelR, R, ds => RwDrawRight(ds, rw, -dx, clock, ampm, ink));
     }
 
-    /// <summary>面板那块背景（模糊后）的平均亮度，算上磨砂往中灰拉的那 20 %。</summary>
-    private static float RwPanelLum(RwChrome rw, float x, float y, float w, float h, float R)
+    /// <summary>采样时钟文字背后磨砂后的真实相对亮度，对比深字 #212121 与白字 #F6F7FA 的 WCAG 对比度决定字色。</summary>
+    private static bool RwClockNeedsLightInk(RwChrome rw, float x, float y, float w, float h, float R)
     {
         try
         {
-            if (rw.Soft == null) return 1;
+            if (rw.Soft == null) return false;
             int x0 = Math.Max(0, (int)(x * R)), y0 = Math.Max(0, (int)(y * R));
             int pw = Math.Min((int)rw.Soft.SizeInPixels.Width - x0, (int)(w * R)), ph = Math.Min((int)rw.Soft.SizeInPixels.Height - y0, (int)(h * R));
-            if (pw <= 0 || ph <= 0) return 1;
+            if (pw <= 0 || ph <= 0) return false;
             var px = rw.Soft.GetPixelBytes(x0, y0, pw, ph);
-            double sum = 0; int n = 0;
-            for (int i = 0; i < px.Length; i += 4 * 16) { sum += (0.114 * px[i] + 0.587 * px[i + 1] + 0.299 * px[i + 2]) / 255.0; n++; }
-            float l = n > 0 ? (float)(sum / n) : 1;
-            return l + (0.353f - l) * 0.2f;
+            static float ToLin(float c) => c <= 0.04045f ? c / 12.92f : MathF.Pow((c + 0.055f) / 1.055f, 2.4f);
+            double sumLum = 0; int n = 0;
+            for (int i = 0; i < px.Length; i += 4 * 8)
+            {
+                float gb = px[i] / 255f, gg = px[i + 1] / 255f, gr = px[i + 2] / 255f;
+                float l = 0.299f * gr + 0.587f * gg + 0.114f * gb;
+                gr += (l - gr) * 0.4f; gg += (l - gg) * 0.4f; gb += (l - gb) * 0.4f;
+                gr += (0.353f - gr) * 0.2f; gg += (0.353f - gg) * 0.2f; gb += (0.37f - gb) * 0.2f;
+                sumLum += 0.2126f * ToLin(gr) + 0.7152f * ToLin(gg) + 0.0722f * ToLin(gb);
+                n++;
+            }
+            if (n == 0) return false;
+            float avgLum = (float)(sumLum / n);
+            float darkCr = (avgLum + 0.05f) / (0.016f + 0.05f);   // vs #212121
+            float lightCr = (0.935f + 0.05f) / (avgLum + 0.05f);  // vs #F6F7FA
+            return lightCr >= darkCr * 0.92f;
         }
-        catch { return 1; }
+        catch { return false; }
     }
 
     private float RwClockWidth(ICanvasResourceCreator dev, string clock, string ampm)
@@ -687,8 +701,17 @@ public sealed partial class WallStage
         using var l2 = new CanvasTextLayout(dev, ampm, f2, 1000, 100);
         // 按墨迹定位（截图实测：数字底 93，「上午」底 96）；LineMetrics 在裁剪发布里取不到
         var d1 = l1.DrawBounds; var d2 = l2.DrawBounds;
-        ds.DrawTextLayout(l1, 1683.5f - (float)d1.X, 93 - (float)(d1.Y + d1.Height), ink ?? RwInk);
-        ds.DrawTextLayout(l2, 1683.5f + (float)d1.Width + 16.5f - (float)d2.X, 96 - (float)(d2.Y + d2.Height), ink ?? RwInk);
+        float tx1 = 1683.5f - (float)d1.X, ty1 = 93 - (float)(d1.Y + d1.Height);
+        float tx2 = 1683.5f + (float)d1.Width + 16.5f - (float)d2.X, ty2 = 96 - (float)(d2.Y + d2.Height);
+        if (ink != null)
+        {
+            // 亮色磨砂切白字时补一层极轻暗托底，遇高光斑点依然清晰
+            var sh = Color.FromArgb(72, 0x10, 0x12, 0x18);
+            ds.DrawTextLayout(l1, tx1, ty1 + 1.4f, sh);
+            ds.DrawTextLayout(l2, tx2, ty2 + 1.4f, sh);
+        }
+        ds.DrawTextLayout(l1, tx1, ty1, ink ?? RwInk);
+        ds.DrawTextLayout(l2, tx2, ty2, ink ?? RwInk);
         ds.Transform = t0;
     }
 
@@ -699,10 +722,10 @@ public sealed partial class WallStage
 
     // ---------------- 焦点框：四角括号 ----------------
 
-    /// <summary>焦点卡的大小固定（1.15 倍的卡），所以括号画一次；移动时只挪精灵。</summary>
-    private static (float W, float H, float Out, float R, float Leg) RwBracketGeom(float cw, float ch)
+    /// <summary>焦点卡的大小固定（单行 1.15 倍、网格 1.10 倍），所以括号画一次；移动时只挪精灵。</summary>
+    private static (float W, float H, float Out, float R, float Leg) RwBracketGeom(float cw, float ch, float focus = RwFocus)
     {
-        float w = cw * RwFocus, h = ch * RwFocus;
+        float w = cw * focus, h = ch * focus;
         float o = Math.Clamp(0.12f * w, 5 * RwDp, 24 * RwDp) * RwThick;
         float W = w + o, H = h + o;
         float r = MathF.Min(w * RwRound + o / 2, MathF.Min(W, H) / 2);
@@ -722,10 +745,11 @@ public sealed partial class WallStage
         var rw = page.Rw!;
         var dev = G.Device;
         float R = CsRaster;
-        var (W, H, _, _, _) = RwBracketGeom(rw.CardW, rw.CardH);
+        float fk = RwFocusOf(page);
+        var (W, H, _, _, _) = RwBracketGeom(rw.CardW, rw.CardH, fk);
         float sw = W + RwCurPad * 2, shh = H + RwCurPad * 2;
         int pw = (int)Math.Ceiling(sw * R), ph = (int)Math.Ceiling(shh * R);
-        var (bw, bh, _, br, _) = RwBracketGeom(rw.CardW, rw.CardH);
+        var (bw, bh, _, br, _) = RwBracketGeom(rw.CardW, rw.CardH, fk);
         using var path = CocoonBracketPath(dev, bw, bh, br, RwCurPad);   // 全局同一份括号几何
         rw.GlowSurf ??= G.Surface(pw, ph);
         using (var ds = CanvasComposition.CreateDrawingSession(rw.GlowSurf))
@@ -850,6 +874,7 @@ public sealed partial class WallStage
             c.Offset = off; c.Size = new Vector2(RwW, RwH);
             bool big = i == s && (p.Rw?.PanelFocus ?? -1) < 0;   // 焦点在左上面板时卡片不放大
             var scale = new Vector3(big ? RwFocus : 1, big ? RwFocus : 1, 1);
+            c.Shadow.Opacity = big ? 0.68f : 0.48f;
             if (move) { c.Root.StartAnimation("Offset", RwSpring(off, 1500)); c.Root.StartAnimation("Scale", RwSpring(scale, 1500)); c.Root.StopAnimation("Opacity"); c.Root.Opacity = 1; }
             else
             {
@@ -871,7 +896,7 @@ public sealed partial class WallStage
         // 焦点框：中心对准焦点卡中心
         if (p.Rw is { } rw)
         {
-            var (W, H, _, _, _) = RwBracketGeom(RwW, RwH);
+            var (W, H, _, _, _) = RwBracketGeom(RwW, RwH, RwFocus);
             var to = new Vector3(RwSlotX(s, scroll) + RwW / 2 - W / 2 - RwCurPad, RwY + RwH / 2 - H / 2 - RwCurPad, 0);
             foreach (var v in new Visual[] { rw.Glow, rw.Line, rw.Rim })
             {
@@ -884,8 +909,11 @@ public sealed partial class WallStage
     }
 
     /// <summary>焦点卡在屏幕上的矩形（放大后），给启动动画用。</summary>
-    private static (float X, float Y, float W, float H) RwFocusRect(CsCase c) =>
-        (c.Offset.X - c.Size.X * (RwFocus - 1) / 2, c.Offset.Y - c.Size.Y * (RwFocus - 1) / 2, c.Size.X * RwFocus, c.Size.Y * RwFocus);
+    private static (float X, float Y, float W, float H) RwFocusRect(CsCase c)
+    {
+        float fk = RwFocusOf(c);
+        return (c.Offset.X - c.Size.X * (fk - 1) / 2, c.Offset.Y - c.Size.Y * (fk - 1) / 2, c.Size.X * fk, c.Size.Y * fk);
+    }
 
     // ---------------- 页签切换（左上面板） ----------------
 
@@ -900,7 +928,11 @@ public sealed partial class WallStage
         CuePan(-0.6f);
         RwCursorShow(p, false);
         RwRingTo(rw, rw.PanelFocus, show: true, move: false);
-        if (p.Cases.TryGetValue(p.Sel, out var c)) c.Root.StartAnimation("Scale", RwSpring(Vector3.One, 1500));
+        if (p.Cases.TryGetValue(p.Sel, out var c))
+        {
+            c.Root.StartAnimation("Scale", RwSpring(Vector3.One, 1500));
+            c.Shadow.Opacity = 0.48f;
+        }
     }
 
     private void RwPanelLeave(CsPage p)
@@ -910,7 +942,12 @@ public sealed partial class WallStage
         rw.PanelFocus = -1;
         Cue(Sfx.Back);
         RwCursorShow(p, true);
-        if (p.Cases.TryGetValue(p.Sel, out var c)) c.Root.StartAnimation("Scale", RwSpring(new Vector3(RwFocus, RwFocus, 1), 1500));
+        if (p.Cases.TryGetValue(p.Sel, out var c))
+        {
+            float fk = RwFocusOf(p);
+            c.Root.StartAnimation("Scale", RwSpring(new Vector3(fk, fk, 1), 1500));
+            c.Shadow.Opacity = p.Tab == 0 ? 0.68f : 0.66f;
+        }
     }
 
     private void RwCursorShow(CsPage p, bool on)
@@ -990,9 +1027,9 @@ public sealed partial class WallStage
 
     // ---------------- Steam / 本地页：竖封面网格 ----------------
 
-    // 6 列 264×396，列距 52、行距 48；左右边缘对齐左上 / 右上面板的外边（x 38 – 1882，11-20 jinyu）；一屏两整行加第三行露头；焦点行保持在第二行
+    // 6 列 260×390，列距 50、行距 48（左右边距 55）；聚焦放大 1.10× 时第 1 / 6 列括号与光晕完整留在屏内不贴边，首行上沿也不撞顶栏裁切线
     private const int RgCols = 6;
-    private const float RgW = 264, RgH = 396, RgGapX = 52, RgGapY = 48, RgY0 = 196;
+    private const float RgW = 260, RgH = 390, RgGapX = 50, RgGapY = 48, RgY0 = 196;
     private static float RgX0 => (CsW - (RgCols * RgW + (RgCols - 1) * RgGapX)) / 2;
     private const float RgPitchY = RgH + RgGapY;
 
@@ -1060,7 +1097,8 @@ public sealed partial class WallStage
             }
             c.Offset = off; c.Size = new Vector2(RgW, RgH);
             bool big = i == s && (p.Rw?.PanelFocus ?? -1) < 0;   // 焦点在左上面板时卡片不放大
-            var scale = new Vector3(big ? RwFocus : 1, big ? RwFocus : 1, 1);
+            var scale = new Vector3(big ? RgFocus : 1, big ? RgFocus : 1, 1);
+            c.Shadow.Opacity = big ? 0.66f : 0.48f;
             if (move) { c.Root.StartAnimation("Offset", RwSpring(off, 1500)); c.Root.StartAnimation("Scale", RwSpring(scale, 1500)); c.Root.StopAnimation("Opacity"); c.Root.Opacity = 1; }
             else
             {
@@ -1079,7 +1117,7 @@ public sealed partial class WallStage
         }
         if (p.Rw is { } rw)
         {
-            var (W, H, _, _, _) = RwBracketGeom(RgW, RgH);
+            var (W, H, _, _, _) = RwBracketGeom(RgW, RgH, RgFocus);
             var o = Slot(s, sr);
             var to = new Vector3(o.X + RgW / 2 - W / 2 - RwCurPad, o.Y + RgH / 2 - H / 2 - RwCurPad, 0);
             foreach (var v in new Visual[] { rw.Glow, rw.Line, rw.Rim })

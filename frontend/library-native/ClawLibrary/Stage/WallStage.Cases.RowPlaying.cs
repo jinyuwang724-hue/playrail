@@ -67,8 +67,8 @@ public sealed partial class WallStage
 
     /// <summary>
     /// 给这一页的卡标上「正在玩」（11-28 jinyu：Cocoon 主题不再用启动画面和「正在游戏」整屏面板，回到游戏库时卡片自己告诉你在玩）：
-    ///   卡片后面一圈主题色渐变的光晕，1.8 秒一呼一吸；左下角一颗小深色胶囊，里面三根白色竖条错开着跳（像在播放）；
-    ///   右上角红色 ✕ 角标——↑ 从卡上移过去（自己的圆形焦点框），A 或手柄 X 弹「退出游戏」。封面本身不盖任何颜色。
+    ///   卡片后面一圈主题色渐变的光晕，1.8 秒一呼一吸；左上角一颗小深色胶囊，里面三根白色竖条错开着跳（像在播放）；
+    ///   右上圆角内红色 ✕ 角标——↑ 从卡上移过去（自己的圆形焦点框），A 或手柄 X 弹「退出游戏」。封面本身不盖任何颜色。
     /// Label = 光晕、Playing = 竖条、Caption = ✕（单行样式不用这几个字段原来的用途）。
     /// </summary>
     private void RwMarkRunning(CsPage p)
@@ -121,25 +121,26 @@ public sealed partial class WallStage
             }
             if (c.Playing == null)
             {
-                // 三根跳动的小竖条：深色半透明胶囊里，竖条从底边往上伸缩，各自的节奏错开
-                float pw = 74, ph = 48;
+                // 三根跳动的小竖条：放在左上角（与右上 ✕ 同一水平中线 cy=38），避开封面底部主标题
+                float pw = 62, ph = 38;
                 var box = G.Container(relative: false);
                 box.Size = new Vector2(pw, ph);
-                box.Offset = new Vector3(18, h - 18 - ph, 0);
-                var bg = G.Sprite(G.Solid(Color.FromArgb(150, 0x14, 0x14, 0x1E)), relative: false);
+                box.Offset = new Vector3(18, 19, 0);
+                var pillSurf = CsDraw(pw, ph, ds =>
+                {
+                    ds.FillRoundedRectangle(0, 0, pw, ph, ph / 2, ph / 2, Color.FromArgb(165, 0x14, 0x14, 0x1E));
+                    ds.DrawRoundedRectangle(0.75f, 0.75f, pw - 1.5f, ph - 1.5f, ph / 2 - 0.75f, ph / 2 - 0.75f, Color.FromArgb(72, 0xFF, 0xFF, 0xFF), 1.5f);
+                });
+                var bg = G.Sprite(G.C.CreateSurfaceBrush(pillSurf), relative: false);
                 bg.Size = new Vector2(pw, ph);
-                var rr = G.C.CreateRoundedRectangleGeometry();
-                rr.Size = new Vector2(pw, ph);
-                rr.CornerRadius = new Vector2(ph / 2, ph / 2);
-                bg.Clip = G.C.CreateGeometricClip(rr);
                 box.Children.InsertAtTop(bg);
-                float bw = 7, bh = 24;
+                float bw = 5.5f, bh = 18, gap = 5f;
                 float[] dur = { 820, 1040, 920 }, start = { 0.45f, 0.9f, 0.6f };
                 for (int k = 0; k < 3; k++)
                 {
                     var bar = G.Sprite(G.Solid(Color.FromArgb(255, 0xFA, 0xFA, 0xFA)), relative: false);
                     bar.Size = new Vector2(bw, bh);
-                    bar.Offset = new Vector3(pw / 2 - 1.5f * bw - 6 + k * (bw + 6), ph / 2 - bh / 2, 0);
+                    bar.Offset = new Vector3(pw / 2 - 1.5f * bw - gap + k * (bw + gap), ph / 2 - bh / 2, 0);
                     bar.CenterPoint = new Vector3(bw / 2, bh, 0);
                     var br = G.C.CreateRoundedRectangleGeometry();
                     br.Size = new Vector2(bw, bh);
@@ -165,20 +166,20 @@ public sealed partial class WallStage
             }
             if (c.Caption == null)
             {
-                float d = 64, R = CsRaster, pad = 8;
+                // 内收进卡片右上圆角内（local = (w-38, 38)，半径 24），既与圆角同心，又彻底避开外圈流光括号与邻卡
+                float d = 56, pad = 8;
                 var surf = CsDraw(d + pad * 2, d + pad * 2, ds =>
                 {
                     float cx = pad + d / 2, cy = pad + d / 2, r = d / 2 - 4;
-                    RsSoftShadow(ds, cx - r, cy - r + 3, 2 * r, 2 * r, r, 4, 0.25f);
+                    RsSoftShadow(ds, cx - r, cy - r + 3, 2 * r, 2 * r, r, 4, 0.32f);
                     ds.FillCircle(cx, cy, r, RqBadge);
-                    ds.DrawCircle(cx, cy, r - 1, Color.FromArgb(90, 0xFF, 0xFF, 0xFF), 2);
-                    ds.DrawLine(cx - 9, cy - 9, cx + 9, cy + 9, Color.FromArgb(255, 0xFA, 0xFA, 0xFA), 5, RwRoundStroke);
-                    ds.DrawLine(cx + 9, cy - 9, cx - 9, cy + 9, Color.FromArgb(255, 0xFA, 0xFA, 0xFA), 5, RwRoundStroke);
+                    ds.DrawCircle(cx, cy, r - 1, Color.FromArgb(135, 0xFF, 0xFF, 0xFF), 2);
+                    ds.DrawLine(cx - 7.5f, cy - 7.5f, cx + 7.5f, cy + 7.5f, Color.FromArgb(255, 0xFA, 0xFA, 0xFA), 4.5f, RwRoundStroke);
+                    ds.DrawLine(cx + 7.5f, cy - 7.5f, cx - 7.5f, cy + 7.5f, Color.FromArgb(255, 0xFA, 0xFA, 0xFA), 4.5f, RwRoundStroke);
                 });
                 var badge = G.Sprite(G.C.CreateSurfaceBrush(surf), relative: false);
                 badge.Size = new Vector2(d + pad * 2, d + pad * 2);
-                // 角标中心在卡的右上角往外一点（Cocoon：右 +8、上 −7）
-                badge.Offset = new Vector3(w + 8 - d / 2 - pad, -7 - d / 2 - pad, 0);
+                badge.Offset = new Vector3(w - 38 - d / 2 - pad, 38 - d / 2 - pad, 0);
                 badge.CenterPoint = new Vector3(pad + d / 2, pad + d / 2, 0);
                 c.Root.Children.InsertAtTop(badge);
                 c.Caption = badge;
@@ -191,14 +192,14 @@ public sealed partial class WallStage
         }
     }
 
-    /// <summary>✕ 角标在卡片所在层里的圆（卡片放大 1.15 时跟着放大）。</summary>
+    /// <summary>✕ 角标在卡片所在层里的圆（卡片放大时跟着放大）。</summary>
     private static (float X, float Y, float R) RwXCircle(CsCase c, bool big)
     {
-        float k = big ? RwFocus : 1, w = c.Size.X, h = c.Size.Y;
+        float k = big ? RwFocusOf(c) : 1, w = c.Size.X, h = c.Size.Y;
         var center = new Vector2(w / 2, h / 2);
-        var local = new Vector2(w + 8, -7);
+        var local = new Vector2(w - 38, 38);
         var at = new Vector2(c.Offset.X, c.Offset.Y) + center + (local - center) * k;
-        return (at.X, at.Y, 28 * k);
+        return (at.X, at.Y, 24 * k);
     }
 
     /// <summary>焦点到 / 离开 ✕：卡片焦点框藏起来，✕ 外面套一个圆形的焦点框（同一套括号几何）。</summary>
