@@ -132,6 +132,7 @@ public sealed partial class WallStage
         rw.Tick.Start();
         RwTick(page);
         After(1500, () => SpPrewarm(page));   // 右侧栏先在后台搭好（按 R1 时不用现画）
+        RiAttach(page);   // 片名台 / 光台（11-30 首页迭代）
     }
 
     private void RwDispose(CsPage page)
@@ -139,6 +140,7 @@ public sealed partial class WallStage
         if (page.Rw is not { } rw || rw.Disposed) return;
         rw.Disposed = true;
         rw.Tick?.Stop();
+        RiDispose(page);
         // 壁纸像素是共用缓存（_rwSharp / _rwSoft / _rwWallSurf），不在这里释放
         foreach (var s in new[] { rw.LSurf, rw.RSurf, rw.MoreSurf, rw.GlowSurf, rw.LineSurf, rw.RimSurf, rw.RGlowSurf, rw.RLineSurf, rw.RRimSurf }) s?.Dispose();
     }
@@ -873,7 +875,11 @@ public sealed partial class WallStage
             }
             c.Offset = off; c.Size = new Vector2(RwW, RwH);
             bool big = i == s && (p.Rw?.PanelFocus ?? -1) < 0;   // 焦点在左上面板时卡片不放大
-            var scale = new Vector3(big ? RwFocus : 1, big ? RwFocus : 1, 1);
+            // 11-30 景深：没选中的卡缩到 0.94、压暗一点（焦点在左上面板时都不缩）
+            bool back = p.Tab == 0 && !big && (p.Rw?.PanelFocus ?? -1) < 0;
+            float k = big ? RwFocus : back ? RwUnfocused : 1;
+            var scale = new Vector3(k, k, 1);
+            if (p.Tab == 0) { float dim = back ? RwUnfocusedDim : 0; if (move) c.Dim.StartAnimation("Opacity", CsS(dim, 220, CsQuart)); else { c.Dim.StopAnimation("Opacity"); c.Dim.Opacity = dim; } }
             c.Shadow.Opacity = big ? 0.68f : 0.48f;
             if (move) { c.Root.StartAnimation("Offset", RwSpring(off, 1500)); c.Root.StartAnimation("Scale", RwSpring(scale, 1500)); c.Root.StopAnimation("Opacity"); c.Root.Opacity = 1; }
             else
@@ -905,6 +911,7 @@ public sealed partial class WallStage
                 if (entry && !Reduced && !move && rw.PanelFocus < 0) { v.Opacity = 0; v.StartAnimation("Opacity", CsS(1, 420, CsQuart, 300)); }
             }
         }
+        RiPoolTo(p, move);
         p.Prev = s;
     }
 
