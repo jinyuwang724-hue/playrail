@@ -24,7 +24,7 @@ public sealed partial class WallStage
     private const float RiY = RiBottom - RiH;
     private const float RwUnfocused = 0.94f, RwUnfocusedDim = 0.2f;
     // 光台：焦点卡底边往下、比卡宽一圈
-    private const float RpW = 520, RpH = 150;
+    private const float RpW = 640, RpH = 190;
 
     private sealed class RiState
     {
@@ -73,16 +73,16 @@ public sealed partial class WallStage
     /// <summary>左下暗角：从左下角往右上淡开，只为托住片名，几乎看不出来。</summary>
     private void RiPaintShade(RiState ri)
     {
-        float w = 1100, h = 760, y = CsH - h;
+        float w = 1500, h = 1000, y = CsH - h;   // 画布比渐变大一圈：渐变在画布边以内就淡完，不留硬边
         using var ds = CanvasComposition.CreateDrawingSession(RiSurf(ref ri.ShadeSurf, ri.Shade, 0, y, w, h));
         ds.Clear(Colors.Transparent);
         ds.Transform = Matrix3x2.CreateScale(CsRaster);
         using var br = new CanvasRadialGradientBrush(ds, new[]
         {
-            new CanvasGradientStop { Position = 0, Color = Color.FromArgb(120, 0, 0, 0) },
-            new CanvasGradientStop { Position = 0.55f, Color = Color.FromArgb(46, 0, 0, 0) },
+            new CanvasGradientStop { Position = 0, Color = Color.FromArgb(110, 0, 0, 0) },
+            new CanvasGradientStop { Position = 0.5f, Color = Color.FromArgb(40, 0, 0, 0) },
             new CanvasGradientStop { Position = 1, Color = Color.FromArgb(0, 0, 0, 0) },
-        }) { Center = new Vector2(120, h - 260), RadiusX = w * 0.95f, RadiusY = h * 0.85f };
+        }) { Center = new Vector2(80, h - 380), RadiusX = 1150, RadiusY = 560 };
         ds.FillRectangle(0, 0, w, h, br);
     }
 
@@ -104,7 +104,7 @@ public sealed partial class WallStage
         var t = ds.Transform; ds.Transform = Matrix3x2.Identity;
         ds.DrawImage(blur);
         ds.Transform = t;
-        ri.Pool.Opacity = 0.55f;
+        ri.Pool.Opacity = 0.8f;
     }
 
     /// <summary>光台跟着焦点卡：中心对准焦点卡底边下面一点。</summary>
@@ -114,11 +114,11 @@ public sealed partial class WallStage
         int n = Math.Max(1, page.Items.Count), s = Math.Clamp(page.Sel, 0, n - 1);
         float cx = RwSlotX(s, RwScrollIndex(s, n)) + RwW / 2, bottom = RwY + RwH + RwH * (RwFocus - 1) / 2;
         float pad = 90;
-        var to = new Vector3(cx - RpW / 2 - pad, bottom - RpH * 0.62f - pad, 0);
+        var to = new Vector3(cx - RpW / 2 - pad, bottom - RpH * 0.35f - pad, 0);   // 光从卡片底边下面漫出来
         if (move && !Reduced) ri.Pool.StartAnimation("Offset", RwSpring(to, 900));
         else { ri.Pool.StopAnimation("Offset"); ri.Pool.Offset = to; }
         bool show = (page.Rw?.PanelFocus ?? -1) < 0;
-        ri.Pool.StartAnimation("Opacity", CsS(show ? 0.55f : 0, 220, CsQuart));
+        ri.Pool.StartAnimation("Opacity", CsS(show ? 0.8f : 0, 220, CsQuart));
     }
 
     /// <summary>焦点换了：停一会儿还在这款上才换片名（快速翻过去的不加载）。</summary>
