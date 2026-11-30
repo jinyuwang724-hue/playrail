@@ -358,6 +358,8 @@ public sealed partial class WallStage
         // 只按时钟文字正后方的磨砂像素算对比度（整块面板求均值会在左亮右暗/中灰壁纸上误判成深字）
         Color? ink = !CocoonPalette.Dark && RwClockNeedsLightInk(rw, 1680 - dx, 54, clockW + 12, 46, R) ? Color.FromArgb(255, 0xF6, 0xF7, 0xFA) : null;
         RwPanel(rw, ref rw.RSurf, rw.PanelR, panelR, R, ds => RwDrawRight(ds, rw, -dx, clock, ampm, ink));
+        // 游玩信息也是同一种磨砂：壁纸换了（封面背景跟着焦点换）要跟着重取
+        if (_ri.TryGetValue(page, out var ri) && ri.Key.Length > 0 && page.Sel >= 0 && page.Sel < page.Items.Count) RiPaintMeta(page, ri, page.Items[page.Sel]);
     }
 
     /// <summary>采样时钟文字背后磨砂后的真实相对亮度，对比深字 #212121 与白字 #F6F7FA 的 WCAG 对比度决定字色。</summary>

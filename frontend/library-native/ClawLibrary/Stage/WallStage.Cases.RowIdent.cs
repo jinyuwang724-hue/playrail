@@ -157,7 +157,7 @@ public sealed partial class WallStage
             if (ri.Seq != seq) { logo?.Dispose(); return; }
             RiPaintIdent(ri, g, logo);
             logo?.Dispose();
-            var metaAt = RiPaintMeta(ri, g);
+            var metaAt = RiPaintMeta(page, ri, g);
             if (g == null) return;
             var at = new Vector3(RiX, RiY, 0);
             if (Reduced) { ri.Ident.Offset = at; ri.Ident.Opacity = 1; ri.Meta.Offset = metaAt; ri.Meta.Opacity = 1; return; }
@@ -216,31 +216,27 @@ public sealed partial class WallStage
     }
 
     /// <summary>
-    /// 游玩信息（11-30 jinyu：从标志下面拿走）：右边一颗浅色磨砂胶囊，右缘和右上状态面板对齐、底边和标志底边齐平——
-    /// 左边是「这是什么」，右边是「我和它的关系」。没有可写的就不出现。返回它该在的位置。
+    /// 游玩信息（11-30 jinyu：从标志下面拿走；用和顶部两块面板同一种磨砂容器）：
+    /// 右下，和右上状态面板同一条右边缘、同样 112 高 / 36 圆角、同一套按壁纸取的磨砂；底边和标志底边齐平。
+    /// 不放进右上面板：那块是设备状态（网络、电量、时间），游戏的信息留在游戏旁边。返回它该在的位置。
     /// </summary>
-    private Vector3 RiPaintMeta(RiState ri, LibraryItem? g)
+    private Vector3 RiPaintMeta(CsPage page, RiState ri, LibraryItem? g)
     {
         string meta = g == null ? "" : RiMeta(g);
-        float h = 62, padX = 30, right = 1858;
-        float textW = 0;
-        if (meta.Length > 0)
-            using (var mf0 = new CanvasTextFormat { FontFamily = RmFont(meta), FontSize = 28, FontWeight = RsWt(meta, 500), WordWrapping = CanvasWordWrapping.NoWrap })
-            using (var lay = new CanvasTextLayout(G.Device, meta, mf0, 2000, h)) textW = (float)lay.LayoutBounds.Width;
-        float w = Math.Max(1, textW + padX * 2), pad = 24;
-        var at = new Vector3(right - w - pad, RiBottom - h - pad, 0);
-        using var ds = CanvasComposition.CreateDrawingSession(RiSurf(ref ri.MetaSurf, ri.Meta, at.X, at.Y, 900, h + pad * 2));
-        ds.Clear(Colors.Transparent);
-        if (meta.Length == 0) return at;
-        ds.Transform = Matrix3x2.CreateScale(CsRaster);
-        bool dark = CocoonPalette.Dark;
-        RsSoftShadow(ds, pad, pad + 6, w, h, h / 2, 12, 0.22f);
-        ds.FillRoundedRectangle(pad, pad, w, h, h / 2, h / 2, dark ? Color.FromArgb(225, 0x2C, 0x2D, 0x33) : Color.FromArgb(226, 0xFA, 0xFA, 0xFB));
-        using (var edge = new CanvasLinearGradientBrush(ds, dark ? Color.FromArgb(90, 255, 255, 255) : Color.FromArgb(255, 255, 255, 255), Color.FromArgb(0, 255, 255, 255)) { StartPoint = new Vector2(0, pad), EndPoint = new Vector2(0, pad + h) })
-            ds.DrawRoundedRectangle(pad + 0.75f, pad + 0.75f, w - 1.5f, h - 1.5f, h / 2, h / 2, edge, 1.5f);
-        using var mf = new CanvasTextFormat { FontFamily = RmFont(meta), FontSize = 28, FontWeight = RsWt(meta, 500), WordWrapping = CanvasWordWrapping.NoWrap, VerticalAlignment = CanvasVerticalAlignment.Center };
-        ds.DrawText(meta, new Windows.Foundation.Rect(pad + padX, pad, textW + 4, h), dark ? Color.FromArgb(255, 0xEE, 0xEE, 0xF2) : RmInk, mf);
-        return at;
+        if (meta.Length == 0 || page.Rw is not { Sharp: not null, Soft: not null } rw) { ri.Meta.Size = Vector2.Zero; return ri.Meta.Offset; }
+        float h = 112, padX = 40, right = 1882;
+        float textW;
+        using (var mf0 = new CanvasTextFormat { FontFamily = RmFont(meta), FontSize = 34, FontWeight = RsWt(meta, 500), WordWrapping = CanvasWordWrapping.NoWrap })
+        using (var lay = new CanvasTextLayout(G.Device, meta, mf0, 2000, h)) textW = (float)lay.LayoutBounds.Width;
+        float w = textW + padX * 2;
+        var box = (X: right - w, Y: RiBottom - h, W: w, H: h, R: 36f, Kind: 0);
+        Color? ink = !CocoonPalette.Dark && RwClockNeedsLightInk(rw, box.X + padX, box.Y + 33, textW, 46, rw.Raster) ? Color.FromArgb(255, 0xF6, 0xF7, 0xFA) : null;
+        RwPanel(rw, ref ri.MetaSurf, ri.Meta, box, rw.Raster, ds =>
+        {
+            using var mf = new CanvasTextFormat { FontFamily = RmFont(meta), FontSize = 34, FontWeight = RsWt(meta, 500), WordWrapping = CanvasWordWrapping.NoWrap, VerticalAlignment = CanvasVerticalAlignment.Center };
+            ds.DrawText(meta, new Windows.Foundation.Rect(box.X + padX, box.Y, textW + 4, h), ink ?? RwInk, mf);
+        });
+        return ri.Meta.Offset;
     }
 
     /// <summary>说明行：只写有信息量的——什么时候玩过、一共多久；正在玩写「正在游玩」。</summary>
