@@ -165,6 +165,8 @@ public sealed partial class WallStage
             2 => all.Where(g => g.Platform == "steam").ToList(),
             3 => all.Where(g => g.Platform is not ("steam" or "xbox")).ToList(),
             4 => _csQuery == null ? new List<LibraryItem>() : SearchItems(_csQuery).Where(g => g.Kind == ItemKind.Game).ToList(),
+            // 单行首页只放最近玩过的前 RwHomeMax 款（11-30 jinyu：别无限往右延伸）；全部游戏在 Steam / 本地页签里
+            0 when _prefs.Home == HomeStyle.Row => all.Take(RwHomeMax).ToList(),
             _ => all.ToList(),
         };
     }
