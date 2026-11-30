@@ -160,13 +160,14 @@ public sealed partial class WallStage
         RwApplyMetaAll(_lib.Games);   // 「单行」编辑元数据里改过的标题
         var all = _lib.Games.Where(g => g.Kind == ItemKind.Game)
             .Select((g, i) => (g, i)).OrderByDescending(x => x.g.LastPlayed ?? long.MinValue).ThenBy(x => x.i).Select(x => x.g);
+        bool row = _prefs.Home == HomeStyle.Row;
         return tab switch
         {
-            2 => all.Where(g => g.Platform == "steam").ToList(),
-            3 => all.Where(g => g.Platform is not ("steam" or "xbox")).ToList(),
+            2 => row ? CgSortFilter(all.Where(g => g.Platform == "steam")) : all.Where(g => g.Platform == "steam").ToList(),
+            3 => row ? CgSortFilter(all.Where(g => g.Platform is not ("steam" or "xbox"))) : all.Where(g => g.Platform is not ("steam" or "xbox")).ToList(),
             4 => _csQuery == null ? new List<LibraryItem>() : SearchItems(_csQuery).Where(g => g.Kind == ItemKind.Game).ToList(),
             // 单行首页只放最近玩过的前 RwHomeMax 款（11-30 jinyu：别无限往右延伸）；全部游戏在 Steam / 本地页签里
-            0 when _prefs.Home == HomeStyle.Row => all.Take(RwHomeMax).ToList(),
+            0 when row && _prefs.HomeMax > 0 => all.Take(_prefs.HomeMax).ToList(),
             _ => all.ToList(),
         };
     }

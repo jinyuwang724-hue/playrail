@@ -440,6 +440,7 @@ public sealed partial class WallStage
         if (!_ccOpen && _expandedKey is { } key && _tiles.TryGetValue(key, out var tile) && RunningGame(tile.Shown) is { } running)
         { _ = ForceQuitAsync(running); return; }
         if (!_ccOpen && CsActive && (_rq != null || RwQuitFocused())) return;   // 单行：焦点卡正在跑 → 退出游戏小窗
+        if (!_ccOpen && CsActive && _rs == null && _rm == null && _cs?.Page is { Style: HomeStyle.Row, Tab: 2 or 3 } gp) { CgOpenSort(gp); return; }   // Steam / 本地页：X 排序与筛选
         if (!_ccOpen) ToggleLibraryRail();
     }
 

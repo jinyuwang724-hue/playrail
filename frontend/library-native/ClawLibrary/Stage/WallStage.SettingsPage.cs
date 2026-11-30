@@ -725,6 +725,13 @@ public sealed partial class WallStage
                 }, 1));
                 if (_prefs.CocoonBg == 2)
                     _stRows.Add(new PerfRow { Title = "选择图片或视频", Value = Path.GetFileName(_prefs.CocoonBgPath), Sub = true, Press = () => _ = PickCocoonBg() });
+                // 11-30 jinyu：首页最多放几款（按最近游玩排）
+                int[] homeMaxes = { 8, 12, 16, 24, 0 };
+                _stRows.Add(StPick("首页游戏数", homeMaxes.Select(n => n == 0 ? "不限" : $"{n} 款").ToArray(), Math.Max(0, Array.IndexOf(homeMaxes, _prefs.HomeMax)), i =>
+                {
+                    SaveUi(_prefs with { HomeMax = homeMaxes[i] });
+                    CsRebuild();
+                }, 1));
                 // 11-28 jinyu：一排颜色珠就是预设，「自定义」单独一个容器；不写说明文字
                 _stRows.Add(new PerfRow { Section = true, Title = "主题色" });
                 var swatchNames = CocoonPalette.Presets.Select(p => p.Name).ToArray();

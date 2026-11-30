@@ -23,8 +23,7 @@ public sealed partial class WallStage
     private const float RiX = RwX, RiW = 760, RiH = 300, RiBottom = RwY - RwH * (RwFocus - 1) / 2 - 34;
     private const float RiY = RiBottom - RiH;
     private const float RwUnfocused = 0.94f, RwUnfocusedDim = 0.2f;
-    /// <summary>单行首页最多放几款（按最近游玩排）。</summary>
-    private const int RwHomeMax = 12;
+
     // 光台：焦点卡底边往下、比卡宽一圈
     private const float RpW = 640, RpH = 190;
 
