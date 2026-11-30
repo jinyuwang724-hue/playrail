@@ -28,8 +28,8 @@ public sealed partial class WallStage
 
     private sealed class RiState
     {
-        public SpriteVisual Ident = null!, Shade = null!, Pool = null!;
-        public CompositionDrawingSurface? IdentSurf, ShadeSurf, PoolSurf;
+        public SpriteVisual Ident = null!, Shade = null!, Pool = null!, Meta = null!;
+        public CompositionDrawingSurface? IdentSurf, ShadeSurf, PoolSurf, MetaSurf;
         public string Key = "";
         public int Seq;
     }
@@ -41,12 +41,14 @@ public sealed partial class WallStage
     {
         if (page.Tab != 0 || page.Rw is not { } rw || _ri.ContainsKey(page)) return;
         SpriteVisual Sp() => G.Sprite(G.C.CreateSurfaceBrush(), relative: false);
-        var ri = new RiState { Ident = Sp(), Shade = Sp(), Pool = Sp() };
+        var ri = new RiState { Ident = Sp(), Shade = Sp(), Pool = Sp(), Meta = Sp() };
         _ri[page] = ri;
         // 暗角在背景层（壁纸上、面板下），片名和光台在内容层最底下（卡片下面）
         rw.Ui.Children.InsertAtBottom(ri.Shade);
         page.Content.Children.InsertAtBottom(ri.Ident);
         page.Content.Children.InsertAtBottom(ri.Pool);
+        page.Content.Children.InsertAtTop(ri.Meta);
+        ri.Meta.Opacity = 0;
         RiPaintShade(ri);
         RiPaintPool(ri);
         ri.Ident.Opacity = 0;
@@ -57,7 +59,7 @@ public sealed partial class WallStage
     private void RiDispose(CsPage page)
     {
         if (!_ri.Remove(page, out var ri)) return;
-        foreach (var s in new[] { ri.IdentSurf, ri.ShadeSurf, ri.PoolSurf }) s?.Dispose();
+        foreach (var s in new[] { ri.IdentSurf, ri.ShadeSurf, ri.PoolSurf, ri.MetaSurf }) s?.Dispose();
     }
 
     private CompositionDrawingSurface RiSurf(ref CompositionDrawingSurface? surf, SpriteVisual v, float x, float y, float w, float h)
@@ -149,55 +151,61 @@ public sealed partial class WallStage
         // 先淡出、换内容、再从下面 12 浮上来淡入
         bool had = ri.Ident.Opacity > 0.01f;
         double outMs = had && !Reduced ? 120 : 0;
-        if (outMs > 0) ri.Ident.StartAnimation("Opacity", CsS(0, outMs, CsQuart));
+        if (outMs > 0) { ri.Ident.StartAnimation("Opacity", CsS(0, outMs, CsQuart)); ri.Meta.StartAnimation("Opacity", CsS(0, outMs, CsQuart)); }
         After(outMs, () =>
         {
             if (ri.Seq != seq) { logo?.Dispose(); return; }
             RiPaintIdent(ri, g, logo);
             logo?.Dispose();
+            var metaAt = RiPaintMeta(ri, g);
             if (g == null) return;
             var at = new Vector3(RiX, RiY, 0);
-            if (Reduced) { ri.Ident.Offset = at; ri.Ident.Opacity = 1; return; }
+            if (Reduced) { ri.Ident.Offset = at; ri.Ident.Opacity = 1; ri.Meta.Offset = metaAt; ri.Meta.Opacity = 1; return; }
             ri.Ident.Offset = at + new Vector3(0, 12, 0);
             ri.Ident.StartAnimation("Offset", CsV3(at, 380, CsQuart));
             ri.Ident.StartAnimation("Opacity", CsS(1, 260, CsQuart));
+            // 信息条晚 60 ms 跟上，从右边 16 滑进
+            ri.Meta.Offset = metaAt + new Vector3(16, 0, 0);
+            ri.Meta.StartAnimation("Offset", CsV3(metaAt, 380, CsQuart, 60));
+            ri.Meta.StartAnimation("Opacity", CsS(1, 260, CsQuart, 60));
         });
     }
 
+    /// <summary>
+    /// 片名台：标志底边贴在焦点卡放大后上沿往上 34 处，左对齐第一张卡。
+    /// 标志大小按「面积」统一（11-30）：宽扁的、方的标志看起来一样分量——等效边长约 330，最宽 700、最高 240，不放大超过原图 2 倍。
+    /// </summary>
     private void RiPaintIdent(RiState ri, LibraryItem? g, CanvasBitmap? logo)
     {
         using var ds = CanvasComposition.CreateDrawingSession(RiSurf(ref ri.IdentSurf, ri.Ident, RiX, RiY, RiW, RiH));
         ds.Clear(Colors.Transparent);
         if (g == null) return;
         ds.Transform = Matrix3x2.CreateScale(CsRaster);
-        string meta = RiMeta(g);
-        float metaH = meta.Length > 0 ? 50 : 0;
-        float boxH = RiH - metaH - 14, boxW = RiW - 40;
-        // 标志 / 片名，底边对齐在说明行上面
+        float bottom = RiH;
         using var art = new CanvasCommandList(ds);
-        float artBottom = boxH;
         using (var s = art.CreateDrawingSession())
         {
             s.Transform = ds.Transform;
             if (logo != null)
             {
-                double k = Math.Min(boxW / logo.Size.Width, (boxH * 0.8) / logo.Size.Height);
+                double w0 = logo.Size.Width, h0 = logo.Size.Height;
+                double k = 330 / Math.Sqrt(w0 * h0);
+                k = Math.Min(k, Math.Min(700 / w0, 240 / h0));
                 k = Math.Min(k, 2.0);
-                float lw = (float)(logo.Size.Width * k), lh = (float)(logo.Size.Height * k);
-                s.DrawImage(logo, new Windows.Foundation.Rect(0, artBottom - lh, lw, lh), logo.Bounds, 1, CanvasImageInterpolation.HighQualityCubic);
+                float lw = (float)(w0 * k), lh = (float)(h0 * k);
+                s.DrawImage(logo, new Windows.Foundation.Rect(0, bottom - lh, lw, lh), logo.Bounds, 1, CanvasImageInterpolation.HighQualityCubic);
             }
             else
             {
                 using var tf = new CanvasTextFormat
                 {
-                    FontFamily = RmFont(g.Title), FontSize = 72, FontWeight = RsWt(g.Title, 700),
+                    FontFamily = RmFont(g.Title), FontSize = 76, FontWeight = RsWt(g.Title, 700),
                     WordWrapping = CanvasWordWrapping.Wrap, TrimmingGranularity = CanvasTextTrimmingGranularity.Character, TrimmingSign = CanvasTrimmingSign.Ellipsis,
-                    VerticalAlignment = CanvasVerticalAlignment.Bottom, LineSpacing = 80, LineSpacingBaseline = 64,
+                    VerticalAlignment = CanvasVerticalAlignment.Bottom,
                 };
-                s.DrawText(g.Title, new Windows.Foundation.Rect(0, artBottom - 170, boxW, 170), Colors.White, tf);
+                s.DrawText(g.Title, new Windows.Foundation.Rect(0, bottom - 200, RiW - 40, 200), Colors.White, tf);
             }
         }
-        // 投影：同一张图的黑色模糊版垫在下面，任何横幅上都读得清
         using (var shadow = new ShadowEffect { Source = art, BlurAmount = 10 * CsRaster, ShadowColor = Color.FromArgb(150, 0, 0, 0) })
         {
             var t = ds.Transform; ds.Transform = Matrix3x2.CreateTranslation(0, 3 * CsRaster);
@@ -205,17 +213,34 @@ public sealed partial class WallStage
             ds.Transform = t;
         }
         { var t = ds.Transform; ds.Transform = Matrix3x2.Identity; ds.DrawImage(art); ds.Transform = t; }
+    }
+
+    /// <summary>
+    /// 游玩信息（11-30 jinyu：从标志下面拿走）：右边一颗浅色磨砂胶囊，右缘和右上状态面板对齐、底边和标志底边齐平——
+    /// 左边是「这是什么」，右边是「我和它的关系」。没有可写的就不出现。返回它该在的位置。
+    /// </summary>
+    private Vector3 RiPaintMeta(RiState ri, LibraryItem? g)
+    {
+        string meta = g == null ? "" : RiMeta(g);
+        float h = 62, padX = 30, right = 1858;
+        float textW = 0;
         if (meta.Length > 0)
-        {
-            using var mf = new CanvasTextFormat { FontFamily = RmFont(meta), FontSize = 30, FontWeight = RsWt(meta, 500), WordWrapping = CanvasWordWrapping.NoWrap };
-            using var cl = new CanvasCommandList(ds);
-            using (var s = cl.CreateDrawingSession()) { s.Transform = ds.Transform; s.DrawText(meta, new Windows.Foundation.Rect(2, boxH + 14, RiW, metaH), Color.FromArgb(235, 255, 255, 255), mf); }
-            using (var sh = new ShadowEffect { Source = cl, BlurAmount = 6 * CsRaster, ShadowColor = Color.FromArgb(170, 0, 0, 0) })
-            {
-                var t = ds.Transform; ds.Transform = Matrix3x2.CreateTranslation(0, 2 * CsRaster); ds.DrawImage(sh); ds.Transform = t;
-            }
-            { var t = ds.Transform; ds.Transform = Matrix3x2.Identity; ds.DrawImage(cl); ds.Transform = t; }
-        }
+            using (var mf0 = new CanvasTextFormat { FontFamily = RmFont(meta), FontSize = 28, FontWeight = RsWt(meta, 500), WordWrapping = CanvasWordWrapping.NoWrap })
+            using (var lay = new CanvasTextLayout(G.Device, meta, mf0, 2000, h)) textW = (float)lay.LayoutBounds.Width;
+        float w = Math.Max(1, textW + padX * 2), pad = 24;
+        var at = new Vector3(right - w - pad, RiBottom - h - pad, 0);
+        using var ds = CanvasComposition.CreateDrawingSession(RiSurf(ref ri.MetaSurf, ri.Meta, at.X, at.Y, 900, h + pad * 2));
+        ds.Clear(Colors.Transparent);
+        if (meta.Length == 0) return at;
+        ds.Transform = Matrix3x2.CreateScale(CsRaster);
+        bool dark = CocoonPalette.Dark;
+        RsSoftShadow(ds, pad, pad + 6, w, h, h / 2, 12, 0.22f);
+        ds.FillRoundedRectangle(pad, pad, w, h, h / 2, h / 2, dark ? Color.FromArgb(225, 0x2C, 0x2D, 0x33) : Color.FromArgb(226, 0xFA, 0xFA, 0xFB));
+        using (var edge = new CanvasLinearGradientBrush(ds, dark ? Color.FromArgb(90, 255, 255, 255) : Color.FromArgb(255, 255, 255, 255), Color.FromArgb(0, 255, 255, 255)) { StartPoint = new Vector2(0, pad), EndPoint = new Vector2(0, pad + h) })
+            ds.DrawRoundedRectangle(pad + 0.75f, pad + 0.75f, w - 1.5f, h - 1.5f, h / 2, h / 2, edge, 1.5f);
+        using var mf = new CanvasTextFormat { FontFamily = RmFont(meta), FontSize = 28, FontWeight = RsWt(meta, 500), WordWrapping = CanvasWordWrapping.NoWrap, VerticalAlignment = CanvasVerticalAlignment.Center };
+        ds.DrawText(meta, new Windows.Foundation.Rect(pad + padX, pad, textW + 4, h), dark ? Color.FromArgb(255, 0xEE, 0xEE, 0xF2) : RmInk, mf);
+        return at;
     }
 
     /// <summary>说明行：只写有信息量的——什么时候玩过、一共多久；正在玩写「正在游玩」。</summary>
