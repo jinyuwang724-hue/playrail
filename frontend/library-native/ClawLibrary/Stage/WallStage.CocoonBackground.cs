@@ -76,7 +76,7 @@ public sealed partial class WallStage
 
     /// <summary>
     /// 游戏横幅画成背景（11-29 jinyu：横幅要大，至少盖到未选中封面的上沿；横幅和模糊之间的过渡要柔，不能僵）：
-    ///   横幅按屏幕宽度等比铺在顶部，整张显示不裁（11-29 jinyu 拍板；3:1 横幅约占屏高一半）；
+    ///   横幅等比放大到屏高 90 %，宽出屏幕的部分左右居中裁掉（11-30 jinyu：改回 0.1.361 的样子）；
     ///   下面三层叠着：① 横幅下部取 16 段平均色的平滑色场（往下慢慢压暗）；② 同一张横幅的大半径模糊版，
     ///   从横幅 45 % 高处开始出现、到底边渐隐；③ 清晰的横幅，从 50 % 到 92 % 渐隐。
     ///   于是往下看是「清晰 → 渐渐变糊 → 只剩颜色」，没有一条明显的分界。
@@ -86,7 +86,7 @@ public sealed partial class WallStage
         var b = bmp.Bounds;
         var dev = ds.Device;
         float scale = pw / 1920f;
-        double k = Math.Min(pw / b.Width, ph / b.Height);   // 11-29 jinyu：横幅完整显示，按宽铺满、不裁（以前放大到屏高 90 %，3:1 横幅两侧被裁掉约 40 %）
+        double k = Math.Max(pw / b.Width, ph * 0.9 / b.Height);   // 11-29：再放大，模糊区压到卡片后面（卡片上沿约 0.6 屏高）
         float hw = (float)(b.Width * k), hh = (float)(b.Height * k), hx = (pw - hw) / 2;
         var heroRect = new Windows.Foundation.Rect(hx, 0, hw, hh);
         if (hh >= ph * 0.98f)
@@ -106,7 +106,7 @@ public sealed partial class WallStage
             using var s2 = tiny.CreateDrawingSession();
             s2.DrawImage(pre, new Windows.Foundation.Rect(0, 0, 16, 1), new Windows.Foundation.Rect(0, 0, 256, 32), 1, CanvasImageInterpolation.HighQualityCubic);
         }
-        float fieldTop = hh * 0.75f;
+        float fieldTop = hh * 0.62f;
         using (var field = new CanvasCommandList(dev))
         {
             using (var s = field.CreateDrawingSession())
@@ -115,11 +115,11 @@ public sealed partial class WallStage
             using (ds.CreateLayer(1f, new Windows.Foundation.Rect(0, fieldTop, pw, ph - fieldTop)))
                 ds.DrawImage(smooth);
         }
-        // ② 模糊横幅：60 % → 100 % 渐隐
+        // ② 模糊横幅：45 % → 100 % 渐隐
         using var hero = new CanvasCommandList(dev);
         using (var s = hero.CreateDrawingSession()) s.DrawImage(bmp, heroRect, b, 1, CanvasImageInterpolation.HighQualityCubic);
         using (var blurred = new GaussianBlurEffect { Source = hero, BlurAmount = 34 * scale, BorderMode = EffectBorderMode.Hard, Optimization = EffectOptimization.Quality })
-        using (var m = RwFadeMask(dev, pw, hh, hh * 0.6f, hh))
+        using (var m = RwFadeMask(dev, pw, hh, hh * 0.66f, hh))
         using (var masked = new AlphaMaskEffect { Source = blurred, AlphaMask = m })
             ds.DrawImage(masked);
         // 往下压暗（盖在色场和模糊层上，清晰横幅不受影响）
@@ -130,10 +130,10 @@ public sealed partial class WallStage
             new CanvasGradientStop { Position = 0.6f, Color = Windows.UI.Color.FromArgb(60, 0, 0, 0) },
             new CanvasGradientStop { Position = 1f, Color = Windows.UI.Color.FromArgb(104, 0, 0, 0) },
         };
-        using (var dim = new CanvasLinearGradientBrush(ds, stops) { StartPoint = new Vector2(0, hh * 0.9f), EndPoint = new Vector2(0, ph) })
-            ds.FillRectangle(0, hh * 0.9f, pw, ph - hh * 0.9f, dim);
-        // ③ 清晰横幅：82 % 以下才开始渐隐，到底边淡完（横幅整张都在）
-        using (var m = RwFadeMask(dev, pw, hh, hh * 0.82f, hh))
+        using (var dim = new CanvasLinearGradientBrush(ds, stops) { StartPoint = new Vector2(0, hh * 0.72f), EndPoint = new Vector2(0, ph) })
+            ds.FillRectangle(0, hh * 0.72f, pw, ph - hh * 0.72f, dim);
+        // ③ 清晰横幅：50 % → 92 % 渐隐
+        using (var m = RwFadeMask(dev, pw, hh, hh * 0.7f, hh * 0.97f))
         using (var masked = new AlphaMaskEffect { Source = hero, AlphaMask = m })
             ds.DrawImage(masked);
     }
