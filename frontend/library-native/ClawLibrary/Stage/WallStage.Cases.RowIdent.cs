@@ -140,7 +140,7 @@ public sealed partial class WallStage
         double h = d == 0 ? 0 : max == r ? ((g - b) / d % 6) : max == g ? (b - r) / d + 2 : (r - g) / d + 4;
         h = (h * 60 + 360) % 360;
         double s = max == 0 ? 0 : d / max, v = max;
-        s = Math.Clamp(s * 1.4, 0.5, 1); v = Math.Clamp(v, 0.6, 0.92);   // 浅色封面也要有颜色：饱和保底 0.5
+        s = s < 0.08 ? s : Math.Clamp(s * 1.4, 0.5, 1); v = Math.Clamp(v, 0.6, 0.92);   // 浅色封面也要有颜色：饱和保底 0.5（本来就是灰的不硬染色）
         double cc = v * s, xx = cc * (1 - Math.Abs(h / 60 % 2 - 1)), m = v - cc;
         var (r1, g1, b1) = h < 60 ? (cc, xx, 0d) : h < 120 ? (xx, cc, 0d) : h < 180 ? (0d, cc, xx) : h < 240 ? (0d, xx, cc) : h < 300 ? (xx, 0d, cc) : (cc, 0d, xx);
         return Color.FromArgb(255, (byte)((r1 + m) * 255), (byte)((g1 + m) * 255), (byte)((b1 + m) * 255));
