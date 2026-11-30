@@ -140,7 +140,7 @@ public sealed partial class WallStage
         double h = d == 0 ? 0 : max == r ? ((g - b) / d % 6) : max == g ? (b - r) / d + 2 : (r - g) / d + 4;
         h = (h * 60 + 360) % 360;
         double s = max == 0 ? 0 : d / max, v = max;
-        s = Math.Min(1, s * 1.3); v = Math.Max(0.55, v);
+        s = Math.Clamp(s * 1.4, 0.5, 1); v = Math.Clamp(v, 0.6, 0.92);   // 浅色封面也要有颜色：饱和保底 0.5
         double cc = v * s, xx = cc * (1 - Math.Abs(h / 60 % 2 - 1)), m = v - cc;
         var (r1, g1, b1) = h < 60 ? (cc, xx, 0d) : h < 120 ? (xx, cc, 0d) : h < 180 ? (0d, cc, xx) : h < 240 ? (0d, xx, cc) : h < 300 ? (xx, 0d, cc) : (cc, 0d, xx);
         return Color.FromArgb(255, (byte)((r1 + m) * 255), (byte)((g1 + m) * 255), (byte)((b1 + m) * 255));
@@ -157,7 +157,7 @@ public sealed partial class WallStage
         if (move && !Reduced) ri.Pool.StartAnimation("Offset", RwSpring(to, 900));
         else { ri.Pool.StopAnimation("Offset"); ri.Pool.Offset = to; }
         bool show = (page.Rw?.PanelFocus ?? -1) < 0;
-        ri.Pool.StartAnimation("Opacity", CsS(show ? 0.8f : 0, 220, CsQuart));
+        ri.Pool.StartAnimation("Opacity", CsS(show ? 0.95f : 0, 220, CsQuart));
     }
 
     /// <summary>焦点换了：停一会儿还在这款上才换片名（快速翻过去的不加载）。</summary>
@@ -210,7 +210,7 @@ public sealed partial class WallStage
             {
                 ri.Pool.Opacity = 0.25f;
                 RiPaintPool(ri, colors);
-                ri.Pool.StartAnimation("Opacity", CsS(0.8f, 420, CsQuart));
+                ri.Pool.StartAnimation("Opacity", CsS(0.95f, 420, CsQuart));
             }
             else RiPaintPool(ri, colors);
             if (g == null) return;
