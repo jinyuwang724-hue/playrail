@@ -133,6 +133,7 @@ public sealed partial class WallStage
         RwTick(page);
         After(1500, () => SpPrewarm(page));   // 右侧栏先在后台搭好（按 R1 时不用现画）
         RiAttach(page);   // 片名台 / 光台（11-30 首页迭代）
+        CgAttach(page);   // Steam / 本地页顶栏的排序、筛选胶囊
     }
 
     private void RwDispose(CsPage page)
@@ -141,6 +142,7 @@ public sealed partial class WallStage
         rw.Disposed = true;
         rw.Tick?.Stop();
         RiDispose(page);
+        CgDispose(page);
         // 壁纸像素是共用缓存（_rwSharp / _rwSoft / _rwWallSurf），不在这里释放
         foreach (var s in new[] { rw.LSurf, rw.RSurf, rw.MoreSurf, rw.GlowSurf, rw.LineSurf, rw.RimSurf, rw.RGlowSurf, rw.RLineSurf, rw.RRimSurf }) s?.Dispose();
     }
@@ -358,6 +360,7 @@ public sealed partial class WallStage
         // 只按时钟文字正后方的磨砂像素算对比度（整块面板求均值会在左亮右暗/中灰壁纸上误判成深字）
         Color? ink = !CocoonPalette.Dark && RwClockNeedsLightInk(rw, 1680 - dx, 54, clockW + 12, 46, R) ? Color.FromArgb(255, 0xF6, 0xF7, 0xFA) : null;
         RwPanel(rw, ref rw.RSurf, rw.PanelR, panelR, R, ds => RwDrawRight(ds, rw, -dx, clock, ampm, ink));
+        CgPaint(page);   // 排序 / 筛选胶囊是同一种磨砂，壁纸换了跟着重取
     }
 
     /// <summary>采样时钟文字背后磨砂后的真实相对亮度，对比深字 #212121 与白字 #F6F7FA 的 WCAG 对比度决定字色。</summary>
@@ -947,6 +950,7 @@ public sealed partial class WallStage
         if (p.Rw is not { } rw || rw.PanelFocus < 0) return;
         RwRingTo(rw, rw.PanelFocus, show: false, move: false);
         rw.PanelFocus = -1;
+        CgPaint(p);   // 胶囊上的焦点括号收掉
         Cue(Sfx.Back);
         RwCursorShow(p, true);
         if (p.Cases.TryGetValue(p.Sel, out var c))
@@ -969,6 +973,7 @@ public sealed partial class WallStage
         int n = p.Items.Count;
         if (rw.PanelFocus >= 0)
         {
+            if (CgMove(p, rw, dir)) return;
             if (dir is Direction.Left or Direction.Right)
             {
                 var shown = RwTabsShown();
@@ -1018,6 +1023,7 @@ public sealed partial class WallStage
         if (p.Rw is not { } rw) return;
         if (rw.PanelFocus >= 0)
         {
+            if (CgActivate(p, rw)) return;
             int tab = RwTabs[rw.PanelFocus];
             if (tab == p.Tab) { RwPanelLeave(p); return; }
             _rwPanelNext = true;
