@@ -984,6 +984,7 @@ public sealed partial class WallStage
                 RwRingTo(rw, rw.PanelFocus, show: true, move: true);
                 return;
             }
+            if (dir == Direction.Down && _cg.ContainsKey(p)) { RwRingTo(rw, rw.PanelFocus, show: false, move: false); rw.PanelFocus = -1; CgEnterFromGrid(p, rw); return; }   // 页签面板 ↓ 先到工具行
             if (dir == Direction.Down && n > 0) { RwPanelLeave(p); return; }
             Cue(Sfx.Bump);
             return;
@@ -1004,7 +1005,7 @@ public sealed partial class WallStage
         else
         {
             int row = s / RgCols, rows = (n + RgCols - 1) / RgCols;
-            if (dir == Direction.Up) { if (row == 0) { RwPanelEnter(p); return; } j = s - RgCols; }
+            if (dir == Direction.Up) { if (row == 0) { if (!CgEnterFromGrid(p, rw)) RwPanelEnter(p); return; } j = s - RgCols; }
             else if (dir == Direction.Down) j = s + RgCols < n ? s + RgCols : row < rows - 1 ? n - 1 : s;
             else if (dir == Direction.Left) j = s % RgCols == 0 ? s : s - 1;
             else j = s % RgCols == RgCols - 1 ? s : s + 1;
@@ -1042,7 +1043,7 @@ public sealed partial class WallStage
 
     // 6 列 260×390，列距 50、行距 48（左右边距 55）；聚焦放大 1.10× 时第 1 / 6 列括号与光晕完整留在屏内不贴边，首行上沿也不撞顶栏裁切线
     private const int RgCols = 6;
-    private const float RgW = 260, RgH = 390, RgGapX = 50, RgGapY = 48, RgY0 = 196;
+    private const float RgW = 260, RgH = 390, RgGapX = 50, RgGapY = 48, RgY0 = 286;   // 11-30：顶栏下面留一行给排序 / 筛选和焦点游戏信息
     private static float RgX0 => (CsW - (RgCols * RgW + (RgCols - 1) * RgGapX)) / 2;
     private const float RgPitchY = RgH + RgGapY;
 
@@ -1062,7 +1063,7 @@ public sealed partial class WallStage
         var grid = G.Container(relative: false);
         grid.Size = new Vector2(CsW, CsH);
         content.Children.InsertAtTop(grid);
-        grid.Clip = G.C.CreateInsetClip(0, 150, 0, 0);   // 往上滚走的卡从面板下面那条线消失，不压在面板上
+        grid.Clip = G.C.CreateInsetClip(0, 246, 0, 0);   // 往上滚走的卡从面板下面那条线消失，不压在面板上
         page.Row = grid;
         int k = spot == null ? -1 : items.FindIndex(g => g.Id == spot);
         page.Sel = page.Prev = page.Ai = Math.Max(0, k);

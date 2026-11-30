@@ -1,8 +1,8 @@
-// Steam / 本地页（单行样式的网格）的排序与筛选（11-30 jinyu：不要子页面，直接放在页面上）：
-//   顶栏左上页签面板右边两颗和它同一种磨砂容器的胶囊：「排序图标 + 最近游玩 ▾」「漏斗图标 + 全部 ▾」。
-//   焦点：网格第一行按 ↑ 进页签面板，页签最右再按 → 到排序胶囊、再 → 到筛选胶囊；← 回去，↓ 回网格。
-//   A 在胶囊上直接换到下一项（排序：最近游玩 / 名称 / 游玩时长；筛选：全部 / 已安装 / 玩过 / 没玩过），网格原地重排，焦点留在胶囊上。
-//   两项存在 ui.ini（gridSort / gridFilter），Steam 和本地共用。
+// Steam / 本地页（单行样式的网格）的工具行（11-30 jinyu：不放在顶栏那一级、不用顶栏的磨砂，用 Cocoon 自己的容器）：
+//   顶栏下面、网格上面单独一行：左边两颗 Cocoon 下拉胶囊（白底、淡投影、细描边、右边小三角）——排序、筛选；
+//   右边是焦点游戏的名字和游玩信息，写法照 Steam 库：「游戏时间 12.5 小时 · 最后运行 11月24日」。
+//   焦点：网格第一行按 ↑ 先到排序胶囊（← → 在两颗之间），再 ↑ 才进页签面板；↓ 回网格。
+//   A 在胶囊上换到下一项，网格原地重排，焦点留在胶囊上。两项存在 ui.ini（gridSort / gridFilter），Steam 和本地共用。
 using System.Numerics;
 using ClawLibrary.Data;
 using ClawLibrary.Engine;
@@ -18,16 +18,16 @@ namespace ClawLibrary.Stage;
 
 public sealed partial class WallStage
 {
-    private static readonly string[] CgSorts = { "最近游玩", "名称", "游玩时长" };
-    private static readonly string[] CgFilters = { "全部", "已安装", "玩过", "没玩过" };
+    private static readonly string[] CgSorts = { "最近游玩", "按名称", "按游戏时间" };
+    private static readonly string[] CgFilters = { "全部游戏", "已安装", "玩过的", "没玩过的" };
     /// <summary>PanelFocus 里胶囊的编号（页签是 0–2）。</summary>
     private const int CgSortFocus = 10, CgFilterFocus = 11;
-    private const float CgX0 = 330, CgY = 23, CgH = 112, CgGap = 18;
+    private const float CgBarY = 150, CgBarH = 92, CgY = 164, CgH = 64, CgGap = 18;
 
     private sealed class CgState
     {
-        public SpriteVisual Sort = null!, Filter = null!, Cur = null!;
-        public CompositionDrawingSurface? SortSurf, FilterSurf, CurSurf;
+        public SpriteVisual Bar = null!, Cur = null!;
+        public CompositionDrawingSurface? BarSurf, CurSurf;
         public (float X, float W) SortBox, FilterBox;
     }
 
@@ -57,9 +57,11 @@ public sealed partial class WallStage
     {
         if (page.Tab is not (2 or 3) || page.Rw is not { } rw || _cg.ContainsKey(page)) return;
         SpriteVisual Sp() => G.Sprite(G.C.CreateSurfaceBrush(), relative: false);
-        var cg = new CgState { Sort = Sp(), Filter = Sp(), Cur = Sp() };
+        var cg = new CgState { Bar = Sp(), Cur = Sp() };
         _cg[page] = cg;
-        foreach (var v in new Visual[] { cg.Sort, cg.Filter, cg.Cur }) rw.Ui.Children.InsertAtTop(v);
+        // 工具行跟着页面内容走（切页签时和网格一起滑），焦点括号在它上面
+        page.Content.Children.InsertAtTop(cg.Bar);
+        page.Content.Children.InsertAtTop(cg.Cur);
         cg.Cur.Opacity = 0;
         if (_cgFocusNext >= 0)
         {
@@ -74,32 +76,45 @@ public sealed partial class WallStage
     private void CgDispose(CsPage page)
     {
         if (!_cg.Remove(page, out var cg)) return;
-        foreach (var s in new[] { cg.SortSurf, cg.FilterSurf, cg.CurSurf }) s?.Dispose();
+        foreach (var s in new[] { cg.BarSurf, cg.CurSurf }) s?.Dispose();
     }
 
-    /// <summary>两颗胶囊（同顶部面板的磨砂）和焦点括号。磨砂按壁纸取，壁纸换了跟着 RwPaintPanels 重画。</summary>
+    /// <summary>工具行：两颗 Cocoon 下拉胶囊 + 焦点游戏的名字和游玩信息；焦点在胶囊上时画括号。</summary>
     private void CgPaint(CsPage page)
     {
-        if (!_cg.TryGetValue(page, out var cg) || page.Rw is not { Sharp: not null, Soft: not null } rw) return;
-        float x = CgX0;
-        cg.SortBox = CgPill(rw, ref cg.SortSurf, cg.Sort, x, CgSorts[_prefs.GridSort], sort: true);
-        x += cg.SortBox.W + CgGap;
-        cg.FilterBox = CgPill(rw, ref cg.FilterSurf, cg.Filter, x, CgFilters[_prefs.GridFilter], sort: false);
+        if (!_cg.TryGetValue(page, out var cg) || page.Rw is not { } rw) return;
+        float R = CsRaster, x0 = RgX0;
+        cg.BarSurf ??= G.Surface((int)Math.Ceiling(CsW * R), (int)Math.Ceiling(CgBarH * R));
+        ((CompositionSurfaceBrush)cg.Bar.Brush).Surface = cg.BarSurf;
+        cg.Bar.Size = new Vector2(CsW, CgBarH);
+        cg.Bar.Offset = new Vector3(0, CgBarY, 0);
+        using (var ds = CanvasComposition.CreateDrawingSession(cg.BarSurf))
+        {
+            ds.Clear(Colors.Transparent);
+            ds.Transform = Matrix3x2.CreateTranslation(0, -CgBarY) * Matrix3x2.CreateScale(R);
+            float x = x0;
+            cg.SortBox = (x, CgPillW(CgSorts[_prefs.GridSort]));
+            RsPaintPickPill(ds, x, CgY, cg.SortBox.W, CgH, CgSorts[_prefs.GridSort], false, 28);
+            x += cg.SortBox.W + CgGap;
+            cg.FilterBox = (x, CgPillW(CgFilters[_prefs.GridFilter]));
+            RsPaintPickPill(ds, x, CgY, cg.FilterBox.W, CgH, CgFilters[_prefs.GridFilter], false, 28);
+            // 右边：焦点游戏
+            if (page.Sel >= 0 && page.Sel < page.Items.Count) CgPaintInfo(ds, page.Items[page.Sel], x + cg.FilterBox.W + 60, x0 + RgCols * RgW + (RgCols - 1) * RgGapX);
+        }
         int f = rw.PanelFocus;
         if (f is CgSortFocus or CgFilterFocus)
         {
             var box = f == CgSortFocus ? cg.SortBox : cg.FilterBox;
             float pad = 40;
-            float R = CsRaster;
-            cg.CurSurf ??= G.Surface((int)Math.Ceiling(1000 * R), (int)Math.Ceiling((CgH + pad * 2) * R));
+            cg.CurSurf ??= G.Surface((int)Math.Ceiling(700 * R), (int)Math.Ceiling((CgH + pad * 2) * R));
             ((CompositionSurfaceBrush)cg.Cur.Brush).Surface = cg.CurSurf;
-            cg.Cur.Size = new Vector2(1000, CgH + pad * 2);
+            cg.Cur.Size = new Vector2(700, CgH + pad * 2);
             cg.Cur.Offset = new Vector3(box.X - pad, CgY - pad, 0);
             using (var ds = CanvasComposition.CreateDrawingSession(cg.CurSurf))
             {
                 ds.Clear(Colors.Transparent);
                 ds.Transform = Matrix3x2.CreateScale(R);
-                RaFocusRect(ds, pad, pad, box.W, CgH, 36);
+                RaFocusRect(ds, pad, pad, box.W, CgH, CgH / 2);
             }
             cg.Cur.StopAnimation("Opacity");
             cg.Cur.Opacity = 1;
@@ -107,76 +122,95 @@ public sealed partial class WallStage
         else cg.Cur.Opacity = 0;
     }
 
-    private (float X, float W) CgPill(RwChrome rw, ref CompositionDrawingSurface? surf, SpriteVisual sprite, float x, string value, bool sort)
+    private static float CgPillW(string value)
     {
-        float padX = 34, icon = 40, gapI = 16, caret = 30;
-        float textW;
-        using (var tf0 = new CanvasTextFormat { FontFamily = RmFont(value), FontSize = 34, FontWeight = RsWt(value, 500), WordWrapping = CanvasWordWrapping.NoWrap })
-        using (var lay = new CanvasTextLayout(G.Device, value, tf0, 1000, CgH)) textW = (float)lay.LayoutBounds.Width;
-        float w = padX + icon + gapI + textW + 14 + caret + padX - 6;
-        var box = (X: x, Y: CgY, W: w, H: CgH, R: 36f, Kind: 0);
-        RwPanel(rw, ref surf, sprite, box, rw.Raster, ds =>
-        {
-            var ink = RwInk;
-            float cy = CgY + CgH / 2, ix = x + padX;
-            if (sort)
-            {
-                // 排序：三条由长到短的横线
-                for (int k = 0; k < 3; k++) ds.FillRoundedRectangle(ix, cy - 15 + k * 12, icon - k * 11, 6, 3, 3, ink);
-            }
-            else
-            {
-                // 筛选：漏斗
-                using var pb = new CanvasPathBuilder(ds.Device);
-                pb.BeginFigure(ix, cy - 16); pb.AddLine(ix + icon, cy - 16); pb.AddLine(ix + icon * 0.6f, cy + 2);
-                pb.AddLine(ix + icon * 0.6f, cy + 16); pb.AddLine(ix + icon * 0.4f, cy + 11); pb.AddLine(ix + icon * 0.4f, cy + 2);
-                pb.EndFigure(CanvasFigureLoop.Closed);
-                using var funnel = CanvasGeometry.CreatePath(pb);
-                ds.FillGeometry(funnel, ink);
-            }
-            using var tf = new CanvasTextFormat { FontFamily = RmFont(value), FontSize = 34, FontWeight = RsWt(value, 500), WordWrapping = CanvasWordWrapping.NoWrap, VerticalAlignment = CanvasVerticalAlignment.Center };
-            float tx = ix + icon + gapI;
-            ds.DrawText(value, new Windows.Foundation.Rect(tx, CgY, textW + 6, CgH), ink, tf);
-            // ▾
-            float cx = tx + textW + 14 + caret / 2;
-            using var tri = new CanvasPathBuilder(ds.Device);
-            tri.BeginFigure(cx - 9, cy - 4); tri.AddLine(cx + 9, cy - 4); tri.AddLine(cx, cy + 7); tri.EndFigure(CanvasFigureLoop.Closed);
-            using var g = CanvasGeometry.CreatePath(tri);
-            ds.FillGeometry(g, ink);
-        });
-        return (x, w);
+        using var tf = new CanvasTextFormat { FontFamily = RmFont(value), FontSize = 28, FontWeight = RsWt(value), WordWrapping = CanvasWordWrapping.NoWrap };
+        using var lay = new CanvasTextLayout(CanvasDevice.GetSharedDevice(), value, tf, 1000, CgH);
+        float k = CgH / 84f;
+        return (float)lay.LayoutBounds.Width + 30 * k + 70 * k;
     }
 
-    /// <summary>页签面板里横着走：最右的页签再往右到排序、筛选胶囊。处理了返回 true。</summary>
+    /// <summary>
+    /// 焦点游戏：名字（粗）+ 游玩信息（照 Steam 库的写法：「游戏时间 12.5 小时」「最后运行 11月24日」，没玩过写「从未运行」），右对齐。
+    /// 字压在壁纸上：白字 + 柔和投影。
+    /// </summary>
+    private void CgPaintInfo(CanvasDrawingSession ds, LibraryItem g, float left, float right)
+    {
+        var parts = new List<string>();
+        if (g.PlaytimeH is double h && h > 0) parts.Add(h < 1 ? $"游戏时间 {Math.Max(1, (int)Math.Round(h * 60))} 分钟" : $"游戏时间 {h:0.#} 小时");
+        if (g.LastPlayed is long ts && ts > 0)
+        {
+            var d = DateTimeOffset.FromUnixTimeSeconds(ts).LocalDateTime.Date;
+            var today = DateTime.Today;
+            string when = d == today ? "今天" : d == today.AddDays(-1) ? "昨天" : d.Year == today.Year ? $"{d.Month}月{d.Day}日" : $"{d.Year}年{d.Month}月{d.Day}日";
+            parts.Add($"最后运行 {when}");
+        }
+        else parts.Add("从未运行");
+        if (!g.Installed) parts.Add("未安装");
+        string meta = string.Join("  ·  ", parts);
+        float w = Math.Max(100, right - left), cy = CgY + CgH / 2;
+        using var cl = new CanvasCommandList(ds);
+        using (var s = cl.CreateDrawingSession())
+        {
+            s.Transform = ds.Transform;
+            using var mf = new CanvasTextFormat { FontFamily = RmFont(meta), FontSize = 26, FontWeight = RsWt(meta, 500), WordWrapping = CanvasWordWrapping.NoWrap, HorizontalAlignment = CanvasHorizontalAlignment.Right, VerticalAlignment = CanvasVerticalAlignment.Center };
+            float metaW;
+            using (var lay = new CanvasTextLayout(s, meta, mf, w, CgH)) metaW = (float)lay.LayoutBounds.Width;
+            s.DrawText(meta, new Windows.Foundation.Rect(left, CgY, w, CgH), Color.FromArgb(225, 255, 255, 255), mf);
+            using var tf = new CanvasTextFormat
+            {
+                FontFamily = RmFont(g.Title), FontSize = 34, FontWeight = RsWt(g.Title, 700), WordWrapping = CanvasWordWrapping.NoWrap,
+                HorizontalAlignment = CanvasHorizontalAlignment.Right, VerticalAlignment = CanvasVerticalAlignment.Center,
+                TrimmingGranularity = CanvasTextTrimmingGranularity.Character, TrimmingSign = CanvasTrimmingSign.Ellipsis,
+            };
+            s.DrawText(g.Title, new Windows.Foundation.Rect(left, CgY, Math.Max(40, w - metaW - 28), CgH), Colors.White, tf);
+        }
+        using (var sh = new Microsoft.Graphics.Canvas.Effects.ShadowEffect { Source = cl, BlurAmount = 6 * CsRaster, ShadowColor = Color.FromArgb(170, 0, 0, 0) })
+        {
+            var t = ds.Transform; ds.Transform = Matrix3x2.CreateTranslation(0, 2 * CsRaster); ds.DrawImage(sh); ds.Transform = t;
+        }
+        { var t = ds.Transform; ds.Transform = Matrix3x2.Identity; ds.DrawImage(cl); ds.Transform = t; }
+        _ = cy;
+    }
+
+    /// <summary>网格第一行按 ↑：先到排序胶囊（没挂工具行时返回 false，交给原来的进页签面板）。</summary>
+    private bool CgEnterFromGrid(CsPage p, RwChrome rw)
+    {
+        if (!_cg.ContainsKey(p)) return false;
+        foreach (var v in new Visual[] { rw.Glow, rw.Line, rw.Rim }) v.Opacity = 0;
+        rw.PanelFocus = CgSortFocus;
+        RwLayoutGrid(p, animate: true);   // 焦点卡缩回
+        CuePan(0);
+        CgPaint(p);
+        return true;
+    }
+
+    /// <summary>焦点在胶囊上：← → 在两颗之间，↑ 进页签面板，↓ 回网格。处理了返回 true。</summary>
     private bool CgMove(CsPage p, RwChrome rw, Direction dir)
     {
         if (!_cg.ContainsKey(p)) return false;
         int f = rw.PanelFocus;
-        if (f is CgSortFocus or CgFilterFocus)
+        if (f is not (CgSortFocus or CgFilterFocus)) return false;
+        switch (dir)
         {
-            if (dir == Direction.Right && f == CgSortFocus) { rw.PanelFocus = CgFilterFocus; CuePan(0.4f); CgPaint(p); return true; }
-            if (dir == Direction.Left && f == CgFilterFocus) { rw.PanelFocus = CgSortFocus; CuePan(-0.4f); CgPaint(p); return true; }
-            if (dir == Direction.Left && f == CgSortFocus)
-            {
-                var shown = RwTabsShown();
-                rw.PanelFocus = Array.IndexOf(RwTabs, shown[^1]);
-                CuePan(-0.4f);
-                CgPaint(p);
+            case Direction.Right when f == CgSortFocus: rw.PanelFocus = CgFilterFocus; CuePan(0.3f); break;
+            case Direction.Left when f == CgFilterFocus: rw.PanelFocus = CgSortFocus; CuePan(-0.3f); break;
+            case Direction.Up:
+                rw.PanelFocus = Math.Max(0, Array.IndexOf(RwTabs, p.Tab));
                 RwRingTo(rw, rw.PanelFocus, show: true, move: false);
-                return true;
-            }
-            if (dir == Direction.Right) { Cue(Sfx.Bump, pan: 0.6f); return true; }
-            return false;   // ↓ 回网格、↑ 撞墙：交给原来的处理
+                CuePan(0);
+                break;
+            case Direction.Down:
+                if (p.Items.Count == 0) { Cue(Sfx.Bump); return true; }
+                rw.PanelFocus = -1;
+                foreach (var v in new Visual[] { rw.Glow, rw.Line, rw.Rim }) v.Opacity = 1;
+                RwLayoutGrid(p, animate: true);
+                CuePan(0);
+                break;
+            default: Cue(Sfx.Bump); return true;
         }
-        if (dir == Direction.Right && f >= 0 && RwTabsShown() is { Count: > 0 } tabs && RwTabs[f] == tabs[^1])
-        {
-            RwRingTo(rw, f, show: false, move: false);
-            rw.PanelFocus = CgSortFocus;
-            CuePan(0.4f);
-            CgPaint(p);
-            return true;
-        }
-        return false;
+        CgPaint(p);
+        return true;
     }
 
     /// <summary>A 在胶囊上：换到下一项，当前页原地重排，焦点留在这颗胶囊上。</summary>
