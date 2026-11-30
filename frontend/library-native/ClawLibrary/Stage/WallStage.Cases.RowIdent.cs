@@ -28,8 +28,8 @@ public sealed partial class WallStage
 
     private sealed class RiState
     {
-        public SpriteVisual Ident = null!, Shade = null!, Pool = null!, Meta = null!;
-        public CompositionDrawingSurface? IdentSurf, ShadeSurf, PoolSurf, MetaSurf;
+        public SpriteVisual Ident = null!, Shade = null!, Pool = null!;
+        public CompositionDrawingSurface? IdentSurf, ShadeSurf, PoolSurf;
         public string Key = "";
         public int Seq;
     }
@@ -41,16 +41,14 @@ public sealed partial class WallStage
     {
         if (page.Tab != 0 || page.Rw is not { } rw || _ri.ContainsKey(page)) return;
         SpriteVisual Sp() => G.Sprite(G.C.CreateSurfaceBrush(), relative: false);
-        var ri = new RiState { Ident = Sp(), Shade = Sp(), Pool = Sp(), Meta = Sp() };
+        var ri = new RiState { Ident = Sp(), Shade = Sp(), Pool = Sp() };
         _ri[page] = ri;
         // 暗角在背景层（壁纸上、面板下），片名和光台在内容层最底下（卡片下面）
         rw.Ui.Children.InsertAtBottom(ri.Shade);
         page.Content.Children.InsertAtBottom(ri.Ident);
         page.Content.Children.InsertAtBottom(ri.Pool);
-        page.Content.Children.InsertAtTop(ri.Meta);
-        ri.Meta.Opacity = 0;
         RiPaintShade(ri);
-        RiPaintPool(ri);
+        RiPaintPool(ri, null);
         ri.Ident.Opacity = 0;
         RiPoolTo(page, move: false);
         RiFollow(page, delay: 0);
@@ -59,7 +57,7 @@ public sealed partial class WallStage
     private void RiDispose(CsPage page)
     {
         if (!_ri.Remove(page, out var ri)) return;
-        foreach (var s in new[] { ri.IdentSurf, ri.ShadeSurf, ri.PoolSurf, ri.MetaSurf }) s?.Dispose();
+        foreach (var s in new[] { ri.IdentSurf, ri.ShadeSurf, ri.PoolSurf }) s?.Dispose();
     }
 
     private CompositionDrawingSurface RiSurf(ref CompositionDrawingSurface? surf, SpriteVisual v, float x, float y, float w, float h)
@@ -88,25 +86,64 @@ public sealed partial class WallStage
         ds.FillRectangle(0, 0, w, h, br);
     }
 
-    /// <summary>光台：主题两色横向渐变的扁椭圆，大半径模糊。</summary>
-    private void RiPaintPool(RiState ri)
+    /// <summary>
+    /// 光台：扁椭圆，大半径模糊。颜色取焦点游戏封面的三段（左 / 中 / 右的平均色，提一点饱和、压住太暗的），
+    /// 横向渐变混在一起（11-30 jinyu：不用主题色，用封面颜色混合）；没有封面时退回主题两色。
+    /// </summary>
+    private void RiPaintPool(RiState ri, Color[]? colors)
     {
         float pad = 90;
-        using var ds = CanvasComposition.CreateDrawingSession(RiSurf(ref ri.PoolSurf, ri.Pool, 0, 0, RpW + pad * 2, RpH + pad * 2));
+        using var ds = CanvasComposition.CreateDrawingSession(RiSurf(ref ri.PoolSurf, ri.Pool, ri.Pool.Offset.X, ri.Pool.Offset.Y, RpW + pad * 2, RpH + pad * 2));
         ds.Clear(Colors.Transparent);
         ds.Transform = Matrix3x2.CreateScale(CsRaster);
+        colors ??= new[] { RwC1, RwC2 };
         using var cl = new CanvasCommandList(ds);
         using (var s = cl.CreateDrawingSession())
         {
             s.Transform = ds.Transform;
-            using var br = new CanvasLinearGradientBrush(s, RwC1, RwC2) { StartPoint = new Vector2(pad, 0), EndPoint = new Vector2(pad + RpW, 0) };
+            var stops = colors.Select((c, i) => new CanvasGradientStop { Position = colors.Length == 1 ? 0 : i / (float)(colors.Length - 1), Color = c }).ToArray();
+            using var br = new CanvasLinearGradientBrush(s, stops) { StartPoint = new Vector2(pad, 0), EndPoint = new Vector2(pad + RpW, 0) };
             s.FillEllipse(pad + RpW / 2, pad + RpH / 2, RpW / 2, RpH / 2, br);
         }
         using var blur = new GaussianBlurEffect { Source = cl, BlurAmount = 46 * CsRaster, BorderMode = EffectBorderMode.Soft };
         var t = ds.Transform; ds.Transform = Matrix3x2.Identity;
         ds.DrawImage(blur);
         ds.Transform = t;
-        ri.Pool.Opacity = 0.8f;
+    }
+
+    /// <summary>封面取色：先大半径模糊，再缩到 3×4 取每一列的平均色；饱和 ×1.3、亮度不低于 0.55。</summary>
+    private static Color[]? RiCoverColors(CanvasBitmap cover)
+    {
+        try
+        {
+            using var rt = new CanvasRenderTarget(cover.Device, 3, 4, 96);
+            using (var ds = rt.CreateDrawingSession())
+            using (var blur = new GaussianBlurEffect { Source = cover, BlurAmount = (float)(cover.Size.Width / 12), BorderMode = EffectBorderMode.Hard })
+                ds.DrawImage(blur, new Windows.Foundation.Rect(0, 0, 3, 4), cover.Bounds, 1, CanvasImageInterpolation.HighQualityCubic);
+            var px = rt.GetPixelColors();
+            var outC = new Color[3];
+            for (int x = 0; x < 3; x++)
+            {
+                double r = 0, g = 0, b = 0;
+                for (int y = 0; y < 4; y++) { var c = px[y * 3 + x]; r += c.R; g += c.G; b += c.B; }
+                outC[x] = RiBoost(Color.FromArgb(255, (byte)(r / 4), (byte)(g / 4), (byte)(b / 4)));
+            }
+            return outC;
+        }
+        catch (Exception ex) { Log.Warn($"cover colors: {ex.Message}"); return null; }
+    }
+
+    private static Color RiBoost(Color c)
+    {
+        double r = c.R / 255.0, g = c.G / 255.0, b = c.B / 255.0;
+        double max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b)), d = max - min;
+        double h = d == 0 ? 0 : max == r ? ((g - b) / d % 6) : max == g ? (b - r) / d + 2 : (r - g) / d + 4;
+        h = (h * 60 + 360) % 360;
+        double s = max == 0 ? 0 : d / max, v = max;
+        s = Math.Min(1, s * 1.3); v = Math.Max(0.55, v);
+        double cc = v * s, xx = cc * (1 - Math.Abs(h / 60 % 2 - 1)), m = v - cc;
+        var (r1, g1, b1) = h < 60 ? (cc, xx, 0d) : h < 120 ? (xx, cc, 0d) : h < 180 ? (0d, cc, xx) : h < 240 ? (0d, xx, cc) : h < 300 ? (xx, 0d, cc) : (cc, 0d, xx);
+        return Color.FromArgb(255, (byte)((r1 + m) * 255), (byte)((g1 + m) * 255), (byte)((b1 + m) * 255));
     }
 
     /// <summary>光台跟着焦点卡：中心对准焦点卡底边下面一点。</summary>
@@ -141,33 +178,47 @@ public sealed partial class WallStage
         string key = g == null ? "" : $"{g.Id}|{g.Title}|{g.LastPlayedDays}|{g.PlaytimeH}";
         if (key == ri.Key) return;
         CanvasBitmap? logo = null;
-        if (g != null && LaunchArtFiles(g).Logo is { } path)
+        Color[]? colors = null;
+        if (g != null)
         {
-            try { logo = await CanvasBitmap.LoadAsync(G.Device, path); }
-            catch (Exception ex) { Log.Warn($"ident logo {g.Id}: {ex.Message}"); }
+            var files = LaunchArtFiles(g);
+            if (files.Logo is { } path)
+            {
+                try { logo = await CanvasBitmap.LoadAsync(G.Device, path); }
+                catch (Exception ex) { Log.Warn($"ident logo {g.Id}: {ex.Message}"); }
+            }
+            string? cover = files.Portrait ?? (g.Art is { } k && k.Has('p') ? k.File('p') : null);
+            if (cover != null)
+            {
+                try { using var cb = await CanvasBitmap.LoadAsync(G.Device, cover); colors = RiCoverColors(cb); }
+                catch (Exception ex) { Log.Warn($"ident cover {g.Id}: {ex.Message}"); }
+            }
         }
         if (ri.Seq != seq || page.Rw is not { Disposed: false }) { logo?.Dispose(); return; }
         ri.Key = key;
         // 先淡出、换内容、再从下面 12 浮上来淡入
         bool had = ri.Ident.Opacity > 0.01f;
         double outMs = had && !Reduced ? 120 : 0;
-        if (outMs > 0) { ri.Ident.StartAnimation("Opacity", CsS(0, outMs, CsQuart)); ri.Meta.StartAnimation("Opacity", CsS(0, outMs, CsQuart)); }
+        if (outMs > 0) ri.Ident.StartAnimation("Opacity", CsS(0, outMs, CsQuart));
         After(outMs, () =>
         {
             if (ri.Seq != seq) { logo?.Dispose(); return; }
             RiPaintIdent(ri, g, logo);
             logo?.Dispose();
-            var metaAt = RiPaintMeta(page, ri, g);
+            // 光台换成这款封面的颜色：先压暗再亮回来，颜色不会硬切
+            if ((page.Rw?.PanelFocus ?? -1) < 0 && !Reduced)
+            {
+                ri.Pool.Opacity = 0.25f;
+                RiPaintPool(ri, colors);
+                ri.Pool.StartAnimation("Opacity", CsS(0.8f, 420, CsQuart));
+            }
+            else RiPaintPool(ri, colors);
             if (g == null) return;
             var at = new Vector3(RiX, RiY, 0);
-            if (Reduced) { ri.Ident.Offset = at; ri.Ident.Opacity = 1; ri.Meta.Offset = metaAt; ri.Meta.Opacity = 1; return; }
+            if (Reduced) { ri.Ident.Offset = at; ri.Ident.Opacity = 1; return; }
             ri.Ident.Offset = at + new Vector3(0, 12, 0);
             ri.Ident.StartAnimation("Offset", CsV3(at, 380, CsQuart));
             ri.Ident.StartAnimation("Opacity", CsS(1, 260, CsQuart));
-            // 信息条晚 60 ms 跟上，从右边 16 滑进
-            ri.Meta.Offset = metaAt + new Vector3(16, 0, 0);
-            ri.Meta.StartAnimation("Offset", CsV3(metaAt, 380, CsQuart, 60));
-            ri.Meta.StartAnimation("Opacity", CsS(1, 260, CsQuart, 60));
         });
     }
 
@@ -213,40 +264,5 @@ public sealed partial class WallStage
             ds.Transform = t;
         }
         { var t = ds.Transform; ds.Transform = Matrix3x2.Identity; ds.DrawImage(art); ds.Transform = t; }
-    }
-
-    /// <summary>
-    /// 游玩信息（11-30 jinyu：从标志下面拿走；用和顶部两块面板同一种磨砂容器）：
-    /// 右下，和右上状态面板同一条右边缘、同样 112 高 / 36 圆角、同一套按壁纸取的磨砂；底边和标志底边齐平。
-    /// 不放进右上面板：那块是设备状态（网络、电量、时间），游戏的信息留在游戏旁边。返回它该在的位置。
-    /// </summary>
-    private Vector3 RiPaintMeta(CsPage page, RiState ri, LibraryItem? g)
-    {
-        string meta = g == null ? "" : RiMeta(g);
-        if (meta.Length == 0 || page.Rw is not { Sharp: not null, Soft: not null } rw) { ri.Meta.Size = Vector2.Zero; return ri.Meta.Offset; }
-        float h = 112, padX = 40, right = 1882;
-        float textW;
-        using (var mf0 = new CanvasTextFormat { FontFamily = RmFont(meta), FontSize = 34, FontWeight = RsWt(meta, 500), WordWrapping = CanvasWordWrapping.NoWrap })
-        using (var lay = new CanvasTextLayout(G.Device, meta, mf0, 2000, h)) textW = (float)lay.LayoutBounds.Width;
-        float w = textW + padX * 2;
-        var box = (X: right - w, Y: RiBottom - h, W: w, H: h, R: 36f, Kind: 0);
-        Color? ink = !CocoonPalette.Dark && RwClockNeedsLightInk(rw, box.X + padX, box.Y + 33, textW, 46, rw.Raster) ? Color.FromArgb(255, 0xF6, 0xF7, 0xFA) : null;
-        RwPanel(rw, ref ri.MetaSurf, ri.Meta, box, rw.Raster, ds =>
-        {
-            using var mf = new CanvasTextFormat { FontFamily = RmFont(meta), FontSize = 34, FontWeight = RsWt(meta, 500), WordWrapping = CanvasWordWrapping.NoWrap, VerticalAlignment = CanvasVerticalAlignment.Center };
-            ds.DrawText(meta, new Windows.Foundation.Rect(box.X + padX, box.Y, textW + 4, h), ink ?? RwInk, mf);
-        });
-        return ri.Meta.Offset;
-    }
-
-    /// <summary>说明行：只写有信息量的——什么时候玩过、一共多久；正在玩写「正在游玩」。</summary>
-    private string RiMeta(LibraryItem g)
-    {
-        var parts = new List<string>();
-        if (RunningGame(g.Id) != null) parts.Add("正在游玩");
-        else if (g.LastPlayedDays is int d) parts.Add(d == 0 ? "今天玩过" : d == 1 ? "昨天玩过" : d < 30 ? $"{d} 天前玩过" : d < 365 ? $"{d / 30} 个月前玩过" : "很久没玩了");
-        if (g.PlaytimeH is double h && h > 0) parts.Add(h < 1 ? $"共 {Math.Max(1, (int)Math.Round(h * 60))} 分钟" : $"共 {h:0.#} 小时");
-        if (!g.Installed) parts.Add("未安装");
-        return string.Join("  ·  ", parts);
     }
 }
