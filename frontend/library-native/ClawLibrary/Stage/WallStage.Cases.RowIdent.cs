@@ -237,7 +237,8 @@ public sealed partial class WallStage
             ri.AchItem = hasAch ? g : null;
             ri.AchRecent = recent;
             ri.Ach.StopAnimation("Offset");
-            bool painted = RiPaintAch(page, ri);
+            bool painted = false;
+            try { painted = RiPaintAch(page, ri); } catch (Exception ex) { Log.Warn($"ach panel: {ex.Message}"); }
             // 光台换成这款封面的颜色：先压暗再亮回来，颜色不会硬切
             if ((page.Rw?.PanelFocus ?? -1) < 0 && !Reduced)
             {
@@ -277,7 +278,9 @@ public sealed partial class WallStage
     {
         if (!_ri.TryGetValue(page, out var ri) || ri.AchSet == null) return;
         bool was = ri.AchRect != null;
-        if (!RiPaintAch(page, ri) || was || page.Tab != 0 || (page.Rw?.PanelFocus ?? -1) >= 0) return;
+        bool ok = false;
+        try { ok = RiPaintAch(page, ri); } catch (Exception ex) { Log.Warn($"ach panel: {ex.Message}"); }
+        if (!ok || was || page.Tab != 0 || (page.Rw?.PanelFocus ?? -1) >= 0) return;
         if (Reduced) { ri.Ach.Opacity = 1; return; }
         ri.Ach.StartAnimation("Opacity", CsS(1, 260, CsQuart));
     }
@@ -302,10 +305,12 @@ public sealed partial class WallStage
             using var fSmall = new CanvasTextFormat { FontFamily = RwPoppins, FontSize = 26, WordWrapping = CanvasWordWrapping.NoWrap };
             using var tBig = new CanvasTextLayout(dev, ach.Unlocked.ToString(), fBig, 300, 60);
             using var tSmall = new CanvasTextLayout(dev, $"/ {ach.Total}", fSmall, 300, 60);
-            float base1 = tBig.LineMetrics[0].Baseline, base2 = tSmall.LineMetrics[0].Baseline;
-            float tx = l + 34 + 16, ty = hy + 13.5f - base1;   // 数字大写高约 0.7 字号：基线压在中线下 13.5，字身居中
+            // 按墨迹框对齐（LineMetrics 在 AOT 下取不了，12-02 0.1.390 因此整段片名台画不出来）：大字墨迹居中在 hy，小字墨迹底边和大字齐平
+            var bBig = tBig.DrawBounds; var bSmall = tSmall.DrawBounds;
+            float tx = l + 34 + 16, ty = hy - (float)(bBig.Y + bBig.Height / 2);
+            float inkBottom = ty + (float)(bBig.Y + bBig.Height);
             ds.DrawTextLayout(tBig, tx, ty, ink);
-            ds.DrawTextLayout(tSmall, tx + (float)tBig.LayoutBounds.Width + 10, ty + base1 - base2, sub);
+            ds.DrawTextLayout(tSmall, tx + (float)(bBig.X + bBig.Width) + 10, inkBottom - (float)(bSmall.Y + bSmall.Height), sub);
             // 通栏进度
             float by = y + RiAchPad + 68;
             ds.FillRoundedRectangle(l, by, r - l, 8, 4, 4, Color.FromArgb(46, ink.R, ink.G, ink.B));
