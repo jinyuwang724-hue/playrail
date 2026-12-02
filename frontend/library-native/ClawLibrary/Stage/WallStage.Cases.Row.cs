@@ -366,6 +366,7 @@ public sealed partial class WallStage
         Color? ink = !CocoonPalette.Dark && RwClockNeedsLightInk(rw, 1680 - dx, 54, clockW + 12, 46, R) ? Color.FromArgb(255, 0xF6, 0xF7, 0xFA) : null;
         RwPanel(rw, ref rw.RSurf, rw.PanelR, panelR, R, ds => RwDrawRight(ds, rw, -dx, clock, ampm, ink));
         CgPaint(page);   // 排序 / 筛选胶囊是同一种磨砂，壁纸换了跟着重取
+        RiRepaintAch(page);   // 右侧成就面板也是这种磨砂
     }
 
     /// <summary>采样时钟文字背后磨砂后的真实相对亮度，对比深字 #212121 与白字 #F6F7FA 的 WCAG 对比度决定字色。</summary>
