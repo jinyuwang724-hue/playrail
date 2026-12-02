@@ -9,6 +9,7 @@ using ClawLibrary.Data;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Brushes;
 using Microsoft.Graphics.Canvas.Effects;
+using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.Graphics.Canvas.Text;
 using Microsoft.Graphics.Canvas.UI.Composition;
 using Microsoft.UI.Composition;
@@ -29,11 +30,11 @@ public sealed partial class WallStage
 
     private sealed class RiState
     {
-        public SpriteVisual Ident = null!, Shade = null!, Pool = null!;
-        public CompositionDrawingSurface? IdentSurf, ShadeSurf, PoolSurf;
+        public SpriteVisual Ident = null!, Shade = null!, Pool = null!, Ach = null!;
+        public CompositionDrawingSurface? IdentSurf, ShadeSurf, PoolSurf, AchSurf;
         public string Key = "";
         public int Seq;
-        /// <summary>标志下面那颗成就胶囊（设计坐标，点它进成就页）；没有成就时为 null。</summary>
+        /// <summary>右侧成就小面板（设计坐标，点它进成就页）；没有成就时为 null。</summary>
         public Windows.Foundation.Rect? AchRect;
         public LibraryItem? AchItem;
     }
@@ -45,12 +46,14 @@ public sealed partial class WallStage
     {
         if (page.Tab != 0 || page.Rw is not { } rw || _ri.ContainsKey(page)) return;
         SpriteVisual Sp() => G.Sprite(G.C.CreateSurfaceBrush(), relative: false);
-        var ri = new RiState { Ident = Sp(), Shade = Sp(), Pool = Sp() };
+        var ri = new RiState { Ident = Sp(), Shade = Sp(), Pool = Sp(), Ach = Sp() };
         _ri[page] = ri;
         // 暗角在背景层（壁纸上、面板下），片名和光台在内容层最底下（卡片下面）
         rw.Ui.Children.InsertAtBottom(ri.Shade);
         page.Content.Children.InsertAtBottom(ri.Ident);
         page.Content.Children.InsertAtBottom(ri.Pool);
+        page.Content.Children.InsertAtBottom(ri.Ach);
+        ri.Ach.Opacity = 0;
         RiPaintShade(ri);
         RiPaintPool(ri, null);
         ri.Ident.Opacity = 0;
@@ -61,7 +64,7 @@ public sealed partial class WallStage
     private void RiDispose(CsPage page)
     {
         if (!_ri.Remove(page, out var ri)) return;
-        foreach (var s in new[] { ri.IdentSurf, ri.ShadeSurf, ri.PoolSurf }) s?.Dispose();
+        foreach (var s in new[] { ri.IdentSurf, ri.ShadeSurf, ri.PoolSurf, ri.AchSurf }) s?.Dispose();
     }
 
     private CompositionDrawingSurface RiSurf(ref CompositionDrawingSurface? surf, SpriteVisual v, float x, float y, float w, float h)
@@ -162,6 +165,7 @@ public sealed partial class WallStage
         else { ri.Pool.StopAnimation("Offset"); ri.Pool.Offset = to; }
         bool show = page.Items.Count > 0 && (page.Rw?.PanelFocus ?? -1) < 0;
         ri.Pool.StartAnimation("Opacity", CsS(show ? 0.95f : 0, 220, CsQuart));
+        if (ri.AchRect != null) ri.Ach.StartAnimation("Opacity", CsS(show ? 1 : 0, 220, CsQuart));
     }
 
     /// <summary>焦点换了：停一会儿还在这款上才换片名（快速翻过去的不加载）。</summary>
@@ -187,6 +191,17 @@ public sealed partial class WallStage
         if (key == ri.Key) return;
         CanvasBitmap? logo = null;
         Color[]? colors = null;
+        var recent = new List<(Achievement A, CanvasBitmap? Icon)>();
+        if (ach is { Total: > 0 })
+            foreach (var a in ach.List.Where(a => a.Unlocked).OrderByDescending(a => a.UnlockTime).Take(RiAchRows))
+            {
+                CanvasBitmap? icon = null;
+                if (a.Icon is { } url)
+                    try { if (await AgFetchThumb(url) is { } file) icon = await CanvasBitmap.LoadAsync(G.Device, file); }
+                    catch (Exception ex) { Log.Warn($"ach icon {g!.Id}: {ex.Message}"); }
+                recent.Add((a, icon));
+            }
+        void FreeIcons() { foreach (var r in recent) r.Icon?.Dispose(); }
         if (g != null)
         {
             var files = LaunchArtFiles(g);
@@ -202,17 +217,20 @@ public sealed partial class WallStage
                 catch (Exception ex) { Log.Warn($"ident cover {g.Id}: {ex.Message}"); }
             }
         }
-        if (ri.Seq != seq || page.Rw is not { Disposed: false }) { logo?.Dispose(); return; }
+        if (ri.Seq != seq || page.Rw is not { Disposed: false }) { logo?.Dispose(); FreeIcons(); return; }
         ri.Key = key;
         // 先淡出、换内容、再从下面 12 浮上来淡入
         bool had = ri.Ident.Opacity > 0.01f;
         double outMs = had && !Reduced ? 120 : 0;
-        if (outMs > 0) ri.Ident.StartAnimation("Opacity", CsS(0, outMs, CsQuart));
+        if (outMs > 0) { ri.Ident.StartAnimation("Opacity", CsS(0, outMs, CsQuart)); ri.Ach.StartAnimation("Opacity", CsS(0, outMs, CsQuart)); }
         After(outMs, () =>
         {
-            if (ri.Seq != seq) { logo?.Dispose(); return; }
-            RiPaintIdent(ri, g, logo, ach);
+            if (ri.Seq != seq) { logo?.Dispose(); FreeIcons(); return; }
+            RiPaintIdent(ri, g, logo);
             logo?.Dispose();
+            bool hasAch = g != null && ach is { Total: > 0 };
+            if (hasAch) RiPaintAch(ri, g!, ach!, recent); else { ri.AchRect = null; ri.AchItem = null; }
+            FreeIcons();
             // 光台换成这款封面的颜色：先压暗再亮回来，颜色不会硬切
             if ((page.Rw?.PanelFocus ?? -1) < 0 && !Reduced)
             {
@@ -221,47 +239,94 @@ public sealed partial class WallStage
                 ri.Pool.StartAnimation("Opacity", CsS(0.95f, 420, CsQuart));
             }
             else RiPaintPool(ri, colors);
-            if (g == null) return;
+            if (g == null) { ri.Ach.Opacity = 0; return; }
             var at = new Vector3(RiX, RiY, 0);
-            if (Reduced) { ri.Ident.Offset = at; ri.Ident.Opacity = 1; return; }
+            var achAt = new Vector3(CsW - RiAchRight - RiAchW, RiAchY, 0);
+            bool achShow = hasAch && (page.Rw?.PanelFocus ?? -1) < 0;
+            if (Reduced) { ri.Ident.Offset = at; ri.Ident.Opacity = 1; ri.Ach.Offset = achAt; ri.Ach.Opacity = achShow ? 1 : 0; return; }
             ri.Ident.Offset = at + new Vector3(0, 12, 0);
             ri.Ident.StartAnimation("Offset", CsV3(at, 380, CsQuart));
             ri.Ident.StartAnimation("Opacity", CsS(1, 260, CsQuart));
+            ri.Ach.StopAnimation("Opacity");
+            ri.Ach.Opacity = 0;
+            if (achShow)
+            {
+                ri.Ach.Offset = achAt + new Vector3(0, 12, 0);
+                ri.Ach.StartAnimation("Offset", CsV3(achAt, 380, CsQuart));
+                ri.Ach.StartAnimation("Opacity", CsS(1, 260, CsQuart));
+            }
         });
     }
 
-    private const float RiAchH = 52;
+    // 成就小面板（12-02 jinyu：成就放右侧，显示最近的成就）：右对齐、底边和片名台对齐，
+    // 顶上一行奖杯 + 已解锁 / 总数 + 进度，下面最近解锁的几个（图标、名字、日期）。暗色半透明底，和横幅上的白字一套。
+    private const float RiAchW = 460, RiAchRight = 38, RiAchHead = 72, RiAchRowH = 76, RiAchPad = 14;
+    private const int RiAchRows = 3;
+    private static float RiAchY => RiBottom - RiAchPanelH(RiAchRows);
+    private static float RiAchPanelH(int rows) => RiAchHead + (rows > 0 ? rows * RiAchRowH + RiAchPad : 0);
 
-    /// <summary>成就胶囊：暗色半透明底 + 白奖杯 + 「已解锁 / 总数」+ 一条细进度（主题色）。</summary>
-    private void RiPaintAch(CanvasDrawingSession ds, RiState ri, LibraryItem g, AchievementSet ach)
+    private void RiPaintAch(RiState ri, LibraryItem g, AchievementSet ach, List<(Achievement A, CanvasBitmap? Icon)> recent)
     {
+        float w = RiAchW, h = RiAchPanelH(recent.Count), full = RiAchPanelH(RiAchRows);
+        float x0 = CsW - RiAchRight - w;
+        // 面板贴底：行少就矮一点，底边不动
+        using var ds = CanvasComposition.CreateDrawingSession(RiSurf(ref ri.AchSurf, ri.Ach, x0, RiAchY, w, full));
+        ds.Clear(Colors.Transparent);
+        ds.Transform = Matrix3x2.CreateScale(CsRaster);
         var dev = ds.Device;
+        float top = full - h, r = 28;
+        ds.FillRoundedRectangle(0, top, w, h, r, r, Color.FromArgb(120, 0, 0, 0));
+        ds.DrawRoundedRectangle(0.75f, top + 0.75f, w - 1.5f, h - 1.5f, r, r, Color.FromArgb(46, 255, 255, 255), 1.5f);
+
+        float hy = top + RiAchHead / 2;
+        using (var cup = AcTrophy(dev, 24 + 16, hy, 0.78f)) ds.FillGeometry(cup, Colors.White);
         string text = $"{ach.Unlocked} / {ach.Total}";
-        using var f = new CanvasTextFormat { FontFamily = RwPoppins, FontSize = 26, WordWrapping = CanvasWordWrapping.NoWrap };
-        using var tl = new CanvasTextLayout(dev, text, f, 400, 60);
-        float tw = (float)tl.LayoutBounds.Width;
-        const float barW = 120;
-        float w = 22 + 30 + 12 + tw + 18 + barW + 24, y = RiH - RiAchH;
-        ds.FillRoundedRectangle(0, y, w, RiAchH, RiAchH / 2, RiAchH / 2, Color.FromArgb(110, 0, 0, 0));
-        ds.DrawRoundedRectangle(0.75f, y + 0.75f, w - 1.5f, RiAchH - 1.5f, RiAchH / 2, RiAchH / 2, Color.FromArgb(46, 255, 255, 255), 1.5f);
-        using (var cup = AcTrophy(dev, 22 + 15, y + RiAchH / 2, 0.72f)) ds.FillGeometry(cup, Colors.White);
-        ds.DrawTextLayout(tl, 22 + 30 + 12, y + (RiAchH - (float)tl.LayoutBounds.Height) / 2 - (float)tl.LayoutBounds.Y, Colors.White);
-        float bx = 22 + 30 + 12 + tw + 18, by = y + RiAchH / 2 - 4;
-        ds.FillRoundedRectangle(bx, by, barW, 8, 4, 4, Color.FromArgb(70, 255, 255, 255));
+        using var f = new CanvasTextFormat { FontFamily = RwPoppins, FontSize = 28, WordWrapping = CanvasWordWrapping.NoWrap };
+        using var tl = new CanvasTextLayout(dev, text, f, 300, 60);
+        float tx = 24 + 32 + 14;
+        ds.DrawTextLayout(tl, tx, hy - (float)tl.LayoutBounds.Height / 2 - (float)tl.LayoutBounds.Y, Colors.White);
+        float bx = tx + (float)tl.LayoutBounds.Width + 20, bw = w - 26 - bx, by = hy - 4;
+        ds.FillRoundedRectangle(bx, by, bw, 8, 4, 4, Color.FromArgb(70, 255, 255, 255));
         float frac = Math.Clamp(ach.Unlocked / (float)ach.Total, 0, 1);
         if (frac > 0)
         {
-            using var br = new Microsoft.Graphics.Canvas.Brushes.CanvasLinearGradientBrush(dev, RwC1, RwC2) { StartPoint = new Vector2(bx, 0), EndPoint = new Vector2(bx + barW, 0) };
-            ds.FillRoundedRectangle(bx, by, MathF.Max(8, barW * frac), 8, 4, 4, br);
+            using var br = new CanvasLinearGradientBrush(dev, RwC1, RwC2) { StartPoint = new Vector2(bx, 0), EndPoint = new Vector2(bx + bw, 0) };
+            ds.FillRoundedRectangle(bx, by, MathF.Max(8, bw * frac), 8, 4, 4, br);
         }
-        ri.AchRect = new Windows.Foundation.Rect(RiX, RiY + y, w, RiAchH);
+
+        float y = top + RiAchHead;
+        if (recent.Count > 0) ds.DrawLine(24, y, w - 24, y, Color.FromArgb(40, 255, 255, 255), 1);
+        const float icon = 52;
+        foreach (var (a, bmp) in recent)
+        {
+            float iy = y + (RiAchRowH - icon) / 2 + RiAchPad / 2;
+            using (var rr = CanvasGeometry.CreateRoundedRectangle(dev, 24, iy, icon, icon, 10, 10))
+            {
+                if (bmp != null)
+                    using (ds.CreateLayer(1f, rr))
+                        ds.DrawImage(bmp, new Windows.Foundation.Rect(24, iy, icon, icon), bmp.Bounds, 1, CanvasImageInterpolation.HighQualityCubic);
+                else ds.FillGeometry(rr, Color.FromArgb(60, 255, 255, 255));
+            }
+            float nx = 24 + icon + 18, nw = w - 24 - nx;
+            using var fn = new CanvasTextFormat { FontFamily = RmFont(a.Name), FontSize = 24, FontWeight = RsWt(a.Name), WordWrapping = CanvasWordWrapping.NoWrap, TrimmingGranularity = CanvasTextTrimmingGranularity.Character, TrimmingSign = CanvasTrimmingSign.Ellipsis, VerticalAlignment = CanvasVerticalAlignment.Center };
+            string date = a.UnlockTime > 0 ? DateTimeOffset.FromUnixTimeSeconds(a.UnlockTime).ToLocalTime().ToString("yyyy-MM-dd") : "";
+            if (date.Length == 0) ds.DrawText(a.Name, new Windows.Foundation.Rect(nx, iy, nw, icon), Colors.White, fn);
+            else
+            {
+                ds.DrawText(a.Name, new Windows.Foundation.Rect(nx, iy - 3, nw, 32), Colors.White, fn);
+                using var fd = new CanvasTextFormat { FontFamily = RwPoppins, FontSize = 19, WordWrapping = CanvasWordWrapping.NoWrap, VerticalAlignment = CanvasVerticalAlignment.Center };
+                ds.DrawText(date, new Windows.Foundation.Rect(nx, iy + 28, nw, 26), Color.FromArgb(170, 255, 255, 255), fd);
+            }
+            y += RiAchRowH;
+        }
+        ri.AchRect = new Windows.Foundation.Rect(x0, RiAchY + top, w, h);
         ri.AchItem = g;
     }
 
-    /// <summary>点到首页的成就胶囊：打开这款游戏的成就页。</summary>
+    /// <summary>点到首页的成就面板：打开这款游戏的成就页。</summary>
     private bool RiAchClick(CsPage page, float x, float y)
     {
-        if (!_ri.TryGetValue(page, out var ri) || ri.AchRect is not { } r || ri.AchItem is not { } g || ri.Ident.Opacity < 0.5f) return false;
+        if (!_ri.TryGetValue(page, out var ri) || ri.AchRect is not { } r || ri.AchItem is not { } g || (page.Rw?.PanelFocus ?? -1) >= 0 || ri.Ach.Opacity < 0.5f) return false;
         if (x < r.X - 10 || x > r.X + r.Width + 10 || y < r.Y - 10 || y > r.Y + r.Height + 10) return false;
         Cue(Sfx.ModalShow);
         RsOpen(g, page, AcPage(g));
@@ -272,17 +337,13 @@ public sealed partial class WallStage
     /// 片名台：标志底边贴在焦点卡放大后上沿往上 34 处，左对齐第一张卡。
     /// 标志大小按「面积」统一（11-30）：宽扁的、方的标志看起来一样分量——等效边长约 330，最宽 700、最高 240，不放大超过原图 2 倍。
     /// </summary>
-    private void RiPaintIdent(RiState ri, LibraryItem? g, CanvasBitmap? logo, AchievementSet? ach = null)
+    private void RiPaintIdent(RiState ri, LibraryItem? g, CanvasBitmap? logo)
     {
         using var ds = CanvasComposition.CreateDrawingSession(RiSurf(ref ri.IdentSurf, ri.Ident, RiX, RiY, RiW, RiH));
         ds.Clear(Colors.Transparent);
-        ri.AchRect = null;
-        ri.AchItem = null;
         if (g == null) return;
         ds.Transform = Matrix3x2.CreateScale(CsRaster);
-        // 有成就：标志底下留一行放成就胶囊（12-02 jinyu：主页也显示成就，点了进成就页）
-        float bottom = ach is { Total: > 0 } ? RiH - RiAchH - 16 : RiH;
-        if (ach is { Total: > 0 }) RiPaintAch(ds, ri, g, ach);
+        float bottom = RiH;
         using var art = new CanvasCommandList(ds);
         using (var s = art.CreateDrawingSession())
         {

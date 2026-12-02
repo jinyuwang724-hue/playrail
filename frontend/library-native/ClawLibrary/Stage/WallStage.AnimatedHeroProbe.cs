@@ -1,5 +1,5 @@
-// 动态横幅背景 + 首页成就胶囊自测（--state=recanim，只读，会联网下载动图并转码进缓存）：
-// 单行首页焦点停在第一款，等动态横幅转好挂上（最多 120 s），录 1 秒（ani-hero）；再点一下成就胶囊进成就页拍一张（ani-ach）。
+// 动态横幅背景 + 首页右侧成就小面板自测（--state=recanim，只读，会联网下载动图并转码进缓存）：
+// 单行首页焦点停在第一款，等动态横幅转好挂上（最多 120 s），录 1 秒（ani-hero）；再点一下右侧成就小面板进成就页拍一张（ani-ach）。
 using ClawLibrary.Engine;
 
 namespace ClawLibrary.Stage;
@@ -36,7 +36,7 @@ public sealed partial class WallStage
                 await Rec("ach", 300);
                 Back(); await Task.Delay(800);
             }
-            else Log.Info("recanim: no achievement chip");
+            else Log.Info("recanim: no achievement panel");
         }
         catch (Exception ex) { Log.Error("recanim", ex); }
         if (_prefs.CocoonBg != _recBg0) { SaveUi(_prefs with { CocoonBg = _recBg0 }); }

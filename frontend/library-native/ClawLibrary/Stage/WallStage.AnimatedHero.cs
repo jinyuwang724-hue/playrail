@@ -25,6 +25,7 @@ public sealed partial class WallStage
         public required SpriteVisual Sprite;
         public CanvasRenderTarget? Frame;
         public CompositionDrawingSurface? Surf;
+        public int Pending;
         public bool Shown, Disposed;
     }
 
@@ -84,12 +85,21 @@ public sealed partial class WallStage
         var player = new MediaPlayer { IsLoopingEnabled = true, IsMuted = true, IsVideoFrameServerEnabled = true, AutoPlay = true };
         player.CommandManager.IsEnabled = false;   // 不进系统媒体控制（音量浮窗里不出现）
         var st = new AhState { Page = page, Path = path, Player = player, Sprite = sprite };
-        player.VideoFrameAvailable += (_, _) => AhFrame(st, surfBrush);
+        player.VideoFrameAvailable += (_, _) => AhScheduleFrame(st, surfBrush);
         player.MediaFailed += (_, e) => Log.Warn($"animated hero play {path}: {e.ErrorMessage}");
         player.Source = MediaSource.CreateFromUri(new Uri(path));
         _ah = st;
         rw.Root.Children.InsertAbove(sprite, rw.Wall);
         Log.Info($"animated hero play {path}");
+    }
+
+    // VideoFrameAvailable 在媒体线程触发，而 G.GraphicsDevice 的 CreateDrawingSession 只能和界面绘制串行，
+    // 统一合并回 UI 线程画（最多排队一帧，不积压），避免并发 CreateDrawingSession 抛 0x80131509。
+    private void AhScheduleFrame(AhState st, CompositionSurfaceBrush brush)
+    {
+        if (st.Disposed || Interlocked.Exchange(ref st.Pending, 1) != 0) return;
+        if (!_dq.TryEnqueue(() => { Interlocked.Exchange(ref st.Pending, 0); AhFrame(st, brush); }))
+            Interlocked.Exchange(ref st.Pending, 0);
     }
 
     private void AhFrame(AhState st, CompositionSurfaceBrush brush)
@@ -114,21 +124,19 @@ public sealed partial class WallStage
                 ds.Clear(Colors.Transparent);
                 ds.DrawImage(st.Frame);
             }
-            if (first)
-                _dq.TryEnqueue(() =>
-                {
-                    if (st.Disposed) return;
-                    brush.Surface = st.Surf;
-                    // 和 RwDrawCoverBg 同一套几何：等比放大到屏高 90 %（至少铺满宽），左右居中
-                    float k = MathF.Max(CsW / vw, CsH * 0.9f / vh);
-                    float hw = vw * k, hh = vh * k;
-                    st.Sprite.Size = new Vector2(hw, hh);
-                    st.Sprite.Offset = new Vector3((CsW - hw) / 2, 0, 0);
-                    st.Sprite.IsVisible = true;
-                    st.Shown = true;
-                    if (Reduced) st.Sprite.Opacity = 1;
-                    else st.Sprite.StartAnimation("Opacity", CsS(1, 420, Bezier.EaseOut, 380));   // 等新背景淡完（360 ms）再浮出来
-                });
+            if (first && !st.Disposed)
+            {
+                brush.Surface = st.Surf;
+                // 和 RwDrawCoverBg 同一套几何：等比放大到屏高 90 %（至少铺满宽），左右居中
+                float k = MathF.Max(CsW / vw, CsH * 0.9f / vh);
+                float hw = vw * k, hh = vh * k;
+                st.Sprite.Size = new Vector2(hw, hh);
+                st.Sprite.Offset = new Vector3((CsW - hw) / 2, 0, 0);
+                st.Sprite.IsVisible = true;
+                st.Shown = true;
+                if (Reduced) st.Sprite.Opacity = 1;
+                else st.Sprite.StartAnimation("Opacity", CsS(1, 420, Bezier.EaseOut, 380));   // 等新背景淡完（360 ms）再浮出来
+            }
         }
         catch (Exception ex) { Log.Warn($"animated hero frame: {ex.Message}"); }
     }
