@@ -1732,6 +1732,14 @@ public sealed partial class WallStage
     private bool CsClick(double sx, double sy)
     {
         if (_cs?.Page is not { } p) return false;
+        if (_rs is { } rsOpen && _rsEditing == null && rsOpen.Stack.Count > 0)
+        {
+            // 二级页：点左上「B ←」退一层；自绘页（成就）自己处理点按
+            var (tx, ty) = CsLocal(sx, sy);
+            if (tx >= 120 && tx <= 282 && ty >= 92 && ty <= 190) { RsBack(); return true; }
+            if (rsOpen.Stack[^1].Click is { } click && click(tx, ty)) { Cue(Sfx.Nav); RsPaint(rsOpen); }
+            return true;
+        }
         if (_rm != null || _rs != null || _rq != null || SpOpenNow || LsOpenNow) return true;   // 菜单 / 二级页开着：点到后面的卡片不算
         if (_csInsert != null) { if (_csInsert.Done) { } return true; }
         var (x, y) = CsLocal(sx, sy);
@@ -1843,6 +1851,11 @@ public sealed partial class WallStage
     private void CsDrag(double dx, double dy)
     {
         if (_cs?.Page is not { } p || _csInsert != null) return;
+        if (_rs is { Stack.Count: > 0 } rsDrag && rsDrag.Stack[^1].Drag is { } drag)
+        {
+            if (drag((float)(dy / _cs.K))) RsPaint(rsDrag);
+            return;
+        }
         if (_rm != null || _rs != null || _rq != null || SpOpenNow || LsOpenNow || _cgSearchOpen || CgHasDrop(p)) return;   // 游戏菜单 / 二级页 / 下拉 / 搜索开着：后面的卡片不跟手指滑
         float k = _cs.K;
         float lx = (float)(dx / k), ly = (float)(dy / k);

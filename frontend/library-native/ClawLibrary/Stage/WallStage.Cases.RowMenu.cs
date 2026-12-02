@@ -30,6 +30,10 @@ public sealed partial class WallStage
         public CompositionDrawingSurface? CardSurf, TitleSurf, GlowSurf, LineSurf, RimSurf;
         public LoadedImageSurface? CoverSurf;
         public int Sel;
+        /// <summary>这张菜单有哪几行（RmAct*）；成就行只在这款游戏有成就数据时出现。</summary>
+        public int[] Acts = RmDefaultActs;
+        /// <summary>成就行行尾的「已解锁 / 总数」（后台读完再画上）。</summary>
+        public string? AchText;
         public bool Armed;   // 移除：按第一次变成「再按一次确认」
         public bool Closing;
         /// <summary>焦点框拆成左右两半：开菜单时先在「启动」行左边冒出一对小括号，右半再滑到行尾（Cocoon 的展开方式）。</summary>
@@ -45,9 +49,13 @@ public sealed partial class WallStage
     // 卡片几何（设计单位，1920×1200）：右边白卡 x 1260–1882，行高 117，行间 3 px 分隔线；左边封面 300×450
     private const float RmCardX = 1260, RmCardW = 622, RmRowH = 117, RmSep = 3, RmCardR = 40;
     private const float RmCoverW = 300, RmCoverH = 450, RmCoverCx = 640;
-    private static readonly string[] RmLabels = { "启动", "编辑", "游戏配置", "打开本地文件", "移除" };
-    private static float RmCardH => RmLabels.Length * RmRowH + (RmLabels.Length - 1) * RmSep;
-    private static float RmCardY => (CsH - RmCardH) / 2;
+    private const int RmActLaunch = 0, RmActEdit = 1, RmActConfig = 2, RmActFolder = 3, RmActRemove = 4, RmActAch = 5;
+    private static readonly string[] RmLabels = { "启动", "编辑", "游戏配置", "打开本地文件", "移除", "成就" };
+    private static readonly int[] RmDefaultActs = { RmActLaunch, RmActEdit, RmActConfig, RmActFolder, RmActRemove };
+    private static readonly int[] RmAchActs = { RmActLaunch, RmActAch, RmActEdit, RmActConfig, RmActFolder, RmActRemove };
+    private int RmRows => _rm?.Acts.Length ?? RmDefaultActs.Length;
+    private float RmCardH => RmRows * RmRowH + (RmRows - 1) * RmSep;
+    private float RmCardY => (CsH - RmCardH) / 2;
     private static Color RmInk => Ck(Color.FromArgb(255, 0x1E, 0x1E, 0x24));
     private static Color RmRed => Color.FromArgb(255, 0xF2, 0x4B, 0x5A);
 
@@ -113,6 +121,7 @@ public sealed partial class WallStage
         RwBackdropFx(p, true, Reduced ? 1 : 230);
         SpriteVisual Sp() => G.Sprite(G.C.CreateSurfaceBrush(), relative: false);
         var rm = new RmState { Root = root, Scrim = scrim, Card = Sp(), Cover = Sp(), Title = Sp(), Glow = Sp(), Line = Sp(), Rim = Sp(), Item = g, Page = p };
+        if (Achievements.Available(g.Platform, g.Id)) { rm.Acts = RmAchActs; _ = RmLoadAch(rm); }
         _rm = rm;
         root.Children.InsertAtTop(scrim);
         foreach (var v in new Visual[] { rm.Title, rm.Card }) root.Children.InsertAtTop(v);
@@ -371,16 +380,22 @@ public sealed partial class WallStage
             }
             if (CocoonPalette.Dark) DkPop(ds, pad, pad, RmCardW, RmCardH, RmCardR);
             else ds.FillRoundedRectangle(pad, pad, RmCardW, RmCardH, RmCardR, RmCardR, Color.FromArgb(255, 0xF7, 0xF8, 0xFA));
-            for (int i = 0; i < RmLabels.Length; i++)
+            for (int i = 0; i < rm.Acts.Length; i++)
             {
+                int act = rm.Acts[i];
                 float y = pad + i * (RmRowH + RmSep);
                 if (i > 0) ds.FillRectangle(pad, y - RmSep, RmCardW, RmSep, Ck(Color.FromArgb(255, 0xE6, 0xE8, 0xEC)));
-                bool danger = i == RmLabels.Length - 1;
-                string label = danger && rm.Armed ? "再按一次确认移除" : RmLabels[i];
-                RmIcon(ds, i, pad + 62, y + RmRowH / 2);
+                bool danger = act == RmActRemove;
+                string label = danger && rm.Armed ? "再按一次确认移除" : RmLabels[act];
+                RmIcon(ds, act, pad + 62, y + RmRowH / 2);
                 using var f = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 38, VerticalAlignment = CanvasVerticalAlignment.Center };
                 ds.DrawText(label, new Windows.Foundation.Rect(pad + 112, y, RmCardW - 200, RmRowH), danger ? RmRed : RmInk, f);
-                if (i == 1) RmBadge(ds, pad + RmCardW - 58, y + RmRowH / 2, "Y");
+                if (act == RmActEdit) RmBadge(ds, pad + RmCardW - 58, y + RmRowH / 2, "Y");
+                if (act == RmActAch && rm.AchText != null)
+                {
+                    using var fv = new CanvasTextFormat { FontFamily = RwPoppins, FontSize = 32, HorizontalAlignment = CanvasHorizontalAlignment.Right, VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap };
+                    ds.DrawText(rm.AchText, new Windows.Foundation.Rect(pad + RmCardW - 260, y, 220, RmRowH), RsSub, fv);
+                }
             }
         }
         ((CompositionSurfaceBrush)rm.Card.Brush).Surface = rm.CardSurf;
@@ -400,7 +415,7 @@ public sealed partial class WallStage
     private void RmIcon(CanvasDrawingSession ds, int i, float cx, float cy)
     {
         var dev = ds.Device;
-        bool danger = i == RmLabels.Length - 1;
+        bool danger = i == RmActRemove;
         using var fill = danger ? new CanvasLinearGradientBrush(dev, Color.FromArgb(255, 0xFF, 0x7A, 0x84), RmRed) { StartPoint = new Vector2(0, cy - 22), EndPoint = new Vector2(0, cy + 22) }
                                 : new CanvasLinearGradientBrush(dev, RwC1, RwC2) { StartPoint = new Vector2(0, cy - 22), EndPoint = new Vector2(0, cy + 22) };
         CanvasGeometry geo;
@@ -447,6 +462,9 @@ public sealed partial class WallStage
                 geo = body.CombineWith(tab, Matrix3x2.Identity, CanvasGeometryCombine.Union);
                 break;
             }
+            case RmActAch:
+                geo = AcTrophy(dev, cx, cy, 1f);
+                break;
             default:
             {
                 // 垃圾桶：桶身 + 盖子 + 提手
@@ -554,7 +572,7 @@ public sealed partial class WallStage
         if (_rm is not { } rm || rm.Closing) return;
         if (dir is Direction.Left or Direction.Right) { Cue(Sfx.Bump); return; }
         int j = rm.Sel + (dir == Direction.Down ? 1 : -1);
-        if (j < 0 || j >= RmLabels.Length) { Cue(Sfx.Bump); return; }
+        if (j < 0 || j >= rm.Acts.Length) { Cue(Sfx.Bump); return; }
         CuePan(0);
         rm.Sel = j;
         if (rm.Armed) { rm.Armed = false; RmPaintCard(rm); }
@@ -566,21 +584,25 @@ public sealed partial class WallStage
         if (_rm is not { } rm || rm.Closing) return;
         var g = rm.Item;
         var p = rm.Page;
-        switch (rm.Sel)
+        switch (rm.Acts[rm.Sel])
         {
-            case 0:
+            case RmActAch:
+                Cue(Sfx.ModalShow);
+                RsOpen(g, p, AcPage(g));
+                return;
+            case RmActLaunch:
                 RmClose(instant: true);
                 RwActivate(p);
                 return;
-            case 1:
+            case RmActEdit:
                 Cue(Sfx.ModalShow);
                 RsOpen(g, p, RsEditPage(g, p));   // 菜单留在下面：编辑页退到底回到菜单
                 return;
-            case 2:
+            case RmActConfig:
                 Cue(Sfx.ModalShow);
                 RsOpen(g, p, RsConfigPage(g));
                 return;
-            case 3:
+            case RmActFolder:
                 Cue(Sfx.Activate);
                 _ = RmOpenFolder(g);
                 return;
@@ -596,7 +618,7 @@ public sealed partial class WallStage
     private void RmActivateY()
     {
         if (_rm is not { } rm || rm.Closing) return;
-        rm.Sel = 1;
+        rm.Sel = Math.Max(0, Array.IndexOf(rm.Acts, RmActEdit));
         RmActivate();
     }
 
@@ -606,6 +628,15 @@ public sealed partial class WallStage
         Cue(Sfx.MenuOut);
         RmClose();
         return true;
+    }
+
+    /// <summary>成就行行尾的「已解锁 / 总数」：后台读，读完重画白卡（菜单已关就算了）。</summary>
+    private async Task RmLoadAch(RmState rm)
+    {
+        var set = await Achievements.SummaryAsync(rm.Item.Platform, rm.Item.Id);
+        if (set == null || _rm != rm || rm.Closing) return;
+        rm.AchText = $"{set.Unlocked} / {set.Total}";
+        RmPaintCard(rm);
     }
 
     /// <summary>打开本地文件：问后台这款游戏的安装目录 / 程序位置，用资源管理器打开。</summary>
