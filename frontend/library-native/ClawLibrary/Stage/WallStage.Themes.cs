@@ -100,6 +100,7 @@ public sealed partial class WallStage
             RwPaintRing(rw);
             RwPaintCursorStatic(page);
             if (rw.XCur != null) CurRefreshTheme(rw.XCur);
+            CgRefreshTheme(page);
             foreach (var csCase in page.Cases.Values)
                 if (csCase.Label != null) { csCase.Label.Parent?.Children.Remove(csCase.Label); csCase.Label.Dispose(); csCase.Label = null; }
             RwMarkRunning(page);

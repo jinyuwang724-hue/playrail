@@ -855,7 +855,15 @@ public sealed partial class WallStage
 
     private void CsLayoutRow(CsPage p, bool animate, bool entry = false)
     {
-        int n = Math.Max(1, p.Items.Count), s = Math.Clamp(p.Sel, 0, n - 1);   // 单行不放行尾的「全部 N」（没有「全部」页签）
+        if (p.Items.Count == 0)
+        {
+            foreach (var gc in p.Cases.Values) { p.Row!.Children.Remove(gc.Root); CsDisposeCase(gc); }
+            p.Cases.Clear();
+            RwCursorShow(p, false);
+            RiPoolTo(p, move: false);
+            return;
+        }
+        int n = p.Items.Count, s = Math.Clamp(p.Sel, 0, n - 1);   // 单行不放行尾的「全部 N」（没有「全部」页签）
         int scroll = RwScrollIndex(s, n);
         p.RailX = scroll;
         int lo = Math.Max(0, scroll - 4), hi = Math.Min(n - 1, scroll + 10);   // 两边多留几张：连按时不在屏幕边上现建现解码
@@ -927,38 +935,32 @@ public sealed partial class WallStage
 
     // ---------------- 页签切换（左上面板） ----------------
 
-    /// <summary>当前样式下显示的页签：主页一定有，Steam / 本地没有游戏时跳过。</summary>
-    private List<int> RwTabsShown() => RwTabs.Where(t => t == 0 || CsList(t).Count > 0).ToList();
+    /// <summary>当前样式下显示的页签：主页一定有，Steam / 本地只看库里本身有没有游戏（不受当前筛选 / 搜索影响）。</summary>
+    private List<int> RwTabsShown() => RwTabs.Where(t => t == 0 || (t == 2
+        ? _lib.Games.Any(g => g.Kind == ItemKind.Game && g.Platform == "steam")
+        : _lib.Games.Any(g => g.Kind == ItemKind.Game && g.Platform is not ("steam" or "xbox")))).ToList();
 
     private void RwPanelEnter(CsPage p)
     {
         if (p.Rw is not { } rw) return;
         if (rw.XFocus) RwXFocus(p, false, quiet: true);
+        CgHideCursor(p);
         rw.PanelFocus = Math.Max(0, Array.IndexOf(RwTabs, p.Tab));
         CuePan(-0.6f);
         RwCursorShow(p, false);
         RwRingTo(rw, rw.PanelFocus, show: true, move: false);
-        if (p.Cases.TryGetValue(p.Sel, out var c))
-        {
-            c.Root.StartAnimation("Scale", RwSpring(Vector3.One, 1500));
-            c.Shadow.Opacity = 0.48f;
-        }
+        if (p.Tab == 0) CsLayoutRow(p, animate: true); else RwLayoutGrid(p, animate: true);
     }
 
     private void RwPanelLeave(CsPage p)
     {
         if (p.Rw is not { } rw || rw.PanelFocus < 0) return;
         RwRingTo(rw, rw.PanelFocus, show: false, move: false);
+        CgHideCursor(p);
         rw.PanelFocus = -1;
-        CgPaint(p);   // 胶囊上的焦点括号收掉
         Cue(Sfx.Back);
-        RwCursorShow(p, true);
-        if (p.Cases.TryGetValue(p.Sel, out var c))
-        {
-            float fk = RwFocusOf(p);
-            c.Root.StartAnimation("Scale", RwSpring(new Vector3(fk, fk, 1), 1500));
-            c.Shadow.Opacity = p.Tab == 0 ? 0.68f : 0.66f;
-        }
+        if (p.Items.Count > 0) RwCursorShow(p, true);
+        if (p.Tab == 0) CsLayoutRow(p, animate: true); else RwLayoutGrid(p, animate: true);
     }
 
     private void RwCursorShow(CsPage p, bool on)
@@ -984,7 +986,7 @@ public sealed partial class WallStage
                 RwRingTo(rw, rw.PanelFocus, show: true, move: true);
                 return;
             }
-            if (dir == Direction.Down && _cg.ContainsKey(p)) { RwRingTo(rw, rw.PanelFocus, show: false, move: false); rw.PanelFocus = -1; CgEnterFromGrid(p, rw); return; }   // 页签面板 ↓ 先到工具行
+            if (dir == Direction.Down && CgEnterFromTabs(p, rw)) return;   // 页签面板 ↓ 先到正下方的搜索 / 排序行
             if (dir == Direction.Down && n > 0) { RwPanelLeave(p); return; }
             Cue(Sfx.Bump);
             return;
@@ -994,18 +996,18 @@ public sealed partial class WallStage
         {
             RwXFocus(p, false);
             if (dir == Direction.Down) { Cue(Sfx.Back); return; }
-            if (dir == Direction.Up) { RwPanelEnter(p); return; }
+            if (dir == Direction.Up) { if (!CgEnterFromCards(p, rw)) RwPanelEnter(p); return; }
         }
         else if (dir == Direction.Up && s < n && RunningGame(p.Items[s].Id) != null && p.Cases.ContainsKey(s)) { CuePan(0.4f); RwXFocus(p, true); return; }
         if (p.Tab == 0)
         {
-            if (dir == Direction.Up) { RwPanelEnter(p); return; }
+            if (dir == Direction.Up) { if (!CgEnterFromCards(p, rw)) RwPanelEnter(p); return; }
             if (dir == Direction.Left) j = s - 1; else if (dir == Direction.Right) j = s + 1;
         }
         else
         {
             int row = s / RgCols, rows = (n + RgCols - 1) / RgCols;
-            if (dir == Direction.Up) { if (row == 0) { if (!CgEnterFromGrid(p, rw)) RwPanelEnter(p); return; } j = s - RgCols; }
+            if (dir == Direction.Up) { if (row == 0) { if (!CgEnterFromCards(p, rw)) RwPanelEnter(p); return; } j = s - RgCols; }
             else if (dir == Direction.Down) j = s + RgCols < n ? s + RgCols : row < rows - 1 ? n - 1 : s;
             else if (dir == Direction.Left) j = s % RgCols == 0 ? s : s - 1;
             else j = s % RgCols == RgCols - 1 ? s : s + 1;
@@ -1026,7 +1028,7 @@ public sealed partial class WallStage
         {
             if (CgActivate(p, rw)) return;
             int tab = RwTabs[rw.PanelFocus];
-            if (tab == p.Tab) { RwPanelLeave(p); return; }
+            if (tab == p.Tab) { if (p.Items.Count > 0) RwPanelLeave(p); else CgEnterFromTabs(p, rw); return; }
             _rwPanelNext = true;
             _rwRingFrom = new Vector2(RwTabX0 + rw.PanelFocus * RwTabPitch, RwTabY);
             CsGoTab(tab);
@@ -1043,7 +1045,7 @@ public sealed partial class WallStage
 
     // 6 列 260×390，列距 50、行距 48（左右边距 55）；聚焦放大 1.10× 时第 1 / 6 列括号与光晕完整留在屏内不贴边，首行上沿也不撞顶栏裁切线
     private const int RgCols = 6;
-    private const float RgW = 260, RgH = 390, RgGapX = 50, RgGapY = 48, RgY0 = 286;   // 11-30：顶栏下面留一行给排序 / 筛选和焦点游戏信息
+    private const float RgW = 260, RgH = 390, RgGapX = 50, RgGapY = 48, RgY0 = 280;   // 顶栏下方留出左搜索 + 右排序/筛选行
     private static float RgX0 => (CsW - (RgCols * RgW + (RgCols - 1) * RgGapX)) / 2;
     private const float RgPitchY = RgH + RgGapY;
 
@@ -1063,7 +1065,7 @@ public sealed partial class WallStage
         var grid = G.Container(relative: false);
         grid.Size = new Vector2(CsW, CsH);
         content.Children.InsertAtTop(grid);
-        grid.Clip = G.C.CreateInsetClip(0, 246, 0, 0);   // 往上滚走的卡从面板下面那条线消失，不压在面板上
+        grid.Clip = G.C.CreateInsetClip(0, 244, 0, 0);   // 往上滚走的卡从次级顶栏下面那条线消失，不压在按钮上
         page.Row = grid;
         int k = spot == null ? -1 : items.FindIndex(g => g.Id == spot);
         page.Sel = page.Prev = page.Ai = Math.Max(0, k);

@@ -166,8 +166,8 @@ public sealed partial class WallStage
             2 => row ? CgSortFilter(all.Where(g => g.Platform == "steam")) : all.Where(g => g.Platform == "steam").ToList(),
             3 => row ? CgSortFilter(all.Where(g => g.Platform is not ("steam" or "xbox"))) : all.Where(g => g.Platform is not ("steam" or "xbox")).ToList(),
             4 => _csQuery == null ? new List<LibraryItem>() : SearchItems(_csQuery).Where(g => g.Kind == ItemKind.Game).ToList(),
-            // 单行首页只放最近玩过的前 RwHomeMax 款（11-30 jinyu：别无限往右延伸）；全部游戏在 Steam / 本地页签里
-            0 when row && _prefs.HomeMax > 0 => all.Take(_prefs.HomeMax).ToList(),
+            // 单行首页同样跟随排序 / 筛选 / 搜索；未搜索时最多保留前 HomeMax 款
+            0 when row => string.IsNullOrWhiteSpace(_cgQuery) && _prefs.HomeMax > 0 ? CgSortFilter(all).Take(_prefs.HomeMax).ToList() : CgSortFilter(all),
             _ => all.ToList(),
         };
     }
@@ -231,6 +231,7 @@ public sealed partial class WallStage
         if (_cs == null) return;
         float old = _cs.K;
         CsMeasure();
+        CgPlaceSearchBox();
         if (Math.Abs(old - _cs.K) < 1e-4) return;
         CsRebuild();
     }
@@ -406,6 +407,11 @@ public sealed partial class WallStage
     {
         if (_cs == null) return;
         var old = _cs.Page;
+        if (old != null && old.Tab != tab)
+        {
+            CgDismissOverlays();
+            _cgQuery = null;
+        }
         string? spot = _csSpotForce ?? CsSpotItem()?.Id ?? _csSpot;
         _csSpotForce = null;
         _cs.Tab = tab;
@@ -522,6 +528,7 @@ public sealed partial class WallStage
         if (SpSwitchTab(delta)) return;   // 单行：RB 开 / 关右侧栏，LB 不响应
         if (_cs == null || _csInsert != null || _rm != null) { Cue(Sfx.None); return; }
         if (_csSearchOpen) CsCloseSearch();
+        CgDismissOverlays();
         var tabs = CsTabsShown();
         int at = Math.Max(0, tabs.IndexOf(_cs.Tab));
         int next = at + delta;
@@ -618,7 +625,7 @@ public sealed partial class WallStage
         var g = CsSpotItem();
         if (g == null) return;
         _csSpot = g.Id;
-        if (_cs?.Page is { Style: HomeStyle.Row } bgp) { RwBgFollow(bgp); RiFollow(bgp); CgPaint(bgp); }   // 背景选「游戏封面」时跟着焦点换；片名台跟着换
+        if (_cs?.Page is { Style: HomeStyle.Row } bgp) { RwBgFollow(bgp); RiFollow(bgp); }   // 背景选「游戏封面」时跟着焦点换；片名台跟着换
         _ccGameId = g.Id;
         _ccGameArt = g.Art is { } k && k.Has('p') ? k.File('p') : null;
     }
@@ -1637,6 +1644,7 @@ public sealed partial class WallStage
         if (_rq != null) return RqBack();
         if (_rs != null) return RsBack();
         if (_rm != null) return RmBack();
+        if (p.Style == HomeStyle.Row && p.Rw != null && CgBack(p, p.Rw)) return true;
         if (p.Style == HomeStyle.Row && p.Rw is { PanelFocus: >= 0 }) { RwPanelLeave(p); return true; }
         if (p.Tab != 0)
         {
@@ -1655,7 +1663,13 @@ public sealed partial class WallStage
     {
         if (_csInsert != null) return;
         if (SpOpenNow || LsOpenNow) { Cue(Sfx.None); return; }
-        if (_cs?.Page is { Style: HomeStyle.Row } rp) { if (_rq != null) RqY(); else if (_rs != null) RsSave(); else if (_rm != null) RmActivateY(); else RmShow(rp); return; }
+        if (_cs?.Page is { Style: HomeStyle.Row } rp)
+        {
+            if (_cgSearchOpen) { Cue(Sfx.None); return; }
+            if (CgHasDrop(rp)) { CgDismissOverlays(); return; }
+            if (_rq != null) RqY(); else if (_rs != null) RsSave(); else if (_rm != null) RmActivateY(); else RmShow(rp);
+            return;
+        }
         var g = CsSpotItem();
         if (g == null) { Cue(Sfx.Bump); return; }
         CsOpenGameSettings(g);
@@ -1721,12 +1735,29 @@ public sealed partial class WallStage
         if (_rm != null || _rs != null || _rq != null || SpOpenNow || LsOpenNow) return true;   // 菜单 / 二级页开着：点到后面的卡片不算
         if (_csInsert != null) { if (_csInsert.Done) { } return true; }
         var (x, y) = CsLocal(sx, sy);
+        if (p.Style == HomeStyle.Row && CgClick(p, x, y)) return true;
         if (_csSearchOpen && y >= CatTop) { CsCloseSearch(); return true; }
-        if (y < CatTop)
+        if (p.Style != HomeStyle.Row && y < CatTop)
         {
             if (CsSearchFieldClick(x, y)) return true;
             foreach (var t in _cs.Tabs)
                 if (x >= t.X - 12 && x <= t.X + t.V.Size.X + 12) { CsGoTab(t.Tab); return true; }
+            return true;
+        }
+        if (p.Style == HomeStyle.Row && p.Tab != 0)
+        {
+            CsCase? hit = null;
+            foreach (var c in p.Cases.Values)
+                if (x >= c.Offset.X && x <= c.Offset.X + c.Size.X && y >= c.Offset.Y && y <= c.Offset.Y + c.Size.Y) hit = c;
+            if (hit == null) return true;
+            if (p.Rw is { PanelFocus: >= 0 }) RwPanelLeave(p);
+            if (hit.Index == p.Sel) WithCue(Sfx.Activate, CsActivate);
+            else
+            {
+                p.Prev = p.Sel;
+                p.Sel = hit.Index; p.Ai = hit.Index; p.InRecent = false;
+                WithCue(Sfx.Nav, () => { RwLayoutGrid(p, animate: true); CsNoteSpot(); });
+            }
             return true;
         }
         if (p.Tab == 0)
@@ -1757,6 +1788,7 @@ public sealed partial class WallStage
                 }
             }
             if (hit == null) return true;
+            if (p.Style == HomeStyle.Row && p.Rw is { PanelFocus: >= 0 }) RwPanelLeave(p);
             if (hit.Index == p.Sel)
             {
                 if (p.Acts) { p.Acts = false; CsPaintActs(p, p.Sel < p.Items.Count ? p.Items[p.Sel] : null, CsActsWidth(p.Sel < p.Items.Count ? p.Items[p.Sel] : null)); }
@@ -1811,7 +1843,7 @@ public sealed partial class WallStage
     private void CsDrag(double dx, double dy)
     {
         if (_cs?.Page is not { } p || _csInsert != null) return;
-        if (_rm != null || _rs != null || _rq != null || SpOpenNow || LsOpenNow) return;   // 游戏菜单 / 二级页开着：后面的卡片不跟手指滑
+        if (_rm != null || _rs != null || _rq != null || SpOpenNow || LsOpenNow || _cgSearchOpen || CgHasDrop(p)) return;   // 游戏菜单 / 二级页 / 下拉 / 搜索开着：后面的卡片不跟手指滑
         float k = _cs.K;
         float lx = (float)(dx / k), ly = (float)(dy / k);
         if (_csDragAxis == 0) _csDragAxis = Math.Abs(lx) >= Math.Abs(ly) ? 1 : 2;

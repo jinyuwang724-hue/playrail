@@ -157,7 +157,7 @@ public sealed partial class WallStage
         var to = new Vector3(cx - RpW / 2 - pad, bottom - RpH * 0.35f - pad, 0);   // 光从卡片底边下面漫出来
         if (move && !Reduced) ri.Pool.StartAnimation("Offset", RwSpring(to, 900));
         else { ri.Pool.StopAnimation("Offset"); ri.Pool.Offset = to; }
-        bool show = (page.Rw?.PanelFocus ?? -1) < 0;
+        bool show = page.Items.Count > 0 && (page.Rw?.PanelFocus ?? -1) < 0;
         ri.Pool.StartAnimation("Opacity", CsS(show ? 0.95f : 0, 220, CsQuart));
     }
 

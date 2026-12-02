@@ -125,8 +125,9 @@ public sealed partial class WallStage
         if (LsOpenNow) { Cue(Sfx.Bump); return; }
         MarkInput();
         if (MorphIntercept()) return;
-        if (!CsActive || _cs?.Page is not { Style: HomeStyle.Row } p || _csInsert != null || _csSearchOpen || _rm != null || _rs != null || _rq != null) return;
+        if (!CsActive || _cs?.Page is not { Style: HomeStyle.Row } p || _csInsert != null || _csSearchOpen || _cgSearchOpen || _rm != null || _rs != null || _rq != null) return;
         if (_spEdit != null) return;
+        CgDismissOverlays();
         if (SpOpenNow) SpClose(); else SpOpen(p);
     });
 
