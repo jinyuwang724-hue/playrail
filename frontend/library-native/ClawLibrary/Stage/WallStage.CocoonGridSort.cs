@@ -163,6 +163,7 @@ public sealed partial class WallStage
     private static (Color Ink, bool Shadow) CgPillInk(RwChrome rw, float x, float y, float w, float h, float R)
     {
         if (CocoonPalette.Dark) return (Color.FromArgb(255, 0xF6, 0xF7, 0xFA), false);
+        if (rw.Live) return (LiveInkLight, false);
         if (rw.Soft == null) return (Color.FromArgb(255, 0xF6, 0xF7, 0xFA), true);
         try
         {

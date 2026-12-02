@@ -76,6 +76,7 @@ public sealed partial class WallStage
         public CompositionPropertySet? FlowProps;
         public string Drawn = "";
         public float Raster;
+        public bool Live;   // 在播动态横幅、面板用实时磨砂（WallStage.LiveFrost.cs）：亮色主题下字色固定深色
         public bool Disposed;
     }
 
@@ -355,6 +356,7 @@ public sealed partial class WallStage
     {
         if (page.Rw is not { } rw || rw.Sharp == null || rw.Soft == null) return;
         rw.Drawn = RwStatusKey(rw);
+        rw.Live = RwLive(rw);
         var dev = G.Device;
         float R = rw.Raster;
         var now = DateTime.Now;
@@ -376,7 +378,7 @@ public sealed partial class WallStage
     {
         try
         {
-            if (rw.Soft == null) return false;
+            if (rw.Soft == null || rw.Live) return false;
             int x0 = Math.Max(0, (int)(x * R)), y0 = Math.Max(0, (int)(y * R));
             int pw = Math.Min((int)rw.Soft.SizeInPixels.Width - x0, (int)(w * R)), ph = Math.Min((int)rw.Soft.SizeInPixels.Height - y0, (int)(h * R));
             if (pw <= 0 || ph <= 0) return false;
@@ -511,7 +513,7 @@ public sealed partial class WallStage
         ((CompositionSurfaceBrush)sprite.Brush).Surface = surf;
         sprite.Size = new Vector2(w / R, h / R);
         sprite.Offset = new Vector3(x0 / R, y0 / R, 0);
-        LiveFrostSync(sprite, live, p, R);
+        LiveFrostSync(sprite, live, p, R, rw);
     }
 
     private static readonly Color RwWhite = Color.FromArgb(255, 0xfa, 0xfa, 0xfa);
