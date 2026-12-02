@@ -34,6 +34,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Steam launcher build failed.' }
 if ($LASTEXITCODE -ne 0) { throw 'Compatibility utility build failed.' }
 & $taskCompiler /nologo /codepage:65001 /optimize+ /target:exe /platform:x64 /reference:System.Web.Extensions.dll /reference:System.Management.dll ("/out:" + (Join-Path $taskOutput 'ClashBridge.exe')) (Join-Path $taskRoot 'native\ClashBridge.cs') (Join-Path $taskRoot 'native\VergeSession.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Clash bridge build failed.' }
+# Switches vendor software (MSI Center M, ClawTweaks, Intel DSA, Winhanced) off and on; the agent starts it elevated per switch.
+& $taskCompiler /nologo /codepage:65001 /optimize+ /target:winexe /platform:x64 /reference:System.Web.Extensions.dll /reference:System.ServiceProcess.dll /reference:Microsoft.CSharp.dll /reference:System.Core.dll ("/out:" + (Join-Path $taskOutput 'ClawVendors.exe')) (Join-Path $taskRoot 'native\ClawVendors.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Vendor switch build failed.' }
 }
 $taskVersion = (Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $taskRoot 'plugin\plugin.json') | ConvertFrom-Json).version
 Copy-Item -LiteralPath (Join-Path $taskOutput 'ClawRouter.exe') -Destination (Join-Path $taskOutput ('ClawRouter-'+$taskVersion+'.exe')) -Force
