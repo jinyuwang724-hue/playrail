@@ -143,17 +143,7 @@ public sealed partial class WallStage
             if (on) NavHaptic("confirm");
             DsRepaint();
         }, true));
-        foreach (var (key, title) in new[] { ("power", "充电与电池供电提示"), ("mode", "手柄与桌面模式切换提示") })
-        {
-            if (_stView?["notifications"] is JsonObject notices && notices[key] is JsonValue)
-                _dsRows.Add(StToggle(title, Bool(notices[key]), on =>
-                {
-                    notices[key] = on;
-                    DsRepaint();
-                    _ = StRun("set_notification", null, JsonValue.Create(key), JsonValue.Create(on));
-                }, true));
-            else _dsRows.Add(StInfo(title, _stAgentDown ? DsOffline : _stView == null ? "—" : DsLater));
-        }
+        // 12-02 jinyu：旧的系统通知条（充电 / 电池供电、手柄与桌面模式切换）整个删了，这两个开关也跟着去掉
     }
 
     private void DsOpenMusicBrowser()

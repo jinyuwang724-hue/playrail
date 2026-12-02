@@ -25,7 +25,10 @@ public sealed partial class WallStage
     private static readonly string[] CgFilters = { "全部游戏", "已安装", "玩过的", "没玩过的" };
 
     /// <summary>PanelFocus 里次级顶栏按钮的编号（左上面板页签是 0–2）。</summary>
-    private const int CgSearchFocus = 9, CgSortFocus = 10, CgFilterFocus = 11;
+    private const int CgSearchFocus = 9, CgSortFocus = 10, CgFilterFocus = 11, CgAddFocus = 7, CgSetFocus = 8;
+    /// <summary>次级顶栏从左到右：搜索、添加游戏、设置 | 排序、筛选（12-02 jinyu：左边再加两个图标，右边只用图标）。</summary>
+    private static readonly int[] CgOrder = { CgSearchFocus, CgAddFocus, CgSetFocus, CgSortFocus, CgFilterFocus };
+    private static bool CgIsBar(int f) => Array.IndexOf(CgOrder, f) >= 0;
 
     // 几何（1920×1200 设计单位）：贴在 PanelL / PanelR 下方，左右各对齐 38 / 1882，高 74 全圆角胶囊
     private const float CgY = 162, CgH = 74, CgR = 37, CgGap = 14, CgOptH = 74, CgDropGap = 12;
@@ -33,10 +36,10 @@ public sealed partial class WallStage
 
     private sealed class CgState
     {
-        public SpriteVisual Search = null!, Sort = null!, Filter = null!, Drop = null!, Empty = null!;
-        public CompositionDrawingSurface? SearchSurf, SortSurf, FilterSurf, DropSurf, EmptySurf;
+        public SpriteVisual Search = null!, Add = null!, Set = null!, Sort = null!, Filter = null!, Drop = null!, Empty = null!;
+        public CompositionDrawingSurface? SearchSurf, AddSurf, SetSurf, SortSurf, FilterSurf, DropSurf, EmptySurf;
         public CurSet Cur = null!;
-        public (float X, float W) SearchBox, SortBox, FilterBox;
+        public (float X, float W) SearchBox, AddBox, SetBox, SortBox, FilterBox;
         /// <summary>当前展开的下拉类型：-1 = 未展开，0 = 排序，1 = 筛选。</summary>
         public int DropKind = -1, DropSel;
         public (float X, float Y, float W, float H) DropRect;
@@ -84,11 +87,11 @@ public sealed partial class WallStage
         SpriteVisual Sp() => G.Sprite(G.C.CreateSurfaceBrush(), relative: false);
         var cg = new CgState
         {
-            Search = Sp(), Sort = Sp(), Filter = Sp(), Drop = Sp(), Empty = Sp(),
+            Search = Sp(), Add = Sp(), Set = Sp(), Sort = Sp(), Filter = Sp(), Drop = Sp(), Empty = Sp(),
         };
         _cg[page] = cg;
         // 放在 Content 顶层：既盖在封面卡片上方（下拉卡不被封面挡住），开菜单 / 侧栏时也会随 Content 整层模糊
-        foreach (var v in new Visual[] { cg.Empty, cg.Search, cg.Sort, cg.Filter, cg.Drop }) page.Content.Children.InsertAtTop(v);
+        foreach (var v in new Visual[] { cg.Empty, cg.Search, cg.Add, cg.Set, cg.Sort, cg.Filter, cg.Drop }) page.Content.Children.InsertAtTop(v);
         cg.Drop.Opacity = 0;
         cg.Empty.Opacity = 0;
         cg.Cur = CurNew(page.Content);
@@ -114,7 +117,7 @@ public sealed partial class WallStage
     {
         if (!_cg.Remove(page, out var cg)) return;
         if (_cgSearchOpen && _cs?.Page == page) CgSearchHideBox();
-        foreach (var s in new[] { cg.SearchSurf, cg.SortSurf, cg.FilterSurf, cg.DropSurf, cg.EmptySurf }) s?.Dispose();
+        foreach (var s in new[] { cg.SearchSurf, cg.AddSurf, cg.SetSurf, cg.SortSurf, cg.FilterSurf, cg.DropSurf, cg.EmptySurf }) s?.Dispose();
     }
 
     // ---------------- 绘制：磨砂胶囊、图标与空态 ----------------
@@ -123,34 +126,21 @@ public sealed partial class WallStage
     {
         if (!_cg.TryGetValue(page, out var cg) || page.Rw is not { } rw) return;
 
-        // 1. 计算三颗按钮布局（左：搜索对齐 38；右：排序 + 筛选右对齐 1882）
-        float searchW = _cgSearchOpen ? CgSearchEditW
-            : !string.IsNullOrEmpty(_cgQuery) ? Math.Clamp(CgMeasureText(_cgQuery!, 27, 600) + 132f, 200f, CgSearchEditW)
-            : CgH;
-        cg.SearchBox = (CgSearchX, searchW);
+        // 1. 布局：左边 搜索 / 添加游戏 / 设置 三个圆钮从 38 起；右边 排序 / 筛选 两个圆钮右对齐 1882（12-02：右边只用图标，不写字）
+        cg.SearchBox = (CgSearchX, CgH);
+        cg.AddBox = (CgSearchX + (CgH + CgGap), CgH);
+        cg.SetBox = (CgSearchX + 2 * (CgH + CgGap), CgH);
+        cg.FilterBox = (RwPanelRRight - CgH, CgH);
+        cg.SortBox = (cg.FilterBox.X - CgGap - CgH, CgH);
+        bool sortActive = _prefs.GridSort > 0, filterActive = _prefs.GridFilter > 0;
+        var accent = CocoonPalette.Current.SelectedOption;
 
-        bool filterActive = _prefs.GridFilter > 0;
-        float filterW = filterActive ? CgPillW(CgFilters[_prefs.GridFilter]) : CgH;
-        float filterX = RwPanelRRight - filterW;
-        cg.FilterBox = (filterX, filterW);
-
-        string sortText = CgSorts[_prefs.GridSort];
-        float sortW = CgPillW(sortText);
-        float sortX = filterX - CgGap - sortW;
-        cg.SortBox = (sortX, sortW);
-
-        // 2. 绘制三颗胶囊
-        if (_cgSearchOpen)
-            CgPaintSearchInput(cg, cg.SearchBox.X, cg.SearchBox.W);
-        else
-            CgPaintFrostedPill(rw, ref cg.SearchSurf, cg.Search, cg.SearchBox.X, cg.SearchBox.W, (ds, ink, shadow) =>
-                CgDrawSearchContent(ds, cg.SearchBox.X, cg.SearchBox.W, ink, shadow));
-
-        CgPaintFrostedPill(rw, ref cg.SortSurf, cg.Sort, cg.SortBox.X, cg.SortBox.W, (ds, ink, shadow) =>
-            CgDrawSortContent(ds, cg.SortBox.X, cg.SortBox.W, sortText, ink, shadow));
-
-        CgPaintFrostedPill(rw, ref cg.FilterSurf, cg.Filter, cg.FilterBox.X, cg.FilterBox.W, (ds, ink, shadow) =>
-            CgDrawFilterContent(ds, cg.FilterBox.X, cg.FilterBox.W, filterActive ? CgFilters[_prefs.GridFilter] : null, ink, shadow));
+        // 2. 五个磨砂圆钮；排序 / 筛选不是默认值时图标换成主题色
+        CgPaintFrostedPill(rw, ref cg.SearchSurf, cg.Search, cg.SearchBox.X, CgH, (ds, ink, shadow) => CgDrawSearchGlyph(ds, cg.SearchBox.X + CgH / 2, CgY + CgH / 2, ink, shadow));
+        CgPaintFrostedPill(rw, ref cg.AddSurf, cg.Add, cg.AddBox.X, CgH, (ds, ink, shadow) => CgDrawPlusGlyph(ds, cg.AddBox.X + CgH / 2, CgY + CgH / 2, ink, shadow));
+        CgPaintFrostedPill(rw, ref cg.SetSurf, cg.Set, cg.SetBox.X, CgH, (ds, ink, shadow) => CgDrawGearGlyph(ds, cg.SetBox.X + CgH / 2, CgY + CgH / 2, ink, shadow));
+        CgPaintFrostedPill(rw, ref cg.SortSurf, cg.Sort, cg.SortBox.X, CgH, (ds, ink, shadow) => CgDrawSortBarsGlyph(ds, cg.SortBox.X + CgH / 2, CgY + CgH / 2, sortActive ? accent : ink, shadow));
+        CgPaintFrostedPill(rw, ref cg.FilterSurf, cg.Filter, cg.FilterBox.X, CgH, (ds, ink, shadow) => CgDrawFunnelGlyph(ds, cg.FilterBox.X + CgH / 2, CgY + CgH / 2, filterActive ? accent : ink, shadow));
 
         // 3. 空列表提示
         CgPaintEmpty(page, cg);
@@ -383,6 +373,35 @@ public sealed partial class WallStage
         Paint(0, ink);
     }
 
+    /// <summary>添加游戏：圆头粗加号。</summary>
+    private static void CgDrawPlusGlyph(CanvasDrawingSession ds, float cx, float cy, Color ink, bool shadow)
+    {
+        void Paint(float dy, Color col)
+        {
+            ds.DrawLine(cx - 13, cy + dy, cx + 13, cy + dy, col, 5.5f, RwRoundStroke);
+            ds.DrawLine(cx, cy - 13 + dy, cx, cy + 13 + dy, col, 5.5f, RwRoundStroke);
+        }
+        if (shadow) Paint(1.4f, Color.FromArgb(72, 0x10, 0x12, 0x18));
+        Paint(0, ink);
+    }
+
+    /// <summary>设置：八齿齿轮（外圈齿 + 中心镂空）。</summary>
+    private static void CgDrawGearGlyph(CanvasDrawingSession ds, float cx, float cy, Color ink, bool shadow)
+    {
+        void Paint(float dy, Color col)
+        {
+            float y = cy + dy;
+            for (int k = 0; k < 8; k++)
+            {
+                float a = k * MathF.PI / 4;
+                ds.DrawLine(cx + 10 * MathF.Cos(a), y + 10 * MathF.Sin(a), cx + 16 * MathF.Cos(a), y + 16 * MathF.Sin(a), col, 6, RwRoundStroke);
+            }
+            ds.DrawCircle(cx, y, 9.5f, col, 5);
+        }
+        if (shadow) Paint(1.4f, Color.FromArgb(72, 0x10, 0x12, 0x18));
+        Paint(0, ink);
+    }
+
     private void CgPaintEmpty(CsPage page, CgState cg)
     {
         if (page.Items.Count > 0)
@@ -418,6 +437,8 @@ public sealed partial class WallStage
     private (float X, float W) CgBoxFor(CgState cg, int focus) => focus switch
     {
         CgSearchFocus => cg.SearchBox,
+        CgAddFocus => cg.AddBox,
+        CgSetFocus => cg.SetBox,
         CgSortFocus => cg.SortBox,
         _ => cg.FilterBox,
     };
@@ -437,7 +458,7 @@ public sealed partial class WallStage
             return;
         }
         int f = rw.PanelFocus;
-        if (f is CgSearchFocus or CgSortFocus or CgFilterFocus)
+        if (CgIsBar(f))
         {
             var box = CgBoxFor(cg, f);
             CurToCocoon(cg.Cur, box.X, CgY, box.W, CgH, CgR, move);
@@ -781,13 +802,17 @@ public sealed partial class WallStage
             return true;
         }
         int f = rw.PanelFocus;
-        if (f is not (CgSearchFocus or CgSortFocus or CgFilterFocus)) return false;
+        if (!CgIsBar(f)) return false;
         switch (dir)
         {
-            case Direction.Right when f == CgSearchFocus: rw.PanelFocus = CgSortFocus; CuePan(0.25f); break;
-            case Direction.Right when f == CgSortFocus: rw.PanelFocus = CgFilterFocus; CuePan(0.5f); break;
-            case Direction.Left when f == CgFilterFocus: rw.PanelFocus = CgSortFocus; CuePan(0.25f); break;
-            case Direction.Left when f == CgSortFocus: rw.PanelFocus = CgSearchFocus; CuePan(-0.4f); break;
+            case Direction.Left or Direction.Right:
+            {
+                int at = Array.IndexOf(CgOrder, f) + (dir == Direction.Right ? 1 : -1);
+                if (at < 0 || at >= CgOrder.Length) { Cue(Sfx.Bump, pan: dir == Direction.Left ? -0.6f : 0.6f); return true; }
+                rw.PanelFocus = CgOrder[at];
+                CuePan(at / (float)(CgOrder.Length - 1) - 0.5f);
+                break;
+            }
             case Direction.Up:
                 if (cg.Cur.Shown) CurShow(cg.Cur, false, 120);
                 rw.PanelFocus = Math.Max(0, Array.IndexOf(RwTabs, p.Tab));
@@ -814,7 +839,9 @@ public sealed partial class WallStage
         if (cg.DropKind >= 0) { CgDropConfirm(p, cg.DropSel, fromTouch: false); return true; }
         switch (rw.PanelFocus)
         {
-            case CgSearchFocus: CgSearchOpen(p); return true;
+            case CgSearchFocus: SrOpen(p); return true;
+            case CgAddFocus: Cue(Sfx.ModalShow); CaOpenSheet(CaBrowsePage(null)); return true;
+            case CgSetFocus: CgOpenSettings(); return true;
             case CgSortFocus: CgDropOpen(p, 0, fromTouch: false); return true;
             case CgFilterFocus: CgDropOpen(p, 1, fromTouch: false); return true;
             default: return false;
@@ -886,6 +913,8 @@ public sealed partial class WallStage
                 CgDropConfirm(p, k, fromTouch: true);
                 return true;
             }
+            if (CgHitBox(cg.AddBox, x, y)) { Cue(Sfx.ModalShow); CaOpenSheet(CaBrowsePage(null)); return true; }
+            if (CgHitBox(cg.SetBox, x, y)) { CgOpenSettings(); return true; }
             if (CgHitBox(cg.SortBox, x, y)) { CgDropOpen(p, 0, fromTouch: true); return true; }
             if (CgHitBox(cg.FilterBox, x, y)) { CgDropOpen(p, 1, fromTouch: true); return true; }
             Cue(Sfx.Back);
@@ -920,7 +949,7 @@ public sealed partial class WallStage
         if (CgHitBox(cg.SearchBox, x, y))
         {
             if (!string.IsNullOrEmpty(_cgQuery) && x >= cg.SearchBox.X + cg.SearchBox.W - 58) CgClearSearch(p, keepFocus: false);
-            else CgSearchOpen(p);
+            else SrOpen(p);
             return true;
         }
         if (CgHitBox(cg.SortBox, x, y)) { CgDropOpen(p, 0, fromTouch: true); return true; }
@@ -941,5 +970,17 @@ public sealed partial class WallStage
             int cur = cg.DropKind == 0 ? _prefs.GridSort : _prefs.GridFilter;
             CgPaintDropCard(cg, opts, cur);
         }
+    }
+
+    /// <summary>设置圆钮：和左侧栏「设置」一样进 Cocoon 样式的设置页。</summary>
+    private void CgOpenSettings()
+    {
+        Cue(Sfx.ModalShow);
+        _ccLight = true;
+        CpReset();
+        OpenControlCenter(quiet: true);
+        LtApplyBg();
+        OpenSettingsPage();
+        if (!CpSettingsIds.Contains(_stCat)) StCategoryJump(0);
     }
 }

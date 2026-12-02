@@ -301,18 +301,6 @@ public sealed class Chrome
         });
     }
 
-    public ChromeArt Toast(string text)
-    {
-        var l = H(text, TextKit.Ui(700), 13);
-        var (bx, by, bw, bh) = Box(l);
-        float w = bw + 32, h = bh + 18;
-        return Draw(w, h, ds =>
-        {
-            ds.FillRoundedRectangle(0, 0, w, h, 12, 12, Gfx.Rgba(0, 0, 0, 0.7));
-            ds.DrawTextLayout(l, 16 - bx, 9 - by, Theme.Ink);
-        });
-    }
-
     public ChromeArt Hud(string text)
     {
         var l = H(text, TextKit.Ui(400), 12);

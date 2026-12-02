@@ -3,10 +3,11 @@
 - The full-screen experience home app (HKCU GamingConfiguration\\GamingHomeApp, what Settings writes).
 - Start-up programs: Run entries and Startup-folder shortcuts, switched on and off the way Task
   Manager does it (Explorer\\StartupApproved). Machine-wide ones need the elevated helper.
-- Vendor software the toolbox replaces (MSI Center M, ClawTweaks, Intel's assistant): the helper
+- Vendor software the toolbox replaces (MSI Center M, ClawTweaks, Intel's assistant, Winhanced): ClawVendors.exe
   disables their services and tasks and closes them; nothing is uninstalled."""
 import asyncio
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -202,31 +203,138 @@ async def set_startup(call, item_id, enabled):
     return startup_items()
 
 
+VENDOR_EXE = Path(__file__).with_name("bin") / "ClawVendors.exe"
+
+
+def _run_elevated(exe, args, timeout=30):
+    """Start exe with "runas" (no prompt on this device: ConsentPromptBehaviorAdmin=0), wait, exit code."""
+    import ctypes
+    from ctypes import wintypes as W
+
+    class ShellExecuteInfo(ctypes.Structure):
+        _fields_ = [("cbSize", W.DWORD), ("fMask", ctypes.c_ulong), ("hwnd", W.HWND), ("lpVerb", W.LPCWSTR),
+                    ("lpFile", W.LPCWSTR), ("lpParameters", W.LPCWSTR), ("lpDirectory", W.LPCWSTR),
+                    ("nShow", ctypes.c_int), ("hInstApp", W.HINSTANCE), ("lpIDList", ctypes.c_void_p),
+                    ("lpClass", W.LPCWSTR), ("hkeyClass", W.HKEY), ("dwHotKey", W.DWORD),
+                    ("hIconOrMonitor", W.HANDLE), ("hProcess", W.HANDLE)]
+
+    shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    shell32.ShellExecuteExW.argtypes = [ctypes.POINTER(ShellExecuteInfo)]
+    kernel32.WaitForSingleObject.argtypes = [W.HANDLE, W.DWORD]
+    kernel32.WaitForSingleObject.restype = W.DWORD
+    kernel32.GetExitCodeProcess.argtypes = [W.HANDLE, ctypes.POINTER(W.DWORD)]
+    kernel32.TerminateProcess.argtypes = [W.HANDLE, W.UINT]
+    kernel32.CloseHandle.argtypes = [W.HANDLE]
+    info = ShellExecuteInfo(cbSize=ctypes.sizeof(ShellExecuteInfo), fMask=0x40 | 0x400,  # NOCLOSEPROCESS | FLAG_NO_UI
+                            lpVerb="runas", lpFile=str(exe), lpParameters=subprocess.list2cmdline(args),
+                            lpDirectory=str(Path(exe).parent), nShow=0)
+    if not shell32.ShellExecuteExW(ctypes.byref(info)) or not info.hProcess:
+        raise RuntimeError("没能以管理员身份运行（%d）" % ctypes.get_last_error())
+    try:
+        if kernel32.WaitForSingleObject(info.hProcess, int(timeout * 1000)) != 0:
+            kernel32.TerminateProcess(info.hProcess, 1)
+            raise RuntimeError("切换超时")
+        code = W.DWORD()
+        kernel32.GetExitCodeProcess(info.hProcess, ctypes.byref(code))
+        return code.value
+    finally:
+        kernel32.CloseHandle(info.hProcess)
+
+
+def _vendor_state():
+    """Services from the registry, tasks through Task Scheduler, processes by image path: ~0.3 s, no admin."""
+    done = subprocess.run([str(VENDOR_EXE), "state"], capture_output=True, timeout=15,
+                          creationflags=subprocess.CREATE_NO_WINDOW)
+    if done.returncode:
+        raise RuntimeError(done.stderr.decode("utf-8", "replace").strip() or "读取第三方软件状态失败")
+    return json.loads(done.stdout.decode("utf-8"))
+
+
+def _vendor_set(app, disabled):
+    out = Path(os.environ.get("TEMP") or VENDOR_EXE.parent) / ("claw-vendor-%s-%d.json" % (app, os.getpid()))
+    out.unlink(missing_ok=True)
+    try:
+        code = _run_elevated(VENDOR_EXE, ["set", app, "off" if disabled else "on", str(out)])
+        if not out.is_file():
+            raise RuntimeError("切换失败（%d）" % code)
+        return json.loads(out.read_text(encoding="utf-8"))
+    finally:
+        out.unlink(missing_ok=True)
+
+
 class SettingsControl:
+    """Vendor switches answer at once: the wanted state is shown right away and a worker per app
+    (ClawVendors.exe, elevated) catches up with the last one; the real state is read afterwards.
+    Before 12-02 this went through the power helper's sc.exe / schtasks.exe calls, which often took
+    longer than its 15 s timeout, so the helper was killed and the switch reported as failed."""
+
     def __init__(self, call):
-        self.call = call
+        self.call = call  # the elevated power helper (start-up entries)
         self.vendors, self.vendors_at, self.vendor_task = None, 0.0, None
+        self.want, self.errors, self.workers = {}, {}, {}
 
     async def view(self):
-        # Reading the vendors' services and tasks starts a few sc / schtasks processes: kept 15 s,
-        # refreshed behind the page so it never waits on them.
-        if (self.vendors is None or time.monotonic() - self.vendors_at > 15) and (self.vendor_task is None or self.vendor_task.done()):
+        if (self.vendors is None or time.monotonic() - self.vendors_at > 10) and (self.vendor_task is None or self.vendor_task.done()):
             self.vendor_task = asyncio.create_task(self._read_vendors())
         if self.vendors is None:
             await asyncio.wait({self.vendor_task}, timeout=3)
         return {"home": await asyncio.to_thread(home_app), "startup": await asyncio.to_thread(startup_items),
-                "vendors": self.vendors}
+                "vendors": self._vendor_view()}
+
+    def _vendor_view(self):
+        if self.vendors is None:
+            return None
+        apps = []
+        for app in self.vendors:
+            app, key = dict(app), app.get("id")
+            if key in self.want:
+                app["disabled"], app["pending"] = self.want[key], True
+            if key in self.errors:
+                app["error"] = self.errors[key]
+            apps.append(app)
+        return apps
 
     async def _read_vendors(self):
         try:
-            self.vendors = await self.call("vendor_apps")
-        except RuntimeError:
-            pass
+            self.vendors = await asyncio.to_thread(_vendor_state)
+        except Exception as error:
+            logging.warning("Vendor state: %s", error)
         self.vendors_at = time.monotonic()
 
     async def set_vendor(self, app, disabled):
         if type(app) is not str or type(disabled) is not bool:
             raise ValueError("开关格式错误")
-        self.vendors = await self.call("vendor_app_set", app=app, disabled=disabled)
-        self.vendors_at = time.monotonic()
-        return self.vendors
+        if self.vendors is not None and not any(v.get("id") == app for v in self.vendors):
+            raise ValueError("不认识的软件")
+        self.want[app] = disabled
+        self.errors.pop(app, None)
+        worker = self.workers.get(app)
+        if worker is None or worker.done():
+            self.workers[app] = asyncio.create_task(self._apply(app))
+        return self._vendor_view()
+
+    async def _apply(self, app):
+        applied = None
+        try:
+            while app in self.want and self.want[app] != applied:
+                target = self.want[app]
+                started = time.monotonic()
+                try:
+                    result = await asyncio.to_thread(_vendor_set, app, target)
+                except Exception as error:
+                    self.errors[app] = str(error) or "切换失败"
+                    logging.warning("Vendor %s %s failed: %s", app, "off" if target else "on", error)
+                    break
+                applied = target
+                state = result.get("app")
+                if isinstance(state, dict) and self.vendors is not None:
+                    self.vendors = [state if v.get("id") == app else v for v in self.vendors]
+                if result.get("errors"):
+                    self.errors[app] = "；".join(result["errors"])[:200]
+                    logging.warning("Vendor %s: %s", app, self.errors[app])
+                logging.info("Vendor %s %s in %d ms", app, "off" if target else "on", (time.monotonic() - started) * 1000)
+        finally:
+            # No await between the loop's last check and here: a newer switch either ran in the loop or starts a new worker.
+            self.want.pop(app, None)
+            self.vendors_at = 0.0  # next view re-reads (processes may still be closing / starting)

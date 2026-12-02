@@ -1222,38 +1222,9 @@ public sealed partial class WallStage : IDisposable
     public void Toast(string text)
     {
         if (_cueDepth == 0) SoundFx.Play(Sfx.Toast);   // 输入引起的提示已经有那次输入的声音
-        if (CpToast(text) || CgpToast(text) || CshToast(text)) { Log.Info($"toast (page): {text}"); return; }   // Cocoon 样式页面开着：页面里的小胶囊，不弹系统通知条
-        _ = ShowGlobalNotice(text);
+        if (CpToast(text) || CgpToast(text) || CshToast(text)) { Log.Info($"toast (page): {text}"); return; }   // Cocoon 样式页面开着：页面里的小胶囊
+        GlobalToast(text);   // 12-02 jinyu：旧的系统通知条（agent show_notice / ClawInput --notice）全部删掉，别处也是同一颗白胶囊
         Log.Info($"toast: {text}");
-    }
-
-    private async Task ShowGlobalNotice(string text)
-    {
-        string kind = NoticeKind(text);
-        try
-        {
-            _agent ??= new AgentClient();
-            await _agent.Call("show_notice", JsonValue.Create(text), JsonValue.Create(kind));
-        }
-        catch (Exception ex)
-        {
-            Log.Warn($"global notice: {ex.Message}");
-            // The same renderer remains available while the agent is restarting.
-            try
-            {
-                string app = Path.Combine(BackendSetup.Home, "app");
-                string current = Path.Combine(BackendSetup.Home, "current.json");
-                if (File.Exists(current) && JsonNode.Parse(File.ReadAllText(current))?["agent"]?.GetValue<string>() is string script)
-                    app = Path.GetDirectoryName(script) ?? app;
-                string version = JsonNode.Parse(File.ReadAllText(Path.Combine(app, "plugin.json")))?["version"]?.GetValue<string>() ?? "";
-                if (version.Length == 0 || version.Any(c => !char.IsAsciiDigit(c) && c != '.')) return;
-                var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(app, "bin", $"ClawInput-{version}.exe")) { UseShellExecute = false, CreateNoWindow = true };
-                start.ArgumentList.Add("--notice");
-                start.ArgumentList.Add(new JsonObject { ["kind"] = kind, ["title"] = text.Length > 300 ? text[..300] : text, ["detail"] = "" }.ToJsonString());
-                System.Diagnostics.Process.Start(start)?.Dispose();
-            }
-            catch (Exception fallback) { Log.Warn($"notice renderer: {fallback.Message}"); }
-        }
     }
 
     private static string NoticeKind(string text)

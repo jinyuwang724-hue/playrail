@@ -822,7 +822,7 @@ public sealed partial class WallStage
                 _vendorWant[id] = to;
                 Repaint();
                 _ = VendorPump(id, name);
-            }, null, !off && running > 0 ? "运行中" : ""));
+            }, null, Str(app["error"]) != null && !_vendorWant.ContainsKey(id) ? "没切换成功" : !off && running > 0 ? "运行中" : ""));
         }
     }
 
