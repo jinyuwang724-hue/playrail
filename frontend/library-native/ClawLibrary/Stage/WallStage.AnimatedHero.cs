@@ -25,7 +25,7 @@ public sealed partial class WallStage
         public required SpriteVisual Sprite;
         public CanvasRenderTarget? Frame;
         public CompositionDrawingSurface? Surf;
-        public int Pending;
+        public int Pending, Frames;
         public bool Shown, Disposed;
     }
 
@@ -120,9 +120,13 @@ public sealed partial class WallStage
                     first = true;
                 }
                 st.Player.CopyFrameToVideoSurface(st.Frame);
-                using var ds = CanvasComposition.CreateDrawingSession(st.Surf!);
-                ds.Clear(Colors.Transparent);
-                ds.DrawImage(st.Frame);
+                using (var ds = CanvasComposition.CreateDrawingSession(st.Surf!))
+                {
+                    ds.Clear(Colors.Transparent);
+                    ds.DrawImage(st.Frame);
+                }
+                // 播了半秒左右（片头常是淡入黑场，不取第一帧）：把这一帧烤进背景底图，磨砂面板跟着动图取色
+                if (++st.Frames == 15) AhBake(st);
             }
             if (first && !st.Disposed)
             {
@@ -139,6 +143,45 @@ public sealed partial class WallStage
             }
         }
         catch (Exception ex) { Log.Warn($"animated hero frame: {ex.Message}"); }
+    }
+
+    private CanvasRenderTarget? _ahBakedInto;
+
+    /// <summary>
+    /// 磨砂面板（顶栏、排序 / 筛选、右侧成就）是从背景底图 rw.Sharp / Soft 取色的；有动图时底图里没有清晰横幅那层，
+    /// 面板颜色就和正在播的画面对不上（12-02 jinyu）。把动图的一帧按同一套几何和渐隐画进底图、重算模糊版，再重画面板。
+    /// 同一张底图只烤一次（缓存复用时不会叠两遍）。
+    /// </summary>
+    private void AhBake(AhState st)
+    {
+        try
+        {
+            if (st.Frame == null || st.Page.Rw is not { Disposed: false } rw || !_rwWall.TryGetValue(0, out var w)) return;
+            if (!ReferenceEquals(rw.Sharp, w.Sharp) || ReferenceEquals(_ahBakedInto, w.Sharp)) return;
+            _ahBakedInto = w.Sharp;
+            var dev = G.Device;
+            int pw = (int)w.Sharp.SizeInPixels.Width, ph = (int)w.Sharp.SizeInPixels.Height;
+            var b = st.Frame.Bounds;
+            double k = Math.Max(pw / b.Width, ph * 0.9 / b.Height);
+            float hw = (float)(b.Width * k), hh = (float)(b.Height * k);
+            using (var ds = w.Sharp.CreateDrawingSession())
+            using (var frame = new CanvasCommandList(dev))
+            {
+                using (var s = frame.CreateDrawingSession()) s.DrawImage(st.Frame, new Windows.Foundation.Rect((pw - hw) / 2, 0, hw, hh), b, 1, CanvasImageInterpolation.HighQualityCubic);
+                using var m = RwFadeMask(dev, pw, hh, hh * 0.7f, hh * 0.97f);
+                using var masked = new Microsoft.Graphics.Canvas.Effects.AlphaMaskEffect { Source = frame, AlphaMask = m };
+                ds.DrawImage(masked);
+            }
+            float R = pw / CsW;
+            using (var ds = w.Soft.CreateDrawingSession())
+            using (var blur = new Microsoft.Graphics.Canvas.Effects.GaussianBlurEffect { Source = w.Sharp, BlurAmount = 3 * RwDp * R, BorderMode = Microsoft.Graphics.Canvas.Effects.EffectBorderMode.Hard, Optimization = Microsoft.Graphics.Canvas.Effects.EffectOptimization.Quality })
+            {
+                ds.Clear(Colors.Transparent);
+                ds.DrawImage(blur);
+            }
+            RwPaintPanels(st.Page);
+        }
+        catch (Exception ex) { Log.Warn($"animated hero bake: {ex.Message}"); }
     }
 
     /// <summary>看不到就停（RwTick 每秒一次 + 打开菜单 / 二级页时）。</summary>
