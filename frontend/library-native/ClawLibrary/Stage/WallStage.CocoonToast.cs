@@ -3,6 +3,7 @@
 // 12-02 jinyu：旧版通知提示框（agent show_notice → ClawInput --notice 的系统通知条、手柄 / 桌面模式切换 OSD、
 // 充电提示）全部删掉，一个不留；游戏库里所有提示都走这里或页面里的胶囊。
 using System.Numerics;
+using ClawLibrary.Engine;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Brushes;
 using Microsoft.Graphics.Canvas.Text;
