@@ -75,6 +75,9 @@ public sealed partial class WallStage
         public Action? Activate;
         public Action<int>? Tab;
         public Action<CanvasDrawingSession>? PaintHeaderExtra;
+        /// <summary>自绘页的触屏：点一下（设计坐标）/ 上下拖（设计单位）；返回 true 就重画。</summary>
+        public Func<float, float, bool>? Click;
+        public Func<float, bool>? Drag;
         /// <summary>Y 不是「保存并退出」而是一个动作（刮削页的 Y ▶ 开始）：右上胶囊画成三角，按了不退页。</summary>
         public Action? YAction;
         /// <summary>进行中锁住：B 不退（刮削进度页）；NoY = 右上不画 Y 胶囊。</summary>
