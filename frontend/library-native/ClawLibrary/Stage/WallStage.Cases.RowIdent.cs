@@ -33,6 +33,9 @@ public sealed partial class WallStage
         public CompositionDrawingSurface? IdentSurf, ShadeSurf, PoolSurf;
         public string Key = "";
         public int Seq;
+        /// <summary>标志下面那颗成就胶囊（设计坐标，点它进成就页）；没有成就时为 null。</summary>
+        public Windows.Foundation.Rect? AchRect;
+        public LibraryItem? AchItem;
     }
 
     private readonly Dictionary<CsPage, RiState> _ri = new();
@@ -176,7 +179,11 @@ public sealed partial class WallStage
 
     private async Task RiShow(CsPage page, RiState ri, LibraryItem? g, int seq)
     {
-        string key = g == null ? "" : $"{g.Id}|{g.Title}|{g.LastPlayedDays}|{g.PlaytimeH}";
+        AchievementSet? ach = null;
+        if (g != null && Achievements.Available(g.Platform, g.Id))
+            try { ach = await Achievements.SummaryAsync(g.Platform, g.Id); } catch { }
+        if (ri.Seq != seq) return;
+        string key = g == null ? "" : $"{g.Id}|{g.Title}|{g.LastPlayedDays}|{g.PlaytimeH}|{ach?.Unlocked}/{ach?.Total}";
         if (key == ri.Key) return;
         CanvasBitmap? logo = null;
         Color[]? colors = null;
@@ -204,7 +211,7 @@ public sealed partial class WallStage
         After(outMs, () =>
         {
             if (ri.Seq != seq) { logo?.Dispose(); return; }
-            RiPaintIdent(ri, g, logo);
+            RiPaintIdent(ri, g, logo, ach);
             logo?.Dispose();
             // 光台换成这款封面的颜色：先压暗再亮回来，颜色不会硬切
             if ((page.Rw?.PanelFocus ?? -1) < 0 && !Reduced)
@@ -223,17 +230,59 @@ public sealed partial class WallStage
         });
     }
 
+    private const float RiAchH = 52;
+
+    /// <summary>成就胶囊：暗色半透明底 + 白奖杯 + 「已解锁 / 总数」+ 一条细进度（主题色）。</summary>
+    private void RiPaintAch(CanvasDrawingSession ds, RiState ri, LibraryItem g, AchievementSet ach)
+    {
+        var dev = ds.Device;
+        string text = $"{ach.Unlocked} / {ach.Total}";
+        using var f = new CanvasTextFormat { FontFamily = RwPoppins, FontSize = 26, WordWrapping = CanvasWordWrapping.NoWrap };
+        using var tl = new CanvasTextLayout(dev, text, f, 400, 60);
+        float tw = (float)tl.LayoutBounds.Width;
+        const float barW = 120;
+        float w = 22 + 30 + 12 + tw + 18 + barW + 24, y = RiH - RiAchH;
+        ds.FillRoundedRectangle(0, y, w, RiAchH, RiAchH / 2, RiAchH / 2, Color.FromArgb(110, 0, 0, 0));
+        ds.DrawRoundedRectangle(0.75f, y + 0.75f, w - 1.5f, RiAchH - 1.5f, RiAchH / 2, RiAchH / 2, Color.FromArgb(46, 255, 255, 255), 1.5f);
+        using (var cup = AcTrophy(dev, 22 + 15, y + RiAchH / 2, 0.72f)) ds.FillGeometry(cup, Colors.White);
+        ds.DrawTextLayout(tl, 22 + 30 + 12, y + (RiAchH - (float)tl.LayoutBounds.Height) / 2 - (float)tl.LayoutBounds.Y, Colors.White);
+        float bx = 22 + 30 + 12 + tw + 18, by = y + RiAchH / 2 - 4;
+        ds.FillRoundedRectangle(bx, by, barW, 8, 4, 4, Color.FromArgb(70, 255, 255, 255));
+        float frac = Math.Clamp(ach.Unlocked / (float)ach.Total, 0, 1);
+        if (frac > 0)
+        {
+            using var br = new Microsoft.Graphics.Canvas.Brushes.CanvasLinearGradientBrush(dev, RwC1, RwC2) { StartPoint = new Vector2(bx, 0), EndPoint = new Vector2(bx + barW, 0) };
+            ds.FillRoundedRectangle(bx, by, MathF.Max(8, barW * frac), 8, 4, 4, br);
+        }
+        ri.AchRect = new Windows.Foundation.Rect(RiX, RiY + y, w, RiAchH);
+        ri.AchItem = g;
+    }
+
+    /// <summary>点到首页的成就胶囊：打开这款游戏的成就页。</summary>
+    private bool RiAchClick(CsPage page, float x, float y)
+    {
+        if (!_ri.TryGetValue(page, out var ri) || ri.AchRect is not { } r || ri.AchItem is not { } g || ri.Ident.Opacity < 0.5f) return false;
+        if (x < r.X - 10 || x > r.X + r.Width + 10 || y < r.Y - 10 || y > r.Y + r.Height + 10) return false;
+        Cue(Sfx.ModalShow);
+        RsOpen(g, page, AcPage(g));
+        return true;
+    }
+
     /// <summary>
     /// 片名台：标志底边贴在焦点卡放大后上沿往上 34 处，左对齐第一张卡。
     /// 标志大小按「面积」统一（11-30）：宽扁的、方的标志看起来一样分量——等效边长约 330，最宽 700、最高 240，不放大超过原图 2 倍。
     /// </summary>
-    private void RiPaintIdent(RiState ri, LibraryItem? g, CanvasBitmap? logo)
+    private void RiPaintIdent(RiState ri, LibraryItem? g, CanvasBitmap? logo, AchievementSet? ach = null)
     {
         using var ds = CanvasComposition.CreateDrawingSession(RiSurf(ref ri.IdentSurf, ri.Ident, RiX, RiY, RiW, RiH));
         ds.Clear(Colors.Transparent);
+        ri.AchRect = null;
+        ri.AchItem = null;
         if (g == null) return;
         ds.Transform = Matrix3x2.CreateScale(CsRaster);
-        float bottom = RiH;
+        // 有成就：标志底下留一行放成就胶囊（12-02 jinyu：主页也显示成就，点了进成就页）
+        float bottom = ach is { Total: > 0 } ? RiH - RiAchH - 16 : RiH;
+        if (ach is { Total: > 0 }) RiPaintAch(ds, ri, g, ach);
         using var art = new CanvasCommandList(ds);
         using (var s = art.CreateDrawingSession())
         {

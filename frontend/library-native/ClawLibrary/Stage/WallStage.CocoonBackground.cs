@@ -17,7 +17,8 @@ namespace ClawLibrary.Stage;
 
 public sealed partial class WallStage
 {
-    private readonly record struct RwBgSrc(string? Path, bool Video, bool Cover);
+    /// <summary>Anim：游戏封面背景时这款游戏已经转好的动态横幅（有就不画静态的清晰横幅层，由动图那层盖上）。</summary>
+    private readonly record struct RwBgSrc(string? Path, bool Video, bool Cover, string? Anim = null);
 
     private readonly Dictionary<string, string?> _rwHero = new();
 
@@ -27,7 +28,8 @@ public sealed partial class WallStage
         switch (_prefs.CocoonBg)
         {
             case 0:
-                if (page.Sel >= 0 && page.Sel < page.Items.Count && RwHeroArt(page.Items[page.Sel]) is { } hero) return new RwBgSrc(hero, false, true);
+                if (page.Sel >= 0 && page.Sel < page.Items.Count && RwHeroArt(page.Items[page.Sel]) is { } hero)
+                    return new RwBgSrc(hero, false, true, Reduced ? null : AnimatedCovers.HeroCached(page.Items[page.Sel].Platform, page.Items[page.Sel].Id));
                 break;
             case 2:
                 if (_prefs.CocoonBgPath is { Length: > 0 } cp && File.Exists(cp)) return new RwBgSrc(cp, WallpaperEngineSource.IsVideo(cp), false);
@@ -66,7 +68,7 @@ public sealed partial class WallStage
         });
     }
 
-    private string RwBgKey(RwBgSrc s) => $"{s.Path}|{(s.Path != null && File.Exists(s.Path) ? File.GetLastWriteTimeUtc(s.Path).Ticks : 0)}|{s.Cover}|{CsRaster}";
+    private string RwBgKey(RwBgSrc s) => $"{s.Path}|{(s.Path != null && File.Exists(s.Path) ? File.GetLastWriteTimeUtc(s.Path).Ticks : 0)}|{s.Cover}|{s.Anim}|{CsRaster}";
 
     /// <summary>外观与主题里换了背景：当前首页马上重新取。</summary>
     private void RwBgChanged()
@@ -81,7 +83,7 @@ public sealed partial class WallStage
     ///   从横幅 45 % 高处开始出现、到底边渐隐；③ 清晰的横幅，从 50 % 到 92 % 渐隐。
     ///   于是往下看是「清晰 → 渐渐变糊 → 只剩颜色」，没有一条明显的分界。
     /// </summary>
-    private static void RwDrawCoverBg(CanvasDrawingSession ds, CanvasBitmap bmp, int pw, int ph)
+    private static void RwDrawCoverBg(CanvasDrawingSession ds, CanvasBitmap bmp, int pw, int ph, bool sharp = true)
     {
         var b = bmp.Bounds;
         var dev = ds.Device;
@@ -132,7 +134,8 @@ public sealed partial class WallStage
         };
         using (var dim = new CanvasLinearGradientBrush(ds, stops) { StartPoint = new Vector2(0, hh * 0.72f), EndPoint = new Vector2(0, ph) })
             ds.FillRectangle(0, hh * 0.72f, pw, ph - hh * 0.72f, dim);
-        // ③ 清晰横幅：50 % → 92 % 渐隐
+        // ③ 清晰横幅：50 % → 92 % 渐隐（有动态横幅时这层由动图那层画，见 WallStage.AnimatedHero.cs）
+        if (!sharp) return;
         using (var m = RwFadeMask(dev, pw, hh, hh * 0.7f, hh * 0.97f))
         using (var masked = new AlphaMaskEffect { Source = hero, AlphaMask = m })
             ds.DrawImage(masked);

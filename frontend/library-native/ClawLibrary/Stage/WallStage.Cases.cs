@@ -625,7 +625,7 @@ public sealed partial class WallStage
         var g = CsSpotItem();
         if (g == null) return;
         _csSpot = g.Id;
-        if (_cs?.Page is { Style: HomeStyle.Row } bgp) { RwBgFollow(bgp); RiFollow(bgp); AnFollow(bgp); }   // 背景选「游戏封面」时跟着焦点换；片名台跟着换
+        if (_cs?.Page is { Style: HomeStyle.Row } bgp) { RwBgFollow(bgp); RiFollow(bgp); }   // 背景选「游戏封面」时跟着焦点换；片名台跟着换
         _ccGameId = g.Id;
         _ccGameArt = g.Art is { } k && k.Has('p') ? k.File('p') : null;
     }
@@ -1743,6 +1743,7 @@ public sealed partial class WallStage
         if (_rm != null || _rs != null || _rq != null || SpOpenNow || LsOpenNow) return true;   // 菜单 / 二级页开着：点到后面的卡片不算
         if (_csInsert != null) { if (_csInsert.Done) { } return true; }
         var (x, y) = CsLocal(sx, sy);
+        if (p.Style == HomeStyle.Row && p.Tab == 0 && RiAchClick(p, x, y)) return true;
         if (p.Style == HomeStyle.Row && CgClick(p, x, y)) return true;
         if (_csSearchOpen && y >= CatTop) { CsCloseSearch(); return true; }
         if (p.Style != HomeStyle.Row && y < CatTop)

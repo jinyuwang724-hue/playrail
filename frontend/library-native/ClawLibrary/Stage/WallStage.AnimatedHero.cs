@@ -1,0 +1,176 @@
+// 首页「游戏封面」背景的动态横幅（12-02 jinyu：动态封面做到游戏背景里）：
+//   背景照旧是 RwDrawCoverBg 那套（横幅放大到屏高 90 %、下面模糊 + 色场），只是最上面那层清晰横幅换成会动的：
+//   转好的 mp4（Data/AnimatedCovers.cs）用 MediaPlayer 帧服务器播，画进一张和横幅同位置、同大小的面，
+//   用和静态清晰层一样的竖向渐隐（70 % → 97 % 横幅高）做遮罩。静音循环；看不到（不在首页、窗口后台、进游戏、
+//   控制中心 / 二级页开着）就暂停；「降低动态效果」打开时不用。没有动图的游戏还是静态横幅。
+using System.Numerics;
+using ClawLibrary.Data;
+using ClawLibrary.Engine;
+using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.UI.Composition;
+using Microsoft.UI.Composition;
+using Windows.Media.Core;
+using Windows.Media.Playback;
+using Colors = Microsoft.UI.Colors;
+
+namespace ClawLibrary.Stage;
+
+public sealed partial class WallStage
+{
+    private sealed class AhState
+    {
+        public required CsPage Page;
+        public required string Path;
+        public required MediaPlayer Player;
+        public required SpriteVisual Sprite;
+        public CanvasRenderTarget? Frame;
+        public CompositionDrawingSurface? Surf;
+        public bool Shown, Disposed;
+    }
+
+    private AhState? _ah;
+    private int _ahSeq;
+
+    /// <summary>背景要换（RwLoadWallpaper 开头）：不是同一个动图就淡掉旧的；这款还没转好就去取，取到了重画背景。</summary>
+    private void AhSync(CsPage page, RwBgSrc src)
+    {
+        if (_ah is { } cur && (cur.Path != src.Anim || cur.Page != page)) AhStop(fade: true);
+        if (!src.Cover || src.Anim != null || Reduced || _prefs.CocoonBg != 0) return;
+        if (page.Sel < 0 || page.Sel >= page.Items.Count) return;
+        var g = page.Items[page.Sel];
+        if (g.Platform is not ("steam" or "local" or "folder")) return;
+        string? sgdb = g.Platform == "steam" ? null : RwMetaOf(g).TryGetValue(LocalScrape.IdKey("sgdb"), out var sg) ? sg : null;
+        int seq = ++_ahSeq, sel = page.Sel;
+        _ = Task.Run(async () =>
+        {
+            string? mp4 = null;
+            try { mp4 = await AnimatedCovers.HeroAsync(g.Platform, g.Id, sgdb); }
+            catch (Exception ex) { Log.Warn($"animated hero {g.Id}: {ex.Message}"); }
+            if (mp4 == null) return;
+            _dq.TryEnqueue(() =>
+            {
+                // 转好时还停在这款上：重画背景（这次不画静态清晰层）并挂上动图
+                if (seq != _ahSeq || page.Sel != sel || _cs?.Page != page || page.Rw is not { Disposed: false } || page.Tab != 0) return;
+                RwLoadWallpaper(page, entry: false);
+            });
+        });
+    }
+
+    /// <summary>首页那一页：动图层插在壁纸上面、组件层下面，位置大小和静态横幅一样。</summary>
+    private void AhAttach(CsPage page, string path)
+    {
+        if (page.Rw is not { Disposed: false } rw || Reduced) return;
+        if (_ah is { Disposed: false } cur && cur.Path == path && cur.Page == page)
+        {
+            if (cur.Sprite.Parent == null) rw.Root.Children.InsertAbove(cur.Sprite, rw.Wall);
+            AhPause(false);
+            return;
+        }
+        AhStop(fade: true);
+        var surfBrush = G.C.CreateSurfaceBrush();
+        surfBrush.Stretch = CompositionStretch.Fill;
+        // 竖向渐隐：和静态清晰层的 RwFadeMask(70 % → 97 %) 一样的 smootherstep 曲线
+        var mask = G.C.CreateLinearGradientBrush();
+        mask.StartPoint = new Vector2(0, 0);
+        mask.EndPoint = new Vector2(0, 1);
+        foreach (var (pos, a) in new[] { (0f, 1f), (0.70f, 1f), (0.745f, 0.9f), (0.79f, 0.68f), (0.835f, 0.39f), (0.88f, 0.15f), (0.925f, 0.03f), (0.97f, 0f), (1f, 0f) })
+            mask.ColorStops.Add(G.C.CreateColorGradientStop(pos, Windows.UI.Color.FromArgb((byte)(a * 255), 255, 255, 255)));
+        var mb = G.C.CreateMaskBrush();
+        mb.Source = surfBrush;
+        mb.Mask = mask;
+        var sprite = G.Sprite(mb, relative: false);
+        sprite.Opacity = 0;
+        sprite.IsVisible = false;
+        var player = new MediaPlayer { IsLoopingEnabled = true, IsMuted = true, IsVideoFrameServerEnabled = true, AutoPlay = true };
+        player.CommandManager.IsEnabled = false;   // 不进系统媒体控制（音量浮窗里不出现）
+        var st = new AhState { Page = page, Path = path, Player = player, Sprite = sprite };
+        player.VideoFrameAvailable += (_, _) => AhFrame(st, surfBrush);
+        player.MediaFailed += (_, e) => Log.Warn($"animated hero play {path}: {e.ErrorMessage}");
+        player.Source = MediaSource.CreateFromUri(new Uri(path));
+        _ah = st;
+        rw.Root.Children.InsertAbove(sprite, rw.Wall);
+        Log.Info($"animated hero play {path}");
+    }
+
+    private void AhFrame(AhState st, CompositionSurfaceBrush brush)
+    {
+        if (st.Disposed) return;
+        try
+        {
+            uint vw = st.Player.PlaybackSession.NaturalVideoWidth, vh = st.Player.PlaybackSession.NaturalVideoHeight;
+            if (vw == 0 || vh == 0) return;
+            bool first = false;
+            lock (st)
+            {
+                if (st.Disposed) return;
+                if (st.Frame == null)
+                {
+                    st.Frame = new CanvasRenderTarget(G.Device, vw, vh, 96);
+                    st.Surf = G.Surface((int)vw, (int)vh);
+                    first = true;
+                }
+                st.Player.CopyFrameToVideoSurface(st.Frame);
+                using var ds = CanvasComposition.CreateDrawingSession(st.Surf!);
+                ds.Clear(Colors.Transparent);
+                ds.DrawImage(st.Frame);
+            }
+            if (first)
+                _dq.TryEnqueue(() =>
+                {
+                    if (st.Disposed) return;
+                    brush.Surface = st.Surf;
+                    // 和 RwDrawCoverBg 同一套几何：等比放大到屏高 90 %（至少铺满宽），左右居中
+                    float k = MathF.Max(CsW / vw, CsH * 0.9f / vh);
+                    float hw = vw * k, hh = vh * k;
+                    st.Sprite.Size = new Vector2(hw, hh);
+                    st.Sprite.Offset = new Vector3((CsW - hw) / 2, 0, 0);
+                    st.Sprite.IsVisible = true;
+                    st.Shown = true;
+                    if (Reduced) st.Sprite.Opacity = 1;
+                    else st.Sprite.StartAnimation("Opacity", CsS(1, 420, Bezier.EaseOut, 380));   // 等新背景淡完（360 ms）再浮出来
+                });
+        }
+        catch (Exception ex) { Log.Warn($"animated hero frame: {ex.Message}"); }
+    }
+
+    /// <summary>看不到就停（RwTick 每秒一次 + 打开菜单 / 二级页时）。</summary>
+    private void AhPause(bool pause)
+    {
+        if (_ah is not { Disposed: false } st) return;
+        try
+        {
+            if (pause) { if (st.Player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing) st.Player.Pause(); }
+            else if (st.Sprite.Parent != null && st.Player.PlaybackSession.PlaybackState != MediaPlaybackState.Playing) st.Player.Play();
+        }
+        catch { }
+    }
+
+    private void AhStop(bool fade)
+    {
+        if (_ah is not { } st) return;
+        _ah = null;
+        void Release()
+        {
+            lock (st)
+            {
+                st.Disposed = true;
+                try
+                {
+                    st.Player.Pause();
+                    st.Player.Dispose();
+                    (st.Sprite.Parent as ContainerVisual)?.Children.Remove(st.Sprite);
+                    st.Sprite.Dispose();
+                    st.Surf?.Dispose();
+                    st.Frame?.Dispose();
+                }
+                catch (ObjectDisposedException) { }
+            }
+        }
+        if (fade && st.Shown && !Reduced)
+        {
+            try { st.Sprite.StartAnimation("Opacity", CsS(0, 300, Bezier.EaseOut)); } catch (ObjectDisposedException) { }
+            After(340, Release);
+        }
+        else Release();
+    }
+}

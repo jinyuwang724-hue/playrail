@@ -141,7 +141,7 @@ public sealed partial class WallStage
         if (page.Rw is not { } rw || rw.Disposed) return;
         rw.Disposed = true;
         rw.Tick?.Stop();
-        if (_an?.Page == page) AnStop(fade: false);
+        if (_ah?.Page == page) AhStop(fade: false);
         RiDispose(page);
         CgDispose(page);
         // 壁纸像素是共用缓存（_rwSharp / _rwSoft / _rwWallSurf），不在这里释放
@@ -157,7 +157,7 @@ public sealed partial class WallStage
         if (page.Rw is not { } rw || rw.Disposed || rw.StatusBusy) return;
         if (_cs == null || (_cs.Page != page && !_cs.Leaving.Contains(page))) { rw.Tick?.Stop(); return; }
         RwVideoPause(!(_windowActive && !_ccOpen && page.Tab == 0 && _cs.Page == page));   // 视频背景：看不到就停
-        AnResume();   // 焦点卡的动态封面：看得见了接着播
+        AhPause(!(_windowActive && !_ccOpen && page.Tab == 0 && _cs.Page == page && _rs == null));   // 动态横幅同样
         rw.StatusBusy = true;
         _ = Task.Run(() =>
         {
@@ -251,6 +251,7 @@ public sealed partial class WallStage
         string key = RwBgKey(src);
         int gen = ++_rwBgGen;
         if (!src.Video) RwVideoClose();
+        AhSync(page, src);   // 动态横幅：换了游戏就淡掉旧的，没转好的去下载 / 转码
         if (key == _rwWallKey && _rwWall.ContainsKey(0))
         {
             _dq.TryEnqueue(() =>
@@ -261,6 +262,7 @@ public sealed partial class WallStage
                     if (!_rwWall.ContainsKey(mode)) RwDeriveDim();
                     RwApplyWall(page, entry, mode);
                     if (src.Video && mode == 0 && _rwVideo is { } v) RwVideoAttach(page, v);
+                    if (src.Anim != null && mode == 0) AhAttach(page, src.Anim);
                 }
                 catch (Exception ex) { Log.Error("row wallpaper", ex); CsBgReady(page, entry); }
             });
@@ -309,7 +311,7 @@ public sealed partial class WallStage
                         ds.Clear(Gfx.Rgba(0x1b, 0x1b, 0x22));
                         if (bmp != null)
                         {
-                            if (src.Cover) RwDrawCoverBg(ds, bmp, pw, ph);
+                            if (src.Cover) RwDrawCoverBg(ds, bmp, pw, ph, sharp: src.Anim == null);
                             else
                             {
                                 double cover = Math.Max(pw / bmp.Bounds.Width, ph / bmp.Bounds.Height);
@@ -329,6 +331,7 @@ public sealed partial class WallStage
                     if (!_rwWall.ContainsKey(mode)) RwDeriveDim();
                     RwApplyWall(page, entry, mode);
                     if (video != null && mode == 0 && !video.Disposed) RwVideoAttach(page, video);
+                    if (src.Anim != null && mode == 0) AhAttach(page, src.Anim);
                 }
                 catch (Exception ex) { Log.Error("row wallpaper paint", ex); CsBgReady(page, entry); }
             });

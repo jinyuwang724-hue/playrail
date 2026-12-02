@@ -1,9 +1,16 @@
-// 动态竖封面（12-02 jinyu：有动态封面就用动态的，没有用静态）。来源依次：
-//   1. 用户自己在 Steam 里设的自定义封面（userdata\…\config\grid\<appid>p.webp / .gif）本身就是动图；
-//   2. SteamGridDB 公开接口里这款游戏的动态竖封面（600×900，非 NSFW / 恶搞 / 闪烁警告），取收藏数最多的那张。
-// 下到 CacheDir\anim\，查过没有的记一个 .none（7 天后再查）。只认 2:3 的图：首页卡片是 2:3，不裁不拉。
+// 动态横幅背景（12-02 jinyu：动态封面做到游戏背景里，不是卡片封面；有就用，没有就用静态）。来源依次：
+//   1. 用户自己在 Steam 里设的自定义横幅（userdata\…\config\grid\<appid>_hero.webp / .gif）本身是动图；
+//   2. SteamGridDB 公开接口里这款游戏的动态横幅（1920×620 / 3840×1240，和 Steam 横幅同比例；非 NSFW / 恶搞 / 闪烁警告），取收藏最多的。
+// 动图（webp 动辄几十 MB、几百帧）下好后转一次 H.264 mp4（系统转码器，硬件编码），以后播 mp4：硬件解码，几乎不占 CPU 和内存。
+// 文件在 CacheDir\anim\；查过没有的记 .none（7 天后再查）。
+using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text;
 using System.Text.Json.Nodes;
+using Windows.Graphics.Imaging;
+using Windows.Media.Core;
+using Windows.Media.MediaProperties;
+using Windows.Media.Transcoding;
+using Windows.Storage.Streams;
 
 namespace ClawLibrary.Data;
 
@@ -11,33 +18,32 @@ public static class AnimatedCovers
 {
     private static readonly HttpClient Http = MakeHttp();
     private static readonly HttpClient NoRedirect = MakeHttp(redirect: false);
-    private static readonly SemaphoreSlim Gate = new(2);
+    private static readonly SemaphoreSlim Gate = new(1);
     private static readonly Dictionary<string, Task<string?>> Pending = new();
 
     private static HttpClient MakeHttp(bool redirect = true)
     {
-        var h = new HttpClient(new HttpClientHandler { AllowAutoRedirect = redirect }) { Timeout = TimeSpan.FromSeconds(40) };
+        var h = new HttpClient(new HttpClientHandler { AllowAutoRedirect = redirect }) { Timeout = TimeSpan.FromSeconds(90) };
         h.DefaultRequestHeaders.UserAgent.ParseAdd("Playrail/1.0 (+https://github.com/jinyuwang724-hue/playrail)");
         return h;
     }
 
     private static string Dir => Path.Combine(App.CacheDir, "anim");
-    private static string KeyOf(string platform, string id) => platform + "_" + string.Concat(id.Select(c => char.IsLetterOrDigit(c) ? c : '_'));
+    private static string KeyOf(string? platform, string id) => (platform ?? "") + "_" + string.Concat(id.Select(c => char.IsLetterOrDigit(c) ? c : '_'));
 
-    /// <summary>已经在本机的动态封面（不联网）；没有返回 null。</summary>
-    public static string? Cached(string? platform, string id)
+    /// <summary>已经转好的动态横幅 mp4（不联网、不转码）；没有返回 null。</summary>
+    public static string? HeroCached(string? platform, string id)
     {
-        if (platform == "steam" && UserGrid(id) is { } own) return own;
-        var f = Path.Combine(Dir, KeyOf(platform ?? "", id) + ".webp");
+        var f = Path.Combine(Dir, KeyOf(platform, id) + ".hero.mp4");
         return File.Exists(f) && new FileInfo(f).Length > 0 ? f : null;
     }
 
-    /// <summary>找这款游戏的动态封面（需要时联网下载）。sgdbId：本地游戏识别时存下的 SteamGridDB 编号。</summary>
-    public static Task<string?> GetAsync(string? platform, string id, string? sgdbId)
+    /// <summary>找这款游戏的动态横幅（需要时下载 + 转码）。sgdbId：本地游戏识别时存下的 SteamGridDB 编号。</summary>
+    public static Task<string?> HeroAsync(string? platform, string id, string? sgdbId)
     {
-        if (Cached(platform, id) is { } hit) return Task.FromResult<string?>(hit);
+        if (HeroCached(platform, id) is { } hit) return Task.FromResult<string?>(hit);
         if (platform != "steam" && string.IsNullOrEmpty(sgdbId)) return Task.FromResult<string?>(null);
-        string key = KeyOf(platform ?? "", id);
+        string key = KeyOf(platform, id);
         lock (Pending)
         {
             if (Pending.TryGetValue(key, out var t)) return t;
@@ -51,31 +57,42 @@ public static class AnimatedCovers
     private static async Task<string?> FetchAsync(string? platform, string id, string? sgdbId, string key)
     {
         Directory.CreateDirectory(Dir);
-        var none = Path.Combine(Dir, key + ".none");
-        if (File.Exists(none) && DateTime.UtcNow - File.GetLastWriteTimeUtc(none) < TimeSpan.FromDays(7)) return null;
-        await Gate.WaitAsync();
+        var none = Path.Combine(Dir, key + ".hero.none");
+        var mp4 = Path.Combine(Dir, key + ".hero.mp4");
+        var own = platform == "steam" ? UserHero(id) : null;
+        if (own == null && File.Exists(none) && DateTime.UtcNow - File.GetLastWriteTimeUtc(none) < TimeSpan.FromDays(7)) return null;
+        await Gate.WaitAsync();   // 一次只转一个
         try
         {
-            if (string.IsNullOrEmpty(sgdbId) && platform == "steam") sgdbId = await SgdbIdForSteam(id);
-            if (string.IsNullOrEmpty(sgdbId)) { Touch(none); return null; }
-            var url = await PickAnimatedGrid(sgdbId);
-            if (url == null) { Touch(none); return null; }
-            var file = Path.Combine(Dir, key + ".webp");
-            var tmp = file + ".part";
-            using (var resp = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead))
+            if (HeroCached(platform, id) is { } done) return done;
+            string? src = own;
+            if (src == null)
             {
-                if (!resp.IsSuccessStatusCode) return null;
-                await using var src = await resp.Content.ReadAsStreamAsync();
-                await using var dst = File.Create(tmp);
-                await src.CopyToAsync(dst);
+                if (string.IsNullOrEmpty(sgdbId) && platform == "steam") sgdbId = await SgdbIdForSteam(id);
+                var url = string.IsNullOrEmpty(sgdbId) ? null : await PickAnimatedHero(sgdbId);
+                if (url == null) { Touch(none); return null; }
+                src = Path.Combine(Dir, key + ".hero.webp");
+                var part = src + ".part";
+                using (var resp = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead))
+                {
+                    if (!resp.IsSuccessStatusCode) return null;
+                    await using var s = await resp.Content.ReadAsStreamAsync();
+                    await using var d = File.Create(part);
+                    await s.CopyToAsync(d);
+                }
+                File.Move(part, src, overwrite: true);
+                Log.Info($"animated hero {key}: {url} ({new FileInfo(src).Length / 1024} KB)");
             }
-            File.Move(tmp, file, overwrite: true);
-            Log.Info($"animated cover {key}: {url} ({new FileInfo(file).Length / 1024} KB)");
-            return file;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            if (!await TranscodeAsync(src, mp4)) { Touch(none); return null; }
+            Log.Info($"animated hero {key}: mp4 {new FileInfo(mp4).Length / 1024} KB in {sw.ElapsedMilliseconds} ms");
+            if (src != own) try { File.Delete(src); } catch { }
+            return mp4;
         }
         catch (Exception ex)
         {
-            Log.Warn($"animated cover {key}: {ex.Message}");
+            Log.Warn($"animated hero {key}: {ex.Message}");
+            try { File.Delete(mp4); } catch { }
             return null;
         }
         finally { Gate.Release(); }
@@ -91,18 +108,17 @@ public static class AnimatedCovers
     {
         if (!uint.TryParse(appid, out _)) return null;
         using var resp = await NoRedirect.GetAsync($"https://www.steamgriddb.com/steam/{appid}");
-        var loc = resp.Headers.Location?.ToString() ?? "";
-        var m = System.Text.RegularExpressions.Regex.Match(loc, @"/game/(\d+)");
+        var m = System.Text.RegularExpressions.Regex.Match(resp.Headers.Location?.ToString() ?? "", @"/game/(\d+)");
         return m.Success ? m.Groups[1].Value : null;
     }
 
-    private static async Task<string?> PickAnimatedGrid(string sgdbId)
+    private static async Task<string?> PickAnimatedHero(string sgdbId)
     {
         if (!int.TryParse(sgdbId, out int gid)) return null;
         var body = new JsonObject
         {
-            ["asset_type"] = "grid", ["game_id"] = new JsonArray(gid), ["page"] = 0, ["limit"] = 48,
-            ["static"] = false, ["dimensions"] = new JsonArray("600x900"),
+            ["asset_type"] = "hero", ["game_id"] = new JsonArray(gid), ["page"] = 0, ["limit"] = 48,
+            ["static"] = false, ["dimensions"] = new JsonArray("1920x620", "3840x1240"),
         };
         using var req = new HttpRequestMessage(HttpMethod.Post, "https://www.steamgriddb.com/api/public/search/assets")
         {
@@ -115,14 +131,14 @@ public static class AnimatedCovers
         static int I(JsonNode? n) => n is JsonValue v && v.TryGetValue<int>(out var i) ? i : 0;
         var best = (root?["data"]?["assets"] as JsonArray ?? new JsonArray())
             .Where(a => a != null && B(a["is_animated"]) && !B(a["nsfw"]) && !B(a["humor"]) && !B(a["epilepsy"]) && !B(a["is_deleted"])
-                && I(a["width"]) * 3 == I(a["height"]) * 2 && (string?)a["mime"] == "image/webp")
+                && (string?)a["mime"] == "image/webp" && I(a["height"]) > 0 && Math.Abs(I(a["width"]) / (double)I(a["height"]) - 3.097) < 0.08)
             .OrderByDescending(a => I(a!["hearts"]) + I(a!["upvotes"]) - I(a!["downvotes"]))
             .FirstOrDefault();
         return best?["url"]?.GetValue<string>();
     }
 
-    /// <summary>用户在 Steam 里给这款游戏设的自定义竖封面，是 webp / gif 动图才算。</summary>
-    private static string? UserGrid(string appid)
+    /// <summary>用户在 Steam 里给这款游戏设的自定义横幅，是 webp / gif 动图才算。</summary>
+    private static string? UserHero(string appid)
     {
         try
         {
@@ -131,7 +147,7 @@ public static class AnimatedCovers
             if (user == null) return null;
             foreach (var ext in new[] { ".webp", ".gif" })
             {
-                var f = Path.Combine(user, "config", "grid", appid + "p" + ext);
+                var f = Path.Combine(user, "config", "grid", appid + "_hero" + ext);
                 if (File.Exists(f) && IsAnimated(f)) return f;
             }
         }
@@ -139,23 +155,101 @@ public static class AnimatedCovers
         return null;
     }
 
-    private static readonly Dictionary<string, (DateTime Stamp, bool Anim)> AnimCheck = new();
-
-    /// <summary>看文件头：webp 有 ANIM 块、gif 有第二帧（图像描述符出现两次）。</summary>
+    /// <summary>看文件头：webp 的 VP8X 带动画位、gif 不止一帧。</summary>
     private static bool IsAnimated(string f)
     {
-        var stamp = File.GetLastWriteTimeUtc(f);
-        lock (AnimCheck) if (AnimCheck.TryGetValue(f, out var c) && c.Stamp == stamp) return c.Anim;
-        bool anim = false;
         try
         {
-            var head = new byte[64];
-            using (var s = File.OpenRead(f)) s.ReadExactly(head, 0, Math.Min(64, (int)s.Length));
-            if (Encoding.ASCII.GetString(head, 0, 4) == "RIFF") anim = Encoding.ASCII.GetString(head).Contains("ANIM") || (head[20] & 0x02) != 0;
-            else if (Encoding.ASCII.GetString(head, 0, 3) == "GIF") anim = File.ReadAllBytes(f).Count(b => b == 0x2C) > 1 && new FileInfo(f).Length > 2048;
+            var head = new byte[32];
+            using (var s = File.OpenRead(f)) s.ReadExactly(head, 0, (int)Math.Min(32, s.Length));
+            if (Encoding.ASCII.GetString(head, 0, 4) == "RIFF") return Encoding.ASCII.GetString(head, 12, 4) == "VP8X" && (head[20] & 0x02) != 0;
+            if (Encoding.ASCII.GetString(head, 0, 3) == "GIF")
+            {
+                using var st = File.OpenRead(f).AsRandomAccessStream();
+                return BitmapDecoder.CreateAsync(st).AsTask().GetAwaiter().GetResult().FrameCount > 1;
+            }
         }
         catch { }
-        lock (AnimCheck) AnimCheck[f] = (stamp, anim);
-        return anim;
+        return false;
+    }
+
+    /// <summary>
+    /// 动图 → H.264 mp4：WIC 逐帧解（增量帧它自己合成成整帧），喂给 MediaStreamSource，系统转码器编码。
+    /// 宽高取偶数、最宽 1920；时间戳按每帧自己的时长。
+    /// </summary>
+    private static async Task<bool> TranscodeAsync(string src, string dst)
+    {
+        using var input = File.OpenRead(src).AsRandomAccessStream();
+        var dec = await BitmapDecoder.CreateAsync(input);
+        int n = (int)dec.FrameCount;
+        if (n < 2) return false;
+        double k = Math.Min(1, 1920.0 / dec.PixelWidth);
+        uint w = (uint)(dec.PixelWidth * k) & ~1u, h = (uint)(dec.PixelHeight * k) & ~1u;
+        var tf = new BitmapTransform { ScaledWidth = w, ScaledHeight = h, InterpolationMode = BitmapInterpolationMode.Fant };
+        int frameBytes = (int)(w * h * 4);
+
+        var props = VideoEncodingProperties.CreateUncompressed(MediaEncodingSubtypes.Bgra8, w, h);
+        var mss = new MediaStreamSource(new VideoStreamDescriptor(props)) { BufferTime = TimeSpan.Zero };
+        int index = 0;
+        TimeSpan ts = TimeSpan.Zero;
+        mss.SampleRequested += (_, e) =>
+        {
+            var deferral = e.Request.GetDeferral();
+            try
+            {
+                if (index >= n) { e.Request.Sample = null; return; }
+                var frame = dec.GetFrameAsync((uint)index).AsTask().GetAwaiter().GetResult();
+                int ms = FrameMs(frame);
+                using var sb = frame.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, tf, ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage)
+                    .AsTask().GetAwaiter().GetResult();
+                var buf = new Windows.Storage.Streams.Buffer((uint)frameBytes) { Length = (uint)frameBytes };
+                sb.CopyToBuffer(buf);
+                var sample = MediaStreamSample.CreateFromBuffer(buf, ts);
+                sample.Duration = TimeSpan.FromMilliseconds(ms);
+                sample.KeyFrame = true;
+                e.Request.Sample = sample;
+                ts += sample.Duration;
+                index++;
+            }
+            catch (Exception ex) { Log.Warn($"animated hero frame {index}: {ex.Message}"); e.Request.Sample = null; }
+            finally { deferral.Complete(); }
+        };
+
+        var profile = MediaEncodingProfile.CreateMp4(VideoEncodingQuality.HD1080p);
+        profile.Audio = null;
+        profile.Video.Width = w;
+        profile.Video.Height = h;
+        profile.Video.Bitrate = 8_000_000;
+        profile.Video.FrameRate.Numerator = 30;
+        profile.Video.FrameRate.Denominator = 1;
+        var part = dst + ".part";
+        bool ok;
+        using (var output = File.Create(part).AsRandomAccessStream())
+        {
+            var transcoder = new MediaTranscoder { HardwareAccelerationEnabled = true, AlwaysReencode = true };
+            var prep = await transcoder.PrepareMediaStreamSourceTranscodeAsync(mss, output, profile);
+            if (!prep.CanTranscode) { Log.Warn($"animated hero transcode: {prep.FailureReason}"); ok = false; }
+            else { await prep.TranscodeAsync(); ok = index >= n; }
+        }
+        if (!ok) { try { File.Delete(part); } catch { } return false; }
+        File.Move(part, dst, overwrite: true);
+        return true;
+    }
+
+    private static int FrameMs(BitmapFrame frame)
+    {
+        try
+        {
+            var p = frame.BitmapProperties.GetPropertiesAsync(new[] { "/ANMF/FrameDuration" }).AsTask().GetAwaiter().GetResult();
+            if (p.TryGetValue("/ANMF/FrameDuration", out var v) && Convert.ToInt32(v.Value) is > 0 and var ms) return Math.Max(16, ms);
+        }
+        catch { }
+        try
+        {
+            var p = frame.BitmapProperties.GetPropertiesAsync(new[] { "/grctlext/Delay" }).AsTask().GetAwaiter().GetResult();
+            if (p.TryGetValue("/grctlext/Delay", out var v) && Convert.ToInt32(v.Value) is > 0 and var cs) return Math.Max(20, cs * 10);
+        }
+        catch { }
+        return 50;
     }
 }
