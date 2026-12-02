@@ -292,6 +292,7 @@ public sealed partial class WallStage
         var recent = ri.AchRecent;
         float w = RiAchW, h = RiAchPanelH(recent.Count), x = RiAchR - w, y = RiBottom - h;
         float R = rw.Raster > 0 ? rw.Raster : CsRaster;
+        LgOn = RwGlass;
         var (ink, _) = CgPillInk(rw, x, y, w, h, R);
         var sub = Color.FromArgb(150, ink.R, ink.G, ink.B);
         RwPanel(rw, ref ri.AchSurf, ri.Ach, (x, y, w, h, 36f, 0), R, ds =>

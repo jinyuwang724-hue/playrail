@@ -717,6 +717,8 @@ public sealed partial class WallStage
             case UiTheme.Cocoon:
             {
                 _stRows.Add(StToggle("暗色模式", _prefs.CocoonDark, SetCocoonDark, false));
+                // 12-02 jinyu：首页面板材质，液态玻璃照 AndroidLiquidGlass 控制中心款（WallStage.LiquidGlass.cs）
+                _stRows.Add(StPick("面板", new[] { "磨砂", "液态玻璃" }, _prefs.CocoonGlass, i => { SaveUi(_prefs with { CocoonGlass = i }); RefreshCocoonThemeVisuals(); Repaint(); }, 1));
                 // 11-28 jinyu：首页背景三选一；桌面壁纸兼容 Wallpaper Engine（视频壁纸直接播），自定义可以是图片或视频
                 _stRows.Add(StPick("背景", new[] { "游戏封面", "桌面壁纸", "自定义" }, _prefs.CocoonBg, i =>
                 {

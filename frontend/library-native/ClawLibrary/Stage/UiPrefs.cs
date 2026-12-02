@@ -48,6 +48,8 @@ public sealed record UiPrefs
     public int CocoonHarmony { get; init; } = 1;
     /// <summary>Cocoon 暗色模式（深灰，不是纯黑）。</summary>
     public bool CocoonDark { get; init; }
+    /// <summary>首页面板材质（12-02 jinyu）：0 = Cocoon 磨砂，1 = 液态玻璃（照 AndroidLiquidGlass 控制中心款）。</summary>
+    public int CocoonGlass { get; init; } = 1;
     /// <summary>Cocoon 首页背景：0 = 游戏封面（焦点游戏的横幅大图），1 = 桌面壁纸（装了 Wallpaper Engine 就用它当前的壁纸），2 = 自定义（图片或视频）。</summary>
     public int CocoonBg { get; init; } = 1;
     /// <summary>单行首页最多放几款（0 = 不限）；Steam / 本地页的排序（0 最近游玩、1 名称、2 游玩时长）和筛选（0 全部、1 已安装、2 玩过、3 没玩过）。</summary>
@@ -144,6 +146,7 @@ public sealed record UiPrefs
                     "gridSort" when int.TryParse(v, out var gs) => p with { GridSort = Math.Clamp(gs, 0, 2) },
                     "gridFilter" when int.TryParse(v, out var gf) => p with { GridFilter = Math.Clamp(gf, 0, 3) },
                     "cocoonDark" when bool.TryParse(v, out var b) => p with { CocoonDark = b },
+                    "cocoonGlass" when int.TryParse(v, out var i) => p with { CocoonGlass = Math.Clamp(i, 0, 1) },
                     "cocoonHarmony" when int.TryParse(v, out var i) => p with { CocoonHarmony = Math.Clamp(i, 0, 3) },
                     "sounds" when bool.TryParse(v, out var b) => p with { Sounds = b },
                     "soundVolume" when int.TryParse(v, out var i) => p with { SoundVolume = Math.Clamp(i, 0, 100) },
@@ -188,7 +191,7 @@ public sealed record UiPrefs
                 $"tabOrder={string.Join(',', TabOrder)}", $"tabsHidden={string.Join(',', TabsHidden)}", $"showHidden={ShowHiddenGames}",
                 $"sourceSteam={SourceSteam}", $"steamInstalledOnly={SteamInstalledOnly}", $"sourceShortcuts={SourceShortcuts}", $"afterLaunch={AfterLaunch}", $"nowPlaying={NowPlaying}",
                 $"sourceXbox={SourceXbox}", $"preloadSteam={PreloadSteam}", $"backgroundRun={BackgroundRun}",
-                $"accent={Accent}", $"cocoonTheme={CocoonTheme}", $"cocoonStart={CocoonCustomStart}", $"cocoonEnd={CocoonCustomEnd}", $"cocoonHarmony={CocoonHarmony}", $"cocoonDark={CocoonDark}", $"cocoonBg={CocoonBg}", $"cocoonBgPath={CocoonBgPath}", $"homeMax={HomeMax}", $"gridSort={GridSort}", $"gridFilter={GridFilter}", $"sounds={Sounds}", $"soundVolume={SoundVolume}", $"folders={string.Join('|', Folders)}", $"fseSteam={FseSteam}", $"navHaptics={NavHaptics}", $"libraryCover={LibraryCover}", $"shotsStyle={ShotsStyle}",
+                $"accent={Accent}", $"cocoonTheme={CocoonTheme}", $"cocoonStart={CocoonCustomStart}", $"cocoonEnd={CocoonCustomEnd}", $"cocoonHarmony={CocoonHarmony}", $"cocoonDark={CocoonDark}", $"cocoonGlass={CocoonGlass}", $"cocoonBg={CocoonBg}", $"cocoonBgPath={CocoonBgPath}", $"homeMax={HomeMax}", $"gridSort={GridSort}", $"gridFilter={GridFilter}", $"sounds={Sounds}", $"soundVolume={SoundVolume}", $"folders={string.Join('|', Folders)}", $"fseSteam={FseSteam}", $"navHaptics={NavHaptics}", $"libraryCover={LibraryCover}", $"shotsStyle={ShotsStyle}",
                 $"soundTheme={SoundTheme}", $"musicEnabled={MusicEnabled}", $"musicVolume={MusicVolume}", $"musicTrack={MusicTrack}", $"musicLoop={MusicLoop}",
                 $"lightsOn={LightsOn}", $"posterTint={PosterTint}", $"posterTintCustom={PosterTintCustom}", $"posterTintColor={PosterTintColor}", $"posterTintIntensity={PosterTintIntensity}", $"oobe={Oobe}", $"lang={Lang}", $"homeStyle={Home}", $"insertSound={InsertSound}",
             });

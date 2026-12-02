@@ -145,6 +145,8 @@ public sealed partial class WallStage
         if (_ah?.Page == page) AhStop(fade: false);
         LiveFrostDropUnder(rw.Root);
         LiveFrostDropUnder(page.Content);
+        GlassDropUnder(rw.Root);
+        GlassDropUnder(page.Content);
         RiDispose(page);
         CgDispose(page);
         // 壁纸像素是共用缓存（_rwSharp / _rwSoft / _rwWallSurf），不在这里释放
@@ -365,10 +367,16 @@ public sealed partial class WallStage
         float clockW = RwClockWidth(dev, clock, ampm);
         float dx = MathF.Round(clockW - RwClockW0);
         var panelR = (X: 1496 - dx, Y: 23f, W: 386 + dx, H: 112f, R: 36f, Kind: 0);
+        LgOn = RwGlass;
+        // 液态玻璃几乎全透明：字色按面板背后的亮度选（AndroidLiquidGlass 规则），磨砂时 LgInkOverride = null 走原来的
+        LgInkOverride = LgOn ? LgInk(rw, RwPanelL.X, RwPanelL.Y, RwPanelL.W, RwPanelL.H, R).Ink : null;
         RwPanel(rw, ref rw.LSurf, rw.PanelL, RwPanelL, R, ds => RwDrawLeft(ds, rw));
+        LgInkOverride = LgOn ? LgInk(rw, panelR.X, panelR.Y, panelR.W, panelR.H, R).Ink : null;
         // 只按时钟文字正后方的磨砂像素算对比度（整块面板求均值会在左亮右暗/中灰壁纸上误判成深字）
         Color? ink = !CocoonPalette.Dark && RwClockNeedsLightInk(rw, 1680 - dx, 54, clockW + 12, 46, R) ? Color.FromArgb(255, 0xF6, 0xF7, 0xFA) : null;
+        if (LgOn) ink = LgInkOverride;
         RwPanel(rw, ref rw.RSurf, rw.PanelR, panelR, R, ds => RwDrawRight(ds, rw, -dx, clock, ampm, ink));
+        LgInkOverride = null;
         CgPaint(page);   // 排序 / 筛选胶囊是同一种磨砂，壁纸换了跟着重取
         RiRepaintAch(page);   // 右侧成就面板也是这种磨砂
     }
@@ -431,7 +439,8 @@ public sealed partial class WallStage
         Vector2 hs = new(p.W / 2, p.H / 2), c = new(p.X + hs.X, p.Y + hs.Y);
         float rad = p.R;
         bool dark = CocoonPalette.Dark;
-        bool live = RwLive(rw);   // 在播动态横幅：面板里面留空，下面垫实时磨砂（WallStage.LiveFrost.cs），这里只画边光和投影
+        bool glass = RwGlass;   // 液态玻璃（WallStage.LiquidGlass.cs）：这里只画高光，玻璃本体垫在下面
+        bool live = RwLive(rw) && !glass;   // 在播动态横幅：面板里面留空，下面垫实时磨砂（WallStage.LiveFrost.cs），这里只画边光和投影
         static float Sd(Vector2 q, Vector2 hh, float r) { var a = Vector2.Abs(q) - (hh - new Vector2(r)); return Vector2.Max(a, Vector2.Zero).Length() - r + MathF.Min(MathF.Max(a.X, a.Y), 0); }
         static float Sst(float e0, float e1, float x) { float t = Math.Clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); }
         for (int j = 0; j < h; j++)
@@ -495,6 +504,11 @@ public sealed partial class WallStage
                     a = cover + (1 - cover) * shadeA;
                 }
             }
+            if (glass)
+            {
+                float hl = best < 0.5f / R + 0.5f ? LgHighlight(pt - c, hs, rad, MathF.Max(-best, 0), R) * Math.Clamp(0.5f - best * R, 0, 1) : 0;
+                r = g = b = a = hl;   // 预乘白，没有投影
+            }
             outPx[k] = (byte)Math.Clamp(b * 255 + 0.5f, 0, 255);
             outPx[k + 1] = (byte)Math.Clamp(g * 255 + 0.5f, 0, 255);
             outPx[k + 2] = (byte)Math.Clamp(r * 255 + 0.5f, 0, 255);
@@ -514,11 +528,12 @@ public sealed partial class WallStage
         sprite.Size = new Vector2(w / R, h / R);
         sprite.Offset = new Vector3(x0 / R, y0 / R, 0);
         LiveFrostSync(sprite, live, p, R, rw);
+        GlassSync(sprite, p, R, rw);
     }
 
     private static readonly Color RwWhite = Color.FromArgb(255, 0xfa, 0xfa, 0xfa);
     /// <summary>首页顶栏的字和图标墨色：浅色磨砂上深灰，暗色磨砂上近白。</summary>
-    private static Color RwInk => CocoonPalette.Dark ? Color.FromArgb(255, 0xEE, 0xEF, 0xF3) : Color.FromArgb(255, 0x21, 0x21, 0x21);
+    private static Color RwInk => LgInkOverride ?? (CocoonPalette.Dark ? Color.FromArgb(255, 0xEE, 0xEF, 0xF3) : Color.FromArgb(255, 0x21, 0x21, 0x21));
 
     /// <summary>LB / RB：上圆下方的小墓碑（33×38，上圆角 16.5、下圆角 7），深灰半透明底 + 浅灰粗体字。</summary>
     private static void RwShoulder(CanvasDrawingSession ds, float x, float y, float w, float h, string label)

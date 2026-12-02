@@ -127,6 +127,7 @@ public sealed partial class WallStage
                     ds.Clear(Colors.Transparent);
                     ds.DrawImage(st.Frame);
                 }
+                GlassVideoFrame(st);   // 液态玻璃的动图层跟着这一帧折射
                 // 播了半秒左右（片头常是淡入黑场，不取第一帧）：把这一帧烤进背景底图，磨砂面板跟着动图取色
                 if (++st.Frames == 15) AhBake(st);
             }

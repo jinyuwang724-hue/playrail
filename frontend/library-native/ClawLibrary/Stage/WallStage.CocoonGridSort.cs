@@ -162,6 +162,7 @@ public sealed partial class WallStage
     /// <summary>按背景磨砂像素的真实相对亮度决定胶囊内图标与文字用深墨还是白字。</summary>
     private static (Color Ink, bool Shadow) CgPillInk(RwChrome rw, float x, float y, float w, float h, float R)
     {
+        if (LgOn) return LgInk(rw, x, y, w, h, R);
         if (CocoonPalette.Dark) return (Color.FromArgb(255, 0xF6, 0xF7, 0xFA), false);
         if (rw.Live) return (LiveInkLight, false);
         if (rw.Soft == null) return (Color.FromArgb(255, 0xF6, 0xF7, 0xFA), true);
@@ -196,8 +197,9 @@ public sealed partial class WallStage
     private void CgPaintFrostedPill(RwChrome rw, ref CompositionDrawingSurface? surf, SpriteVisual sprite, float x, float w, Action<CanvasDrawingSession, Color, bool> drawContent)
     {
         float R = rw.Raster > 0 ? rw.Raster : CsRaster;
+        LgOn = RwGlass;
         var (ink, shadow) = CgPillInk(rw, x, CgY, w, CgH, R);
-        Color rim = CocoonPalette.Dark || shadow ? Color.FromArgb(44, 255, 255, 255) : Color.FromArgb(72, 255, 255, 255);
+        Color rim = LgOn ? Colors.Transparent : CocoonPalette.Dark || shadow ? Color.FromArgb(44, 255, 255, 255) : Color.FromArgb(72, 255, 255, 255);
 
         if (rw.Sharp != null && rw.Soft != null)
         {
