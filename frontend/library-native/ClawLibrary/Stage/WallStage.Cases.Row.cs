@@ -141,6 +141,7 @@ public sealed partial class WallStage
         if (page.Rw is not { } rw || rw.Disposed) return;
         rw.Disposed = true;
         rw.Tick?.Stop();
+        if (_an?.Page == page) AnStop(fade: false);
         RiDispose(page);
         CgDispose(page);
         // 壁纸像素是共用缓存（_rwSharp / _rwSoft / _rwWallSurf），不在这里释放
@@ -156,6 +157,7 @@ public sealed partial class WallStage
         if (page.Rw is not { } rw || rw.Disposed || rw.StatusBusy) return;
         if (_cs == null || (_cs.Page != page && !_cs.Leaving.Contains(page))) { rw.Tick?.Stop(); return; }
         RwVideoPause(!(_windowActive && !_ccOpen && page.Tab == 0 && _cs.Page == page));   // 视频背景：看不到就停
+        AnResume();   // 焦点卡的动态封面：看得见了接着播
         rw.StatusBusy = true;
         _ = Task.Run(() =>
         {
