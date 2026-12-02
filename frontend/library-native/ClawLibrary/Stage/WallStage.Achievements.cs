@@ -34,6 +34,21 @@ public sealed partial class WallStage
     private const float AcListX = 586, AcListW = 1210, AcListY = 200, AcRowH = 124, AcSep = 4, AcListBottom = 1100;
     private static int AcVisible => (int)((AcListBottom - AcListY + AcSep) / (AcRowH + AcSep));
 
+    /// <summary>
+    /// 成就从哪读：Steam / Xbox 游戏就是它自己；本地加的游戏（比如自己装的汉化版）在 Steam 库里有同名游戏的，
+    /// 用那款 Steam 游戏的成就（12-02：首页第一款是本地版 LimeLight Lemonade Jam，Steam 上也有）。
+    /// </summary>
+    private (string? Platform, string Id) AchSrc(LibraryItem g)
+    {
+        if (g.Platform is "steam" or "xbox") return (g.Platform, g.Id);
+        string key = AchTitleKey(g.Title);
+        if (key.Length == 0) return (g.Platform, g.Id);
+        var hit = _lib.Games.FirstOrDefault(s => s.Kind == ItemKind.Game && s.Platform == "steam" && AchTitleKey(s.Title) == key);
+        return hit != null ? ("steam", hit.Id) : (g.Platform, g.Id);
+    }
+
+    private static string AchTitleKey(string? t) => t == null ? "" : new string(t.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+
     private RsPage AcPage(LibraryItem g)
     {
         var a = new AcState();
@@ -55,7 +70,7 @@ public sealed partial class WallStage
 
     private async Task AcLoad(AcState a, LibraryItem g)
     {
-        try { a.Set = await Achievements.LoadAsync(g.Platform, g.Id); }
+        try { var (sp, sid) = AchSrc(g); a.Set = await Achievements.LoadAsync(sp, sid); }
         catch (Exception ex) { Log.Warn($"achievements {g.Id}: {ex.Message}"); }
         a.Busy = false;
         RsPaintSoon();

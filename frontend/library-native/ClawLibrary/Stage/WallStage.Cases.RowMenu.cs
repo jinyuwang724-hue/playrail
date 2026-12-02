@@ -121,7 +121,7 @@ public sealed partial class WallStage
         RwBackdropFx(p, true, Reduced ? 1 : 230);
         SpriteVisual Sp() => G.Sprite(G.C.CreateSurfaceBrush(), relative: false);
         var rm = new RmState { Root = root, Scrim = scrim, Card = Sp(), Cover = Sp(), Title = Sp(), Glow = Sp(), Line = Sp(), Rim = Sp(), Item = g, Page = p };
-        if (Achievements.Available(g.Platform, g.Id)) { rm.Acts = RmAchActs; _ = RmLoadAch(rm); }
+        if (AchSrc(g) is var (sp, sid) && Achievements.Available(sp, sid)) { rm.Acts = RmAchActs; _ = RmLoadAch(rm); }
         _rm = rm;
         root.Children.InsertAtTop(scrim);
         foreach (var v in new Visual[] { rm.Title, rm.Card }) root.Children.InsertAtTop(v);
@@ -633,7 +633,7 @@ public sealed partial class WallStage
     /// <summary>成就行行尾的「已解锁 / 总数」：后台读，读完重画白卡（菜单已关就算了）。</summary>
     private async Task RmLoadAch(RmState rm)
     {
-        var set = await Achievements.SummaryAsync(rm.Item.Platform, rm.Item.Id);
+        var (sp, sid) = AchSrc(rm.Item); var set = await Achievements.SummaryAsync(sp, sid);
         if (set == null || _rm != rm || rm.Closing) return;
         rm.AchText = $"{set.Unlocked} / {set.Total}";
         RmPaintCard(rm);

@@ -184,8 +184,8 @@ public sealed partial class WallStage
     private async Task RiShow(CsPage page, RiState ri, LibraryItem? g, int seq)
     {
         AchievementSet? ach = null;
-        if (g != null && Achievements.Available(g.Platform, g.Id))
-            try { ach = await Achievements.SummaryAsync(g.Platform, g.Id); } catch { }
+        if (g != null && AchSrc(g) is var (sp, sid) && Achievements.Available(sp, sid))
+            try { ach = await Achievements.SummaryAsync(sp, sid); } catch { }
         if (ri.Seq != seq) return;
         string key = g == null ? "" : $"{g.Id}|{g.Title}|{g.LastPlayedDays}|{g.PlaytimeH}|{ach?.Unlocked}/{ach?.Total}";
         if (key == ri.Key) return;
