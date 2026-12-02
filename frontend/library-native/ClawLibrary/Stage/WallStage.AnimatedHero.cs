@@ -26,6 +26,7 @@ public sealed partial class WallStage
         public CanvasRenderTarget? Frame;
         public CompositionDrawingSurface? Surf;
         public int Pending, Frames;
+        public Vector2 VSize;
         public bool Shown, Disposed;
     }
 
@@ -117,6 +118,7 @@ public sealed partial class WallStage
                 {
                     st.Frame = new CanvasRenderTarget(G.Device, vw, vh, 96);
                     st.Surf = G.Surface((int)vw, (int)vh);
+                    st.VSize = new Vector2(vw, vh);
                     first = true;
                 }
                 st.Player.CopyFrameToVideoSurface(st.Frame);
@@ -138,6 +140,7 @@ public sealed partial class WallStage
                 st.Sprite.Offset = new Vector3((CsW - hw) / 2, 0, 0);
                 st.Sprite.IsVisible = true;
                 st.Shown = true;
+                if (st.Page.Rw is { Disposed: false }) RwPaintPanels(st.Page);   // 面板换成实时磨砂
                 if (Reduced) st.Sprite.Opacity = 1;
                 else st.Sprite.StartAnimation("Opacity", CsS(1, 420, Bezier.EaseOut, 380));   // 等新背景淡完（360 ms）再浮出来
             }
@@ -216,6 +219,8 @@ public sealed partial class WallStage
                 }
                 catch (ObjectDisposedException) { }
             }
+            // 动图停了：面板换回烤好的静态磨砂
+            try { if (st.Shown && st.Page.Rw is { Disposed: false }) RwPaintPanels(st.Page); } catch (Exception ex) { Log.Warn($"animated hero panels: {ex.Message}"); }
         }
         if (fade && st.Shown && !Reduced)
         {

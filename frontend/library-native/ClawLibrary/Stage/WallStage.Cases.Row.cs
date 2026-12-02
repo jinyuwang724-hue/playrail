@@ -142,6 +142,8 @@ public sealed partial class WallStage
         rw.Disposed = true;
         rw.Tick?.Stop();
         if (_ah?.Page == page) AhStop(fade: false);
+        LiveFrostDropUnder(rw.Root);
+        LiveFrostDropUnder(page.Content);
         RiDispose(page);
         CgDispose(page);
         // 壁纸像素是共用缓存（_rwSharp / _rwSoft / _rwWallSurf），不在这里释放
@@ -427,6 +429,7 @@ public sealed partial class WallStage
         Vector2 hs = new(p.W / 2, p.H / 2), c = new(p.X + hs.X, p.Y + hs.Y);
         float rad = p.R;
         bool dark = CocoonPalette.Dark;
+        bool live = RwLive(rw);   // 在播动态横幅：面板里面留空，下面垫实时磨砂（WallStage.LiveFrost.cs），这里只画边光和投影
         static float Sd(Vector2 q, Vector2 hh, float r) { var a = Vector2.Abs(q) - (hh - new Vector2(r)); return Vector2.Max(a, Vector2.Zero).Length() - r + MathF.Min(MathF.Max(a.X, a.Y), 0); }
         static float Sst(float e0, float e1, float x) { float t = Math.Clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); }
         for (int j = 0; j < h; j++)
@@ -445,7 +448,7 @@ public sealed partial class WallStage
                 m *= 1 - 0.03f * MathF.Exp(-MathF.Max(best, 0) * 1.2f);
                 shadeA = 1 - m;
             }
-            float r = 0, g = 0, b = 0, a = shadeA;
+            float r = 0, g = 0, b = 0, a = shadeA, hi = 0;
             if (best < 0.5f / R + 0.5f)
             {
                 float cover = Math.Clamp(0.5f - best * R, 0, 1);
@@ -475,6 +478,7 @@ public sealed partial class WallStage
                     float amp = 0.24f * up + 0.14f * side + 0.13f * down, wid = MathF.Max(12 * up + 5 * side + 3 * down, 0.5f);
                     add += amp * MathF.Pow(Math.Clamp(1 - depth / wid, 0, 1), 1.35f);
                     if (dark) add *= 0.62f;   // 暗玻璃的边光收一点，只留一道细亮边
+                    hi = add;
                     gr += add; gg += add; gb += add;
                 }
                 else
@@ -482,8 +486,12 @@ public sealed partial class WallStage
                     if (dark) { gr += (0.14f - gr) * 0.6f; gg += (0.145f - gg) * 0.6f; gb += (0.17f - gb) * 0.6f; }
                     else { gr += (0.43f - gr) * 0.2f; gg += (0.43f - gg) * 0.2f; gb += (0.49f - gb) * 0.2f; }
                 }
-                r = gr * cover; g = gg * cover; b = gb * cover;
-                a = cover + (1 - cover) * shadeA;
+                if (live) { r = g = b = hi * cover; a = hi * cover + (1 - cover) * shadeA; }
+                else
+                {
+                    r = gr * cover; g = gg * cover; b = gb * cover;
+                    a = cover + (1 - cover) * shadeA;
+                }
             }
             outPx[k] = (byte)Math.Clamp(b * 255 + 0.5f, 0, 255);
             outPx[k + 1] = (byte)Math.Clamp(g * 255 + 0.5f, 0, 255);
@@ -503,6 +511,7 @@ public sealed partial class WallStage
         ((CompositionSurfaceBrush)sprite.Brush).Surface = surf;
         sprite.Size = new Vector2(w / R, h / R);
         sprite.Offset = new Vector3(x0 / R, y0 / R, 0);
+        LiveFrostSync(sprite, live, p, R);
     }
 
     private static readonly Color RwWhite = Color.FromArgb(255, 0xfa, 0xfa, 0xfa);
