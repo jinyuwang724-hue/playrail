@@ -373,6 +373,8 @@ public sealed partial class WallStage
         float dx = MathF.Round(clockW - RwClockW0);
         var panelR = (X: 1496 - dx, Y: 23f, W: 386 + dx, H: 112f, R: 36f, Kind: 0);
         LgOn = RwGlass;
+        _lgDx = dx;
+        if (LgOn) LgDecidePage(rw, page);   // 12-03：整页玻璃统一一种字色（LgInk 先看它）
         // 液态玻璃几乎全透明：字色按面板背后的亮度选（AndroidLiquidGlass 规则），磨砂时 LgInkOverride = null 走原来的
         LgInkOverride = LgOn ? LgInk(rw, RwPanelL.X, RwPanelL.Y, RwPanelL.W, RwPanelL.H, R).Ink : null;
         RwPanel(rw, ref rw.LSurf, rw.PanelL, RwPanelL, R, ds => RwDrawLeft(ds, rw));

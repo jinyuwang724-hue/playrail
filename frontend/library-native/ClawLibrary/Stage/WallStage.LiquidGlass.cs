@@ -210,7 +210,13 @@ public sealed partial class WallStage
         using var rgb = new ArithmeticCompositeEffect { Source1 = rg, Source2 = cB, MultiplyAmount = 0, Source1Amount = 1, Source2Amount = 1, Offset = 0, ClampOutput = true };
         using var cm = new ColorMatrixEffect { Source = rgb, ColorMatrix = LgColor(lum, chroma), ClampOutput = true };
         using var geo = CanvasGeometry.CreateRoundedRectangle(ds, 0, 0, p.W * R, p.H * R, p.R * R, p.R * R);
-        using (ds.CreateLayer(1f, geo)) ds.DrawImage(cm);
+        using (ds.CreateLayer(1f, geo))
+        {
+            ds.DrawImage(cm);
+            // 整页统一字色：跟字色对不上的面板盖一层白 / 黑，补到够对比
+            if (ReferenceEquals(LgPageRw, g.Rw) && LgTintFor(lum, LgPageDark) is var a && a > 0.01f)
+                ds.FillRectangle(0, 0, p.W * R, p.H * R, LgPageDark ? Color.FromArgb((byte)(a * 255), 255, 255, 255) : Color.FromArgb((byte)(a * 255), 0, 0, 0));
+        }
     }
 
     private void LgRenderWall(GlassLayer g)
@@ -344,6 +350,60 @@ public sealed partial class WallStage
         }
     }
 
+
+    // 12-03 jinyu「某个 UI 是黑字、另一个是白字，不统一」：整页的玻璃面板统一用一种字色（深 / 浅），
+    // 背景跟这个字色对不上的面板，由玻璃自己压暗或提亮到够对比（苹果的做法：内容色统一，材质跟着背景调）。
+    // 选哪种字色：按「为了够对比，各面板要盖多厚的白 / 黑」× 面积加起来，取盖得少的那种（带回差，动图播放中不来回跳）。
+    private static RwChrome? LgPageRw;
+    private static bool LgPageDark;
+    private float _lgDx;
+    private const float LgInkDarkMin = 0.6f, LgInkLightMax = 0.4f, LgTintMax = 0.75f;
+
+    /// <summary>玻璃调色后大致的亮度（LgColor 的亮度 / 对比 / 压黑）。</summary>
+    private static float LgOutLum(float L)
+    {
+        var (br, ct, _) = LgAdapt(L);
+        return Math.Clamp((ct * (L - 0.5f) + 0.5f + br) * (1 - LgDim), 0, 1);
+    }
+
+    /// <summary>这块玻璃要配 深字（dark）/ 浅字 时，需要盖多少白 / 黑（0–1）才够对比。</summary>
+    private static float LgTintFor(float L, bool dark)
+    {
+        float o = LgOutLum(L);
+        float a = dark ? (o < LgInkDarkMin ? (LgInkDarkMin - o) / (1 - o) : 0) : (o > LgInkLightMax ? 1 - LgInkLightMax / o : 0);
+        return Math.Min(a, LgTintMax);
+    }
+
+    /// <summary>重新定整页字色；变了返回 true（调用方重画面板）。</summary>
+    private bool LgDecidePage(RwChrome rw, CsPage page)
+    {
+        if (!RwGlass || rw.Sharp == null) return false;
+        float R = rw.Raster > 0 ? rw.Raster : CsRaster, dx = _lgDx;
+        var rects = new List<(float X, float Y, float W, float H)>
+        {
+            (RwPanelL.X, RwPanelL.Y, RwPanelL.W, RwPanelL.H), (1496 - dx, 23, 386 + dx, 112),
+            (CgSearchX, CgY, CgH, CgH), (CgSearchX + CgH + CgGap, CgY, CgH, CgH), (CgSearchX + 2 * (CgH + CgGap), CgY, CgH, CgH),
+            (RwPanelRRight - CgH, CgY, CgH, CgH), (RwPanelRRight - 2 * CgH - CgGap, CgY, CgH, CgH),
+        };
+        if (_ri.TryGetValue(page, out var ri) && ri.AchItem != null) { float h = RiAchPanelH(RiAchRows); rects.Add((RiAchR - RiAchW, RiBottom - h, RiAchW, h)); }
+        double cd = 0, cl = 0;
+        foreach (var r in rects)
+        {
+            float L = -1;
+            var key = LgKey(r.X, r.Y, r.W, r.H);
+            foreach (var g in _glass.Values)
+                if (ReferenceEquals(g.Rw, rw) && g.LumV >= 0 && LgKey(g.P.X, g.P.Y, g.P.W, g.P.H) == key) { L = g.LumV; break; }
+            if (L < 0) L = LgLum(rw, r.X, r.Y, r.W, r.H, R);
+            cd += r.W * r.H * LgTintFor(L, true);
+            cl += r.W * r.H * LgTintFor(L, false);
+        }
+        bool dark;
+        if (ReferenceEquals(LgPageRw, rw)) dark = LgPageDark ? !(cl < cd * 0.75 - 500) : cd < cl * 0.75 - 500;   // 回差：另一种明显省才换
+        else dark = cd <= cl;
+        bool changed = !ReferenceEquals(LgPageRw, rw) || dark != LgPageDark;
+        LgPageRw = rw; LgPageDark = dark;
+        return changed;
+    }
     /// <summary>换了背景：前一张动图的实时字色 / 亮度作废，面板按新背景的静态亮度重新选字色（新动图起播后再接着实时取）。</summary>
     private void GlassResetLive(RwChrome rw)
     {
@@ -353,21 +413,20 @@ public sealed partial class WallStage
             LgLiveInk.Remove(LgKey(g.P.X, g.P.Y, g.P.W, g.P.H));
             g.LumV = -1; g.ChromaV = -1;
         }
+        if (ReferenceEquals(LgPageRw, rw)) LgPageRw = null;   // 新背景重新定整页字色（不带回差）
     }
 
-    /// <summary>动图停了：藏起动图层；只有字色和静态底图该用的不一样时才重画面板。</summary>
+    /// <summary>动图停了：藏起动图层；整页字色按静态底图重新定，变了才重画面板。</summary>
     private void GlassGoStatic(RwChrome rw, CsPage page)
     {
-        bool repaint = false;
         foreach (var g in _glass.Values)
         {
             if (!ReferenceEquals(g.Rw, rw)) continue;
             g.Video.IsVisible = false;
             LgLiveInk.Remove(LgKey(g.P.X, g.P.Y, g.P.W, g.P.H));
-            if (g.LumV >= 0 && g.InkDark != g.Lum > 0.5f) repaint = true;
             g.LumV = -1; g.ChromaV = -1;
         }
-        if (repaint) RwPaintPanels(page);
+        if (LgDecidePage(rw, page)) RwPaintPanels(page);
     }
 
     /// <summary>动态横幅每来一帧（AhFrame，UI 线程）：把在显示的动图层重画一遍。</summary>
@@ -385,7 +444,7 @@ public sealed partial class WallStage
             _lgLumAt = now;
             try { lum = LgSampleVideo(ah); } catch (Exception ex) { Log.Warn($"liquid glass lum: {ex.Message}"); }
         }
-        bool flip = false;
+
         foreach (var g in _glass.Values)
         {
             if (!g.Video.IsVisible || g.Rw is not { Disposed: false } rw || !ReferenceEquals(ah.Page.Rw, rw)) continue;
@@ -402,15 +461,14 @@ public sealed partial class WallStage
                     bool dark = g.InkDark ? g.LumV > 0.44f : g.LumV > 0.56f;
                     var key = LgKey(g.P.X, g.P.Y, g.P.W, g.P.H);
                     LgLiveInk[key] = dark;
-                    if (dark != g.InkDark) flip = true;
                     g.InkDark = dark;
                 }
                 LgRenderVideo(g, ah);
             }
             catch (Exception ex) { Log.Warn($"liquid glass frame: {ex.Message}"); g.Video.IsVisible = false; }
         }
-        // 字色翻了：重画面板（图标、文字烤在面板图里）
-        if (flip && ah.Page.Rw is { Disposed: false }) RwPaintPanels(ah.Page);
+        // 整页字色按这一帧重新定；换了才重画面板（图标、文字烤在面板图里）
+        if (lum != null && ReferenceEquals(ah, _ah) && ah.Page.Rw is { Disposed: false } prw && LgDecidePage(prw, ah.Page)) RwPaintPanels(ah.Page);
     }
 
     /// <summary>把动图这一帧按 AhFrame 的几何缩到 96 × 60 画一遍，读回像素（BGRA）。</summary>
@@ -485,7 +543,7 @@ public sealed partial class WallStage
     /// 玻璃几乎全透明，固定一种字色在亮 / 暗背景上总有一边看不清。
     /// </summary>
     private static (Color Ink, bool Shadow) LgInk(RwChrome rw, float x, float y, float w, float h, float R)
-        => (LgLiveInk.TryGetValue(LgKey(x, y, w, h), out var live) ? live : LgLum(rw, x, y, w, h, R) > 0.5f)
+        => (ReferenceEquals(LgPageRw, rw) ? LgPageDark : LgLiveInk.TryGetValue(LgKey(x, y, w, h), out var live) ? live : LgLum(rw, x, y, w, h, R) > 0.5f)
             ? (Color.FromArgb(255, 0x1E, 0x1E, 0x24), false) : (Color.FromArgb(255, 0xF6, 0xF7, 0xFA), false);
 
     /// <summary>面板背后底图的平均亮度（sRGB 亮度权重，0–1）。</summary>
