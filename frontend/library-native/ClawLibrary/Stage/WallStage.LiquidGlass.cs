@@ -50,7 +50,18 @@ public sealed partial class WallStage
         public RwChrome? Rw;
         /// <summary>面板背后的平均亮度（0–1，sRGB 亮度权重），亮度自适应用。</summary>
         public float Lum = 0.5f;
+        /// <summary>动图层用的亮度：每隔几帧按动图画面重取，再平滑过去（AndroidLiquidGlass 是 1 秒动画）。</summary>
+        public float LumV = -1, LumVTarget = 0.5f;
+        /// <summary>字色现在是不是深色（带回差，避免在 0.5 附近来回跳）。</summary>
+        public bool InkDark;
     }
+
+    /// <summary>播动态横幅时每块玻璃按画面定的字色（键 = 面板矩形），LgInk 先看这里；不在播就清掉。</summary>
+    private static readonly Dictionary<(int, int, int, int), bool> LgLiveInk = new();
+    private static (int, int, int, int) LgKey(float x, float y, float w, float h) => ((int)MathF.Round(x), (int)MathF.Round(y), (int)MathF.Round(w), (int)MathF.Round(h));
+    private CanvasRenderTarget? _lgLumRt;
+    private long _lgLumAt, _lgFrameAt;
+    private const int LgLumDiv = 20;   // 取亮度用的缩小图：设计尺寸 / 20（96 × 60）
 
     private readonly Dictionary<SpriteVisual, GlassLayer> _glass = new();
 
@@ -171,7 +182,7 @@ public sealed partial class WallStage
     }
 
     /// <summary>把 src（已经换算到面板像素坐标）经过透镜和 vibrancy 画进面板大小的面，裁成圆角。</summary>
-    private void LgRender(GlassLayer g, ref CompositionDrawingSurface? surf, ICanvasImage src)
+    private void LgRender(GlassLayer g, ref CompositionDrawingSurface? surf, ICanvasImage src, float lum)
     {
         LgEnsureMap(g);
         var p = g.P; float R = g.Raster;
@@ -180,7 +191,7 @@ public sealed partial class WallStage
         using var ds = CanvasComposition.CreateDrawingSession(surf);
         ds.Clear(Colors.Transparent);
         // 模糊 2dp → 透镜（红 / 绿 / 蓝各取一次，色散）→ 拼回三通道 → vibrancy + 压黑
-        using var blur = new GaussianBlurEffect { Source = src, BlurAmount = LgAdapt(g.Lum).BlurDp * RwDp * R, BorderMode = EffectBorderMode.Hard, Optimization = EffectOptimization.Balanced };
+        using var blur = new GaussianBlurEffect { Source = src, BlurAmount = LgAdapt(lum).BlurDp * RwDp * R, BorderMode = EffectBorderMode.Hard, Optimization = EffectOptimization.Balanced };
         DisplacementMapEffect Disp(CanvasBitmap? m) => new() { Source = blur, Displacement = m, Amount = g.MapScale, XChannelSelect = EffectChannelSelect.Red, YChannelSelect = EffectChannelSelect.Green };
         static Matrix5x4 Only(int c) => new() { M11 = c == 0 ? 1 : 0, M22 = c == 1 ? 1 : 0, M33 = c == 2 ? 1 : 0, M44 = 1 };
         using var dR = Disp(g.MapR); using var dG = Disp(g.Map); using var dB = Disp(g.MapB);
@@ -189,7 +200,7 @@ public sealed partial class WallStage
         using var cB = new ColorMatrixEffect { Source = dB, ColorMatrix = Only(2), AlphaMode = CanvasAlphaMode.Straight };
         using var rg = new ArithmeticCompositeEffect { Source1 = cR, Source2 = cG, MultiplyAmount = 0, Source1Amount = 1, Source2Amount = 1, Offset = 0, ClampOutput = true };
         using var rgb = new ArithmeticCompositeEffect { Source1 = rg, Source2 = cB, MultiplyAmount = 0, Source1Amount = 1, Source2Amount = 1, Offset = 0, ClampOutput = true };
-        using var cm = new ColorMatrixEffect { Source = rgb, ColorMatrix = LgColor(g.Lum), ClampOutput = true };
+        using var cm = new ColorMatrixEffect { Source = rgb, ColorMatrix = LgColor(lum), ClampOutput = true };
         using var geo = CanvasGeometry.CreateRoundedRectangle(ds, 0, 0, p.W * R, p.H * R, p.R * R, p.R * R);
         using (ds.CreateLayer(1f, geo)) ds.DrawImage(cm);
     }
@@ -199,7 +210,7 @@ public sealed partial class WallStage
         if (g.Rw?.Sharp is not { } sharp) return;
         var p = g.P; float R = g.Raster;
         using var src = new Transform2DEffect { Source = sharp, TransformMatrix = Matrix3x2.CreateTranslation(-p.X * R, -p.Y * R) };
-        LgRender(g, ref g.WallSurf, src);
+        LgRender(g, ref g.WallSurf, src, g.Lum);
         g.WallBrush.Surface = g.WallSurf;
     }
 
@@ -214,7 +225,7 @@ public sealed partial class WallStage
             Source = ah.Frame,
             TransformMatrix = Matrix3x2.CreateScale(k * R) * Matrix3x2.CreateTranslation(((CsW - vw * k) / 2 - p.X) * R, -p.Y * R),
         };
-        LgRender(g, ref g.VideoSurf, src);
+        LgRender(g, ref g.VideoSurf, src, g.LumV >= 0 ? g.LumV : g.Lum);
         g.VideoBrush.Surface = g.VideoSurf;
     }
 
@@ -244,6 +255,8 @@ public sealed partial class WallStage
             g.Lum = LgLum(rw, p.X, p.Y, p.W, p.H, raster);
             LgRenderWall(g);
             bool live = RwLive(rw) && _ah is { Frame: not null };
+            if (!live) { g.LumV = -1; LgLiveInk.Remove(LgKey(p.X, p.Y, p.W, p.H)); }
+            else if (g.LumV < 0) { g.LumV = g.LumVTarget = g.Lum; g.InkDark = g.Lum > 0.5f; }
             if (live) LgRenderVideo(g, _ah!);
 
             var d = new Vector3(p.X, p.Y, 0) - panel.Offset;
@@ -275,12 +288,70 @@ public sealed partial class WallStage
     private void GlassVideoFrame(AhState ah)
     {
         if (_glass.Count == 0 || !RwGlass) return;
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        float dt = _lgFrameAt == 0 ? 0 : MathF.Min(0.1f, (float)((now - _lgFrameAt) / (double)System.Diagnostics.Stopwatch.Frequency));
+        _lgFrameAt = now;
+        // 大约每 0.15 秒按当前画面重取一次每块玻璃背后的亮度（缩成 96 × 60 一次读回来）
+        bool sample = (now - _lgLumAt) / (double)System.Diagnostics.Stopwatch.Frequency > 0.15;
+        byte[]? lum = null;
+        if (sample)
+        {
+            _lgLumAt = now;
+            try { lum = LgSampleVideo(ah); } catch (Exception ex) { Log.Warn($"liquid glass lum: {ex.Message}"); }
+        }
+        bool flip = false;
         foreach (var g in _glass.Values)
         {
             if (!g.Video.IsVisible || g.Rw is not { Disposed: false } rw || !ReferenceEquals(ah.Page.Rw, rw)) continue;
-            try { LgRenderVideo(g, ah); }
+            try
+            {
+                if (lum != null) g.LumVTarget = LgAvg(lum, g.P.X, g.P.Y, g.P.W, g.P.H) ?? g.Lum;
+                if (g.LumV < 0) g.LumV = g.LumVTarget;
+                g.LumV += (g.LumVTarget - g.LumV) * MathF.Min(1, dt / 0.33f);   // 约 1 秒平滑过去
+                // 字色带回差：过 0.56 换深字、低于 0.44 换浅字
+                bool dark = g.InkDark ? g.LumV > 0.44f : g.LumV > 0.56f;
+                var key = LgKey(g.P.X, g.P.Y, g.P.W, g.P.H);
+                LgLiveInk[key] = dark;
+                if (dark != g.InkDark) flip = true;
+                g.InkDark = dark;
+                LgRenderVideo(g, ah);
+            }
             catch (Exception ex) { Log.Warn($"liquid glass frame: {ex.Message}"); g.Video.IsVisible = false; }
         }
+        // 字色翻了：重画面板（图标、文字烤在面板图里）
+        if (flip && ah.Page.Rw is { Disposed: false }) RwPaintPanels(ah.Page);
+    }
+
+    /// <summary>把动图这一帧按 AhFrame 的几何缩到 96 × 60 画一遍，读回像素（BGRA）。</summary>
+    private byte[] LgSampleVideo(AhState ah)
+    {
+        int w = (int)(CsW / LgLumDiv), h = (int)(CsH / LgLumDiv);
+        _lgLumRt ??= new CanvasRenderTarget(G.Device, w, h, 96);
+        float vw = ah.VSize.X, vh = ah.VSize.Y;
+        float k = MathF.Max(CsW / vw, CsH * 0.9f / vh);
+        using (var ds = _lgLumRt.CreateDrawingSession())
+        {
+            ds.Clear(Colors.Transparent);
+            ds.DrawImage(ah.Frame, new Windows.Foundation.Rect((CsW - vw * k) / 2 / LgLumDiv, 0, vw * k / LgLumDiv, vh * k / LgLumDiv), ah.Frame!.Bounds, 1, CanvasImageInterpolation.Linear);
+        }
+        return _lgLumRt.GetPixelBytes();
+    }
+
+    /// <summary>缩小图里一个设计矩形的平均亮度（只算有画面的像素；没有就返回 null）。</summary>
+    private float? LgAvg(byte[] px, float x, float y, float w, float h)
+    {
+        int W = (int)(CsW / LgLumDiv), H = (int)(CsH / LgLumDiv);
+        int x0 = Math.Clamp((int)(x / LgLumDiv), 0, W - 1), x1 = Math.Clamp((int)MathF.Ceiling((x + w) / LgLumDiv), x0 + 1, W);
+        int y0 = Math.Clamp((int)(y / LgLumDiv), 0, H - 1), y1 = Math.Clamp((int)MathF.Ceiling((y + h) / LgLumDiv), y0 + 1, H);
+        double sum = 0; int n = 0;
+        for (int j = y0; j < y1; j++)
+        for (int i = x0; i < x1; i++)
+        {
+            int k = (j * W + i) * 4;
+            if (px[k + 3] < 200) continue;
+            sum += (0.2126 * px[k + 2] + 0.7152 * px[k + 1] + 0.0722 * px[k]) / 255; n++;
+        }
+        return n > 0 ? (float)(sum / n) : null;
     }
 
     /// <summary>页面拆掉时把垫在下面的玻璃层一起拆。</summary>
@@ -305,7 +376,8 @@ public sealed partial class WallStage
     /// 玻璃几乎全透明，固定一种字色在亮 / 暗背景上总有一边看不清。
     /// </summary>
     private static (Color Ink, bool Shadow) LgInk(RwChrome rw, float x, float y, float w, float h, float R)
-        => LgLum(rw, x, y, w, h, R) > 0.5f ? (Color.FromArgb(255, 0x1E, 0x1E, 0x24), false) : (Color.FromArgb(255, 0xF6, 0xF7, 0xFA), false);
+        => (LgLiveInk.TryGetValue(LgKey(x, y, w, h), out var live) ? live : LgLum(rw, x, y, w, h, R) > 0.5f)
+            ? (Color.FromArgb(255, 0x1E, 0x1E, 0x24), false) : (Color.FromArgb(255, 0xF6, 0xF7, 0xFA), false);
 
     /// <summary>面板背后底图的平均亮度（sRGB 亮度权重，0–1）。</summary>
     private static float LgLum(RwChrome rw, float x, float y, float w, float h, float R)
