@@ -219,7 +219,8 @@ public sealed partial class WallStage
                 catch (Exception ex) { Log.Warn($"ident logo {g.Id}: {ex.Message}"); }
             }
             // 12-03 jinyu：光台取横幅背景的颜色（横幅下部，和底部色场同一段），整体更和谐；没有横幅才退回封面
-            if (RwHeroArt(g) is { } hero)
+            var heroAnim = Reduced ? null : AnimatedCovers.HeroCached(g.Platform, g.Id);
+            if (((heroAnim != null ? AnimatedCovers.PosterCached(heroAnim) : null) ?? RwHeroArt(g)) is { } hero)
             {
                 try { using var hb = await CanvasBitmap.LoadAsync(G.Device, hero); colors = RiCoverColors(hb, bottom: 0.4); }
                 catch (Exception ex) { Log.Warn($"ident hero colors {g.Id}: {ex.Message}"); }

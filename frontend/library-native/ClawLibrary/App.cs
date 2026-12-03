@@ -45,6 +45,7 @@ public sealed partial class App : Application, Microsoft.UI.Xaml.Markup.IXamlMet
             if (!Packaged && Program.Args.FirstOrDefault(a => a.StartsWith("--cache-dir=")) is { } cacheArg)
                 CacheDir = Path.GetFullPath(cacheArg["--cache-dir=".Length..]);
             Log.Init(Path.Combine(CacheDir, "logs"));
+            ClawLibrary.Data.AnimatedCovers.EnsurePosters();   // 动态横幅首帧图补齐（后台，启动后几秒）
             // 打包版不能带命令行参数：测试脚本把一次性的参数写在缓存目录的 args.txt 里（读完即删）
             var argsFile = Path.Combine(CacheDir, "args.txt");
             if (File.Exists(argsFile))

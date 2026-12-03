@@ -38,6 +38,77 @@ public static class AnimatedCovers
         return File.Exists(f) && new FileInfo(f).Length > 0 ? f : null;
     }
 
+    // ---------------- 首帧图（12-03 jinyu：有动态横幅时静态横幅一下都不要出现） ----------------
+    // 每个 mp4 旁边存一张 PosterAt 那一帧的 jpg：首页背景底图直接用它（和动图同尺寸、同画面），
+    // 动图也从这一帧开始播，所以底图和动图第一帧完全一样，看不出「先静态再切动态」。
+
+    /// <summary>首帧图取在第几秒：片头常是黑场淡入，取 0.5 秒处（太短的片子取 0）。动图也从这里开始播。</summary>
+    public static TimeSpan PosterAt(TimeSpan duration) => duration > TimeSpan.FromSeconds(2) ? TimeSpan.FromSeconds(0.5) : TimeSpan.Zero;
+
+    private static string PosterOf(string mp4) => mp4[..^".mp4".Length] + ".jpg";
+
+    /// <summary>已经存好的首帧图；没有返回 null。</summary>
+    public static string? PosterCached(string mp4)
+    {
+        var p = PosterOf(mp4);
+        return File.Exists(p) && new FileInfo(p).Length > 0 ? p : null;
+    }
+
+    private static readonly Dictionary<string, Task<string?>> PosterPending = new();
+
+    /// <summary>取出首帧图（没有就从 mp4 里截一张，原尺寸）。</summary>
+    public static Task<string?> PosterAsync(string mp4)
+    {
+        if (PosterCached(mp4) is { } hit) return Task.FromResult<string?>(hit);
+        lock (PosterPending)
+        {
+            if (PosterPending.TryGetValue(mp4, out var t)) return t;
+            t = Task.Run(() => MakePosterAsync(mp4));
+            PosterPending[mp4] = t;
+            t.ContinueWith(_ => { lock (PosterPending) PosterPending.Remove(mp4); });
+            return t;
+        }
+    }
+
+    private static async Task<string?> MakePosterAsync(string mp4)
+    {
+        var dst = PosterOf(mp4);
+        try
+        {
+            var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(mp4);
+            var clip = await Windows.Media.Editing.MediaClip.CreateFromFileAsync(file);
+            var comp = new Windows.Media.Editing.MediaComposition();
+            comp.Clips.Add(clip);
+            var at = PosterAt(clip.OriginalDuration);
+            var props = clip.GetVideoEncodingProperties();
+            using var img = await comp.GetThumbnailAsync(at, (int)props.Width, (int)props.Height, Windows.Media.Editing.VideoFramePrecision.NearestFrame);
+            var part = dst + ".part";
+            await using (var d = File.Create(part))
+            await using (var s = img.AsStreamForRead())
+                await s.CopyToAsync(d);
+            File.Move(part, dst, overwrite: true);
+            Log.Info($"animated hero poster {Path.GetFileName(dst)} {props.Width}x{props.Height} @ {at.TotalSeconds:0.0}s");
+            return dst;
+        }
+        catch (Exception ex) { Log.Warn($"animated hero poster {mp4}: {ex.Message}"); return null; }
+    }
+
+    /// <summary>启动时把已经转好、还没首帧图的都补上（一次一个，后台）。</summary>
+    public static void EnsurePosters()
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(6000);   // 让开启动那几秒
+                if (!Directory.Exists(Dir)) return;
+                foreach (var mp4 in Directory.EnumerateFiles(Dir, "*.hero.mp4"))
+                    if (PosterCached(mp4) == null) await PosterAsync(mp4);
+            }
+            catch (Exception ex) { Log.Warn($"animated hero posters: {ex.Message}"); }
+        });
+    }
+
     /// <summary>找这款游戏的动态横幅（需要时下载 + 转码）。sgdbId：本地游戏识别时存下的 SteamGridDB 编号。</summary>
     public static Task<string?> HeroAsync(string? platform, string id, string? sgdbId)
     {
@@ -87,6 +158,7 @@ public static class AnimatedCovers
             if (!await TranscodeAsync(src, mp4)) { Touch(none); return null; }
             Log.Info($"animated hero {key}: mp4 {new FileInfo(mp4).Length / 1024} KB in {sw.ElapsedMilliseconds} ms");
             if (src != own) try { File.Delete(src); } catch { }
+            await MakePosterAsync(mp4);   // 首帧图一起做好：首页第一次换上动图时底图就是这一帧
             return mp4;
         }
         catch (Exception ex)

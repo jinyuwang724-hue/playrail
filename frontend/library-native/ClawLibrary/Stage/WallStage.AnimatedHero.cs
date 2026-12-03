@@ -28,6 +28,8 @@ public sealed partial class WallStage
         public int Pending, Frames;
         public Vector2 VSize;
         public bool Shown, Disposed;
+        /// <summary>底图就是动图的首帧图：动图直接显示（不淡入），从同一帧开始播。</summary>
+        public bool PosterUnder, Seeked;
     }
 
     private AhState? _ah;
@@ -59,7 +61,7 @@ public sealed partial class WallStage
     }
 
     /// <summary>首页那一页：动图层插在壁纸上面、组件层下面，位置大小和静态横幅一样。</summary>
-    private void AhAttach(CsPage page, string path)
+    private void AhAttach(CsPage page, string path, bool posterUnder = false)
     {
         if (page.Rw is not { Disposed: false } rw || Reduced) return;
         if (_ah is { Disposed: false } cur && cur.Path == path && cur.Page == page)
@@ -83,9 +85,21 @@ public sealed partial class WallStage
         var sprite = G.Sprite(mb, relative: false);
         sprite.Opacity = 0;
         sprite.IsVisible = false;
-        var player = new MediaPlayer { IsLoopingEnabled = true, IsMuted = true, IsVideoFrameServerEnabled = true, AutoPlay = true };
+        var player = new MediaPlayer { IsLoopingEnabled = true, IsMuted = true, IsVideoFrameServerEnabled = true, AutoPlay = false };
         player.CommandManager.IsEnabled = false;   // 不进系统媒体控制（音量浮窗里不出现）
-        var st = new AhState { Page = page, Path = path, Player = player, Sprite = sprite };
+        var st = new AhState { Page = page, Path = path, Player = player, Sprite = sprite, PosterUnder = posterUnder };
+        // 从首帧图那一帧开始播（底图就是这一帧，接得上）
+        player.MediaOpened += (mp, _) =>
+        {
+            try
+            {
+                var at = AnimatedCovers.PosterAt(mp.PlaybackSession.NaturalDuration);
+                if (at > TimeSpan.Zero) mp.PlaybackSession.Position = at;
+                st.Seeked = true;
+                if (!st.Disposed) mp.Play();
+            }
+            catch { }
+        };
         player.VideoFrameAvailable += (_, _) => AhScheduleFrame(st, surfBrush);
         player.MediaFailed += (_, e) => Log.Warn($"animated hero play {path}: {e.ErrorMessage}");
         player.Source = MediaSource.CreateFromUri(new Uri(path));
@@ -110,6 +124,7 @@ public sealed partial class WallStage
         {
             uint vw = st.Player.PlaybackSession.NaturalVideoWidth, vh = st.Player.PlaybackSession.NaturalVideoHeight;
             if (vw == 0 || vh == 0) return;
+            if (st.PosterUnder && !st.Seeked) return;   // 还没跳到首帧图那一帧：这帧和底图对不上，不显示
             bool first = false;
             lock (st)
             {
@@ -143,8 +158,8 @@ public sealed partial class WallStage
                 st.Shown = true;
                 // 面板换成实时：液态玻璃只挂上动图层（不重画面板，重画面板要整块算像素，会顿一下）；磨砂照旧重画
                 if (st.Page.Rw is { Disposed: false } prw) { if (RwGlass) GlassGoLive(prw, st); else RwPaintPanels(st.Page); }
-                // 底图里已经有同位置的静态横幅，动图直接在上面淡入，不用等背景淡完
-                if (Reduced) st.Sprite.Opacity = 1;
+                // 底图是首帧图：画面一样，直接显示；底图是静态横幅（首帧图还没截好）才淡入
+                if (Reduced || st.PosterUnder) st.Sprite.Opacity = 1;
                 else st.Sprite.StartAnimation("Opacity", CsS(1, 280, Bezier.EaseOut));
             }
         }

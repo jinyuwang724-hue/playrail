@@ -18,7 +18,7 @@ namespace ClawLibrary.Stage;
 public sealed partial class WallStage
 {
     /// <summary>Anim：游戏封面背景时这款游戏已经转好的动态横幅（有就不画静态的清晰横幅层，由动图那层盖上）。</summary>
-    private readonly record struct RwBgSrc(string? Path, bool Video, bool Cover, string? Anim = null);
+    private readonly record struct RwBgSrc(string? Path, bool Video, bool Cover, string? Anim = null, bool Poster = false);
 
     private readonly Dictionary<string, string?> _rwHero = new();
 
@@ -29,7 +29,15 @@ public sealed partial class WallStage
         {
             case 0:
                 if (page.Sel >= 0 && page.Sel < page.Items.Count && RwHeroArt(page.Items[page.Sel]) is { } hero)
-                    return new RwBgSrc(hero, false, true, Reduced ? null : AnimatedCovers.HeroCached(page.Items[page.Sel].Platform, page.Items[page.Sel].Id));
+                {
+                    var g = page.Items[page.Sel];
+                    var anim = Reduced ? null : AnimatedCovers.HeroCached(g.Platform, g.Id);
+                    if (anim == null) return new RwBgSrc(hero, false, true);
+                    // 12-03 jinyu：有动态横幅就不让静态横幅出现——底图直接用动图那一帧（首帧图），动图从同一帧开始播
+                    if (AnimatedCovers.PosterCached(anim) is { } poster) return new RwBgSrc(poster, false, true, anim, Poster: true);
+                    _ = AnimatedCovers.PosterAsync(anim);   // 还没截好：这次先用静态横幅，下次就有了
+                    return new RwBgSrc(hero, false, true, anim);
+                }
                 break;
             case 2:
                 if (_prefs.CocoonBgPath is { Length: > 0 } cp && File.Exists(cp)) return new RwBgSrc(cp, WallpaperEngineSource.IsVideo(cp), false);

@@ -267,7 +267,7 @@ public sealed partial class WallStage
                     if (!_rwWall.ContainsKey(mode)) RwDeriveDim();
                     RwApplyWall(page, entry, mode);
                     if (src.Video && mode == 0 && _rwVideo is { } v) RwVideoAttach(page, v);
-                    if (src.Anim != null && mode == 0) AhAttach(page, src.Anim);
+                    if (src.Anim != null && mode == 0) AhAttach(page, src.Anim, src.Poster);
                 }
                 catch (Exception ex) { Log.Error("row wallpaper", ex); CsBgReady(page, entry); }
             });
@@ -337,7 +337,7 @@ public sealed partial class WallStage
                     if (!_rwWall.ContainsKey(mode)) RwDeriveDim();
                     RwApplyWall(page, entry, mode);
                     if (video != null && mode == 0 && !video.Disposed) RwVideoAttach(page, video);
-                    if (src.Anim != null && mode == 0) AhAttach(page, src.Anim);
+                    if (src.Anim != null && mode == 0) AhAttach(page, src.Anim, src.Poster);
                 }
                 catch (Exception ex) { Log.Error("row wallpaper paint", ex); CsBgReady(page, entry); }
             });
