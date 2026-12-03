@@ -447,6 +447,8 @@ public sealed partial class WallStage
         bool dark = CocoonPalette.Dark;
         bool glass = RwGlass;   // 液态玻璃（WallStage.LiquidGlass.cs）：这里只画高光，玻璃本体垫在下面
         bool live = RwLive(rw) && !glass;   // 在播动态横幅：面板里面留空，下面垫实时磨砂（WallStage.LiveFrost.cs），这里只画边光和投影
+        float lgB = glass ? LgBright(rw, p.X, p.Y, p.W, p.H, R) : 0;   // 背后越亮，边缘光影越强（LgBright）
+        float lgGrR = LgGradRadius(p.R, hs);
         static float Sd(Vector2 q, Vector2 hh, float r) { var a = Vector2.Abs(q) - (hh - new Vector2(r)); return Vector2.Max(a, Vector2.Zero).Length() - r + MathF.Min(MathF.Max(a.X, a.Y), 0); }
         static float Sst(float e0, float e1, float x) { float t = Math.Clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); }
         for (int j = 0; j < h; j++)
@@ -512,8 +514,30 @@ public sealed partial class WallStage
             }
             if (glass)
             {
-                float hl = best < 0.5f / R + 0.5f ? LgHighlight(pt - c, hs, rad, MathF.Max(-best, 0), R) * Math.Clamp(0.5f - best * R, 0, 1) : 0;
-                r = g = b = a = hl;   // 预乘白，没有投影
+                float cov = Math.Clamp(0.5f - best * R, 0, 1);
+                float hl = best < 0.5f / R + 0.5f ? LgHighlight(pt - c, hs, rad, MathF.Max(-best, 0), R) * cov : 0;
+                float dk = 0, sh = 0;
+                if (lgB > 0)
+                {
+                    if (best < 0.5f / R + 0.5f)
+                    {
+                        float depth = MathF.Max(-best, 0);
+                        // 环境光高光：光从左上来，右下那半圈的白高光换成一道 1.5dp 的暗边（白底上看得见的就是这道暗边）
+                        float sdot = Vector2.Dot(LgGrad(pt - c, hs, lgGrR), LgHighlightDir);
+                        if (sdot > 0) hl *= 1 - lgB;
+                        float rim = MathF.Pow(Math.Clamp(sdot, 0, 1), 1.5f) * (1 - Sst(0, 1.5f * RwDp + 0.75f / R, depth));
+                        // 边缘一圈压暗（edge matte）+ 上沿内阴影（形状往下挪 3 的差）
+                        float matte = 0.08f * MathF.Pow(Math.Clamp(1 - depth / 8f, 0, 1), 2);
+                        float inner = 0.12f * Sst(-8, 2, Sd(pt - c - new Vector2(0, 3), hs, rad));
+                        dk = Math.Min(0.5f, lgB * cov * (0.30f * rim + matte + inner));
+                    }
+                    // 外投影：往下 5、四周收 2、14 宽的软边，只在面板外面
+                    float so = Sd(pt - c - new Vector2(0, 5), hs - new Vector2(2), MathF.Max(rad - 2, 0));
+                    sh = lgB * 0.16f * MathF.Pow(1 - Sst(-2, 14, so), 2) * (1 - cov);
+                }
+                // 预乘：白高光盖在 暗边 / 投影（黑）上面
+                r = g = b = hl;
+                a = hl + (1 - hl) * (dk + (1 - dk) * sh);
             }
             outPx[k] = (byte)Math.Clamp(b * 255 + 0.5f, 0, 255);
             outPx[k + 1] = (byte)Math.Clamp(g * 255 + 0.5f, 0, 255);
@@ -528,7 +552,19 @@ public sealed partial class WallStage
             ds.DrawImage(bmp);
             ds.Transform = Matrix3x2.CreateTranslation(-x0 / R, -y0 / R) * Matrix3x2.CreateScale(R);
             ds.Antialiasing = CanvasAntialiasing.Antialiased;
-            content(ds);
+            if (lgB > 0.02f)
+            {
+                // 亮底上的白字 / 图标垫一层淡阴影（苹果在亮内容上的做法），先画进命令列表再取影子
+                using var cl = new CanvasCommandList(ds);
+                var t = ds.Transform;   // 内容里有按 ds.Transform 取缩放的（RwFocusCircle 等），命令列表里沿用同一个变换，画回来时用单位变换
+                using (var cds = cl.CreateDrawingSession()) { cds.Transform = t; cds.Antialiasing = CanvasAntialiasing.Antialiased; content(cds); }
+                ds.Transform = Matrix3x2.Identity;
+                using var shadow = new ShadowEffect { Source = cl, BlurAmount = 3f * R, ShadowColor = Color.FromArgb((byte)(170 * lgB), 0, 0, 0) };
+                ds.DrawImage(shadow, 0, R);
+                ds.DrawImage(cl);
+                ds.Transform = t;
+            }
+            else content(ds);
         }
         ((CompositionSurfaceBrush)sprite.Brush).Surface = surf;
         sprite.Size = new Vector2(w / R, h / R);

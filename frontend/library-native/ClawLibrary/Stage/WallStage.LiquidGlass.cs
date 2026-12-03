@@ -104,6 +104,17 @@ public sealed partial class WallStage
         return LgHighlightAlpha * it * hl;
     }
 
+
+    /// <summary>
+    /// 12-03 jinyu「白底上也要有液态玻璃的质感」（苹果 / AndroidLiquidGlass 的做法：纯白底没东西可折射，玻璃靠边缘光影认出来）：
+    /// 面板背后越亮，下面这几样越强（0 = 暗底，照旧只有细白高光）——环境光高光（左上亮、右下换成暗边）、边缘一圈压暗、上沿内阴影、
+    /// 外投影、字和图标的淡阴影。
+    /// </summary>
+    private static float LgBright(RwChrome rw, float x, float y, float w, float h, float R)
+    {
+        float t = Math.Clamp((LgLum(rw, x, y, w, h, R) - 0.45f) / 0.4f, 0, 1);
+        return t * t * (3 - 2 * t);
+    }
     /// <summary>位移图：每个像素往哪儿取样（像素），编码成 0.5 ± 偏移 / 量程，DisplacementMapEffect 读红 / 绿通道。</summary>
     private void LgEnsureMap(GlassLayer g)
     {
@@ -157,9 +168,8 @@ public sealed partial class WallStage
     {
         float l = 2 * L - 1; l = MathF.Sign(l) * l * l;
         static float Lerp(float a, float b, float t) => a + (b - a) * t;
-        // 12-03 jinyu「P3R 很刺眼」：亮背景不再往亮里推、也不把对比压到 0（那样是一块奶白），
-        // 改成苹果常规款玻璃那样：多磨砂一点、对比略收，字换深色
-        return l > 0 ? (Lerp(0.1f, 0.02f, l), Lerp(1, 0.7f, l), LgBlurDp * Lerp(1, 4, l))
+        // 12-03 jinyu：亮底上不再加模糊、压对比（那样就是一块毛玻璃）——苹果的做法是玻璃照样透明，靠边缘的光影（RwPanel 里的 LgBright 部分）认出形状
+        return l > 0 ? (Lerp(0.1f, -0.05f, l), 1, LgBlurDp)
                      : (Lerp(0.1f, -0.2f, -l), 1, LgBlurDp * Lerp(1, 0.25f, -l));
     }
 
@@ -356,7 +366,7 @@ public sealed partial class WallStage
     // 深字永远跟它们对不上——字色固定成浅色，亮背景上由玻璃压暗补对比（visionOS 的做法），不再按背景切深 / 浅。
     private static RwChrome? LgPageRw;
     private static bool LgPageDark;
-    private const float LgInkDarkMin = 0.6f, LgInkLightMax = 0.4f, LgTintMax = 0.75f;
+    private const float LgInkDarkMin = 0.6f, LgInkLightMax = 0.4f, LgTintMax = 0.12f;   // 最多只垫 12 % 暗（再多白底上就是一块灰板）；可读性靠字的阴影
 
     /// <summary>玻璃调色后大致的亮度（LgColor 的亮度 / 对比 / 压黑）。</summary>
     private static float LgOutLum(float L)
