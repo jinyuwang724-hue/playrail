@@ -107,7 +107,7 @@ public sealed partial class WallStage
 
     /// <summary>
     /// 12-03 jinyu「白底上也要有液态玻璃的质感」（苹果 / AndroidLiquidGlass 的做法：纯白底没东西可折射，玻璃靠边缘光影认出来）：
-    /// 面板背后越亮，RwPanel 里的凸玻璃光影越强（0 = 暗底，照旧只有细白高光）：左上内侧亮带、右下内侧焦散、外沿细暗线、外投影、字和图标的淡阴影。
+    /// 面板背后越亮，字和图标的淡阴影越重（0 = 暗底，不加）。边缘照旧只有那条细白高光——12-03 jinyu 试过白底加亮带 / 投影，嫌边框粗、不锐利，撤了。
     /// </summary>
     private static float LgBright(RwChrome rw, float x, float y, float w, float h, float R)
     {

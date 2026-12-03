@@ -447,8 +447,7 @@ public sealed partial class WallStage
         bool dark = CocoonPalette.Dark;
         bool glass = RwGlass;   // 液态玻璃（WallStage.LiquidGlass.cs）：这里只画高光，玻璃本体垫在下面
         bool live = RwLive(rw) && !glass;   // 在播动态横幅：面板里面留空，下面垫实时磨砂（WallStage.LiveFrost.cs），这里只画边光和投影
-        float lgB = glass ? LgBright(rw, p.X, p.Y, p.W, p.H, R) : 0;   // 背后越亮，边缘光影越强（LgBright）
-        float lgGrR = LgGradRadius(p.R, hs);
+        float lgB = glass ? LgBright(rw, p.X, p.Y, p.W, p.H, R) : 0;   // 背后越亮，字和图标的淡阴影越重（LgBright）
         static float Sd(Vector2 q, Vector2 hh, float r) { var a = Vector2.Abs(q) - (hh - new Vector2(r)); return Vector2.Max(a, Vector2.Zero).Length() - r + MathF.Min(MathF.Max(a.X, a.Y), 0); }
         static float Sst(float e0, float e1, float x) { float t = Math.Clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); }
         for (int j = 0; j < h; j++)
@@ -516,29 +515,7 @@ public sealed partial class WallStage
             {
                 float cov = Math.Clamp(0.5f - best * R, 0, 1);
                 float hl = best < 0.5f / R + 0.5f ? LgHighlight(pt - c, hs, rad, MathF.Max(-best, 0), R) * cov : 0;
-                float dk = 0, sh = 0;
-                if (lgB > 0)
-                {
-                    if (best < 0.5f / R + 0.5f)
-                    {
-                        float depth = MathF.Max(-best, 0), dp = RwDp;
-                        // 12-03 jinyu「P3R 那块反而不像液态玻璃，像参数调反了」：上一版右下暗边 + 上沿内阴影读起来是凹进去的坑。
-                        // 凸玻璃该是：光从左上来，左上边缘内侧一道亮带；光穿过玻璃从右下出来，右下内侧一片柔和的亮（焦散）；
-                        // 最外沿一圈极细的暗线勾出轮廓；下方投影。都随背后亮度渐强。
-                        float sdot = Vector2.Dot(LgGrad(pt - c, hs, lgGrR), LgHighlightDir);
-                        float band = Sst(0.4f * dp, 1.1f * dp, depth) * (1 - Sst(1.6f * dp, 3.6f * dp, depth));
-                        float lit = 0.55f * MathF.Pow(Math.Clamp(-sdot, 0, 1), 1.5f) * band;
-                        float caustic = 0.22f * MathF.Pow(Math.Clamp(sdot, 0, 1), 1.5f) * (1 - Sst(0.5f * dp, 7 * dp, depth));
-                        hl = Math.Clamp(hl + lgB * cov * (lit + caustic), 0, 1);
-                        dk = lgB * cov * 0.2f * (1 - Sst(0, 0.9f * dp + 0.75f / R, depth));
-                    }
-                    // 外投影：往下 5、四周收 2、14 宽的软边，只在面板外面
-                    float so = Sd(pt - c - new Vector2(0, 5), hs - new Vector2(2), MathF.Max(rad - 2, 0));
-                    sh = lgB * 0.16f * MathF.Pow(1 - Sst(-2, 14, so), 2) * (1 - cov);
-                }
-                // 预乘：白高光盖在 暗边 / 投影（黑）上面
-                r = g = b = hl;
-                a = hl + (1 - hl) * (dk + (1 - dk) * sh);
+                r = g = b = a = hl;   // 预乘白，没有投影（12-03 jinyu：白底上也只要这条细锐边，不加额外的边缘光影）
             }
             outPx[k] = (byte)Math.Clamp(b * 255 + 0.5f, 0, 255);
             outPx[k + 1] = (byte)Math.Clamp(g * 255 + 0.5f, 0, 255);
