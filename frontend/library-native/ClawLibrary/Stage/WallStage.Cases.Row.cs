@@ -521,15 +521,16 @@ public sealed partial class WallStage
                 {
                     if (best < 0.5f / R + 0.5f)
                     {
-                        float depth = MathF.Max(-best, 0);
-                        // 环境光高光：光从左上来，右下那半圈的白高光换成一道 1.5dp 的暗边（白底上看得见的就是这道暗边）
+                        float depth = MathF.Max(-best, 0), dp = RwDp;
+                        // 12-03 jinyu「P3R 那块反而不像液态玻璃，像参数调反了」：上一版右下暗边 + 上沿内阴影读起来是凹进去的坑。
+                        // 凸玻璃该是：光从左上来，左上边缘内侧一道亮带；光穿过玻璃从右下出来，右下内侧一片柔和的亮（焦散）；
+                        // 最外沿一圈极细的暗线勾出轮廓；下方投影。都随背后亮度渐强。
                         float sdot = Vector2.Dot(LgGrad(pt - c, hs, lgGrR), LgHighlightDir);
-                        if (sdot > 0) hl *= 1 - lgB;
-                        float rim = MathF.Pow(Math.Clamp(sdot, 0, 1), 1.5f) * (1 - Sst(0, 1.5f * RwDp + 0.75f / R, depth));
-                        // 边缘一圈压暗（edge matte）+ 上沿内阴影（形状往下挪 3 的差）
-                        float matte = 0.08f * MathF.Pow(Math.Clamp(1 - depth / 8f, 0, 1), 2);
-                        float inner = 0.12f * Sst(-8, 2, Sd(pt - c - new Vector2(0, 3), hs, rad));
-                        dk = Math.Min(0.5f, lgB * cov * (0.30f * rim + matte + inner));
+                        float band = Sst(0.4f * dp, 1.1f * dp, depth) * (1 - Sst(1.6f * dp, 3.6f * dp, depth));
+                        float lit = 0.55f * MathF.Pow(Math.Clamp(-sdot, 0, 1), 1.5f) * band;
+                        float caustic = 0.22f * MathF.Pow(Math.Clamp(sdot, 0, 1), 1.5f) * (1 - Sst(0.5f * dp, 7 * dp, depth));
+                        hl = Math.Clamp(hl + lgB * cov * (lit + caustic), 0, 1);
+                        dk = lgB * cov * 0.2f * (1 - Sst(0, 0.9f * dp + 0.75f / R, depth));
                     }
                     // 外投影：往下 5、四周收 2、14 宽的软边，只在面板外面
                     float so = Sd(pt - c - new Vector2(0, 5), hs - new Vector2(2), MathF.Max(rad - 2, 0));

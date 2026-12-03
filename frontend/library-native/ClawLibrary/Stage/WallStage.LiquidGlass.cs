@@ -107,8 +107,7 @@ public sealed partial class WallStage
 
     /// <summary>
     /// 12-03 jinyu「白底上也要有液态玻璃的质感」（苹果 / AndroidLiquidGlass 的做法：纯白底没东西可折射，玻璃靠边缘光影认出来）：
-    /// 面板背后越亮，下面这几样越强（0 = 暗底，照旧只有细白高光）——环境光高光（左上亮、右下换成暗边）、边缘一圈压暗、上沿内阴影、
-    /// 外投影、字和图标的淡阴影。
+    /// 面板背后越亮，RwPanel 里的凸玻璃光影越强（0 = 暗底，照旧只有细白高光）：左上内侧亮带、右下内侧焦散、外沿细暗线、外投影、字和图标的淡阴影。
     /// </summary>
     private static float LgBright(RwChrome rw, float x, float y, float w, float h, float R)
     {
@@ -169,7 +168,7 @@ public sealed partial class WallStage
         float l = 2 * L - 1; l = MathF.Sign(l) * l * l;
         static float Lerp(float a, float b, float t) => a + (b - a) * t;
         // 12-03 jinyu：亮底上不再加模糊、压对比（那样就是一块毛玻璃）——苹果的做法是玻璃照样透明，靠边缘的光影（RwPanel 里的 LgBright 部分）认出形状
-        return l > 0 ? (Lerp(0.1f, -0.05f, l), 1, LgBlurDp)
+        return l > 0 ? (Lerp(0.1f, 0.03f, l), 1, LgBlurDp)
                      : (Lerp(0.1f, -0.2f, -l), 1, LgBlurDp * Lerp(1, 0.25f, -l));
     }
 
