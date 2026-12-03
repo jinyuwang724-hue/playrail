@@ -232,9 +232,10 @@ public sealed partial class WallStage
             RiPaintIdent(ri, g, logo);
             logo?.Dispose();
             foreach (var r in ri.AchRecent) r.Icon?.Dispose();
+            // 12-03 jinyu：每款游戏都有成就面板、大小一样；没有成就的显示「无成就」
             bool hasAch = g != null && ach is { Total: > 0 };
             ri.AchSet = hasAch ? ach : null;
-            ri.AchItem = hasAch ? g : null;
+            ri.AchItem = g;
             ri.AchRecent = recent;
             ri.Ach.StopAnimation("Offset");
             bool painted = false;
@@ -276,7 +277,7 @@ public sealed partial class WallStage
     /// <summary>首页背景换了（RwPaintPanels）：成就面板的磨砂跟着重取；之前壁纸没就绪没画出来的，现在浮出来。</summary>
     private void RiRepaintAch(CsPage page)
     {
-        if (!_ri.TryGetValue(page, out var ri) || ri.AchSet == null) return;
+        if (!_ri.TryGetValue(page, out var ri) || ri.AchItem == null) return;
         bool was = ri.AchRect != null;
         bool ok = false;
         try { ok = RiPaintAch(page, ri); } catch (Exception ex) { Log.Warn($"ach panel: {ex.Message}"); }
@@ -288,9 +289,11 @@ public sealed partial class WallStage
     private bool RiPaintAch(CsPage page, RiState ri)
     {
         ri.AchRect = null;
-        if (ri.AchSet is not { Total: > 0 } ach || ri.AchItem == null || page.Rw is not { Disposed: false, Sharp: not null, Soft: not null } rw) return false;
-        var recent = ri.AchRecent;
-        float w = RiAchW, h = RiAchPanelH(recent.Count), x = RiAchR - w, y = RiBottom - h;
+        if (ri.AchItem == null || page.Rw is not { Disposed: false, Sharp: not null, Soft: not null } rw) return false;
+        var ach = ri.AchSet is { Total: > 0 } a0 ? a0 : null;
+        var recent = ach == null ? new List<(Achievement A, CanvasBitmap? Icon)>() : ri.AchRecent;
+        // 大小固定成三行的高度：换游戏时面板不跳
+        float w = RiAchW, h = RiAchPanelH(RiAchRows), x = RiAchR - w, y = RiBottom - h;
         float R = rw.Raster > 0 ? rw.Raster : CsRaster;
         LgOn = RwGlass;
         var (ink, _) = CgPillInk(rw, x, y, w, h, R);
@@ -299,6 +302,15 @@ public sealed partial class WallStage
         {
             var dev = ds.Device;
             float l = x + RiAchPad, r = x + w - RiAchPad;
+            if (ach == null)
+            {
+                // 没有成就：奖杯 + 「无成就」居中
+                float cy = y + h / 2;
+                using (var cup = AcTrophy(dev, x + w / 2, cy - 30, 1.3f)) ds.FillGeometry(cup, sub);
+                using var fe = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 28, HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap };
+                ds.DrawText("无成就", new Windows.Foundation.Rect(x, cy + 22, w, 44), sub, fe);
+                return;
+            }
             // 顶行：奖杯 + 「10」大字 +「/ 56」小字，同一条基线
             float hy = y + RiAchPad + 26;
             using (var cup = AcTrophy(dev, l + 17, hy, 0.86f)) ds.FillGeometry(cup, ink);
@@ -320,6 +332,13 @@ public sealed partial class WallStage
             {
                 using var br = new CanvasLinearGradientBrush(dev, RwC1, RwC2) { StartPoint = new Vector2(l, 0), EndPoint = new Vector2(r, 0) };
                 ds.FillRoundedRectangle(l, by, MathF.Max(8, (r - l) * frac), 8, 4, 4, br);
+            }
+            // 一个都没解锁：下面留白处写「尚未解锁」（面板大小不变）
+            if (recent.Count == 0)
+            {
+                using var fz = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 25, HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap };
+                float top = y + RiAchPad + RiAchHead;
+                ds.DrawText("尚未解锁", new Windows.Foundation.Rect(x, top, w, y + h - top - RiAchPad / 2), sub, fz);
             }
             // 最近解锁
             float ry = y + RiAchPad + RiAchHead + 8;
@@ -353,7 +372,7 @@ public sealed partial class WallStage
     /// <summary>点到首页的成就面板：打开这款游戏的成就页。</summary>
     private bool RiAchClick(CsPage page, float x, float y)
     {
-        if (!_ri.TryGetValue(page, out var ri) || ri.AchRect is not { } r || ri.AchItem is not { } g || (page.Rw?.PanelFocus ?? -1) >= 0 || ri.Ach.Opacity < 0.5f) return false;
+        if (!_ri.TryGetValue(page, out var ri) || ri.AchRect is not { } r || ri.AchItem is not { } g || ri.AchSet == null || (page.Rw?.PanelFocus ?? -1) >= 0 || ri.Ach.Opacity < 0.5f) return false;
         if (x < r.X - 10 || x > r.X + r.Width + 10 || y < r.Y - 10 || y > r.Y + r.Height + 10) return false;
         Cue(Sfx.ModalShow);
         RsOpen(g, page, AcPage(g));
@@ -362,8 +381,29 @@ public sealed partial class WallStage
 
     /// <summary>
     /// 片名台：标志底边贴在焦点卡放大后上沿往上 34 处，左对齐第一张卡。
-    /// 标志大小按「面积」统一（11-30）：宽扁的、方的标志看起来一样分量——等效边长约 330，最宽 700、最高 240，不放大超过原图 2 倍。
+    /// 标志大小（12-03）：裁掉透明边后统一宽 520，太高的按最高 230 收住（之前 11-30 按面积统一，宽度参差）。
     /// </summary>
+    private const float RiLogoW = 520, RiLogoMaxH = 230;
+
+    /// <summary>标志图里真正有墨迹（alpha &gt; 8）的范围，像素坐标。</summary>
+    private static Windows.Foundation.Rect RiLogoInk(CanvasBitmap logo)
+    {
+        try
+        {
+            int w = (int)logo.SizeInPixels.Width, h = (int)logo.SizeInPixels.Height;
+            var px = logo.GetPixelBytes();
+            int x0 = w, y0 = h, x1 = -1, y1 = -1;
+            for (int j = 0; j < h; j++)
+            for (int i = 0; i < w; i++)
+                if (px[(j * w + i) * 4 + 3] > 8) { if (i < x0) x0 = i; if (i > x1) x1 = i; if (j < y0) y0 = j; if (j > y1) y1 = j; }
+            if (x1 < x0 || y1 < y0) return logo.Bounds;
+            // 像素 → DIP（Bounds 用的单位）
+            double sx = logo.Size.Width / w, sy = logo.Size.Height / h;
+            return new Windows.Foundation.Rect(x0 * sx, y0 * sy, (x1 - x0 + 1) * sx, (y1 - y0 + 1) * sy);
+        }
+        catch { return logo.Bounds; }
+    }
+
     private void RiPaintIdent(RiState ri, LibraryItem? g, CanvasBitmap? logo)
     {
         using var ds = CanvasComposition.CreateDrawingSession(RiSurf(ref ri.IdentSurf, ri.Ident, RiX, RiY, RiW, RiH));
@@ -377,12 +417,14 @@ public sealed partial class WallStage
             s.Transform = ds.Transform;
             if (logo != null)
             {
-                double w0 = logo.Size.Width, h0 = logo.Size.Height;
-                double k = 330 / Math.Sqrt(w0 * h0);
-                k = Math.Min(k, Math.Min(700 / w0, 240 / h0));
-                k = Math.Min(k, 2.0);
+                // 12-03 jinyu：所有标志统一宽度。先裁掉四周透明边（各家标志留白不一样），再缩到同一宽度；
+                // 特别高的（方形 / 竖排）宽度照样会让它太高，就按最高 RiLogoMaxH 收住，这类会窄一些。
+                var src = RiLogoInk(logo);
+                double w0 = src.Width, h0 = src.Height;
+                double k = RiLogoW / w0;
+                k = Math.Min(k, RiLogoMaxH / h0);
                 float lw = (float)(w0 * k), lh = (float)(h0 * k);
-                s.DrawImage(logo, new Windows.Foundation.Rect(0, bottom - lh, lw, lh), logo.Bounds, 1, CanvasImageInterpolation.HighQualityCubic);
+                s.DrawImage(logo, new Windows.Foundation.Rect(0, bottom - lh, lw, lh), src, 1, CanvasImageInterpolation.HighQualityCubic);
             }
             else
             {
