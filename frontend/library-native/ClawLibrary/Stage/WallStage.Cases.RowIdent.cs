@@ -121,15 +121,19 @@ public sealed partial class WallStage
         ds.Transform = t;
     }
 
-    /// <summary>封面取色：先大半径模糊，再缩到 3×4 取每一列的平均色；饱和 ×1.3、亮度不低于 0.55。</summary>
-    private static Color[]? RiCoverColors(CanvasBitmap cover)
+    /// <summary>取色：先大半径模糊，再缩到 3×4 取每一列的平均色；饱和 ×1.3、亮度不低于 0.55。bottom &gt; 0 时只取图的下面这一段（横幅）。</summary>
+    private static Color[]? RiCoverColors(CanvasBitmap cover, double bottom = 0)
     {
         try
         {
             using var rt = new CanvasRenderTarget(cover.Device, 3, 4, 96);
             using (var ds = rt.CreateDrawingSession())
             using (var blur = new GaussianBlurEffect { Source = cover, BlurAmount = (float)(cover.Size.Width / 12), BorderMode = EffectBorderMode.Hard })
-                ds.DrawImage(blur, new Windows.Foundation.Rect(0, 0, 3, 4), cover.Bounds, 1, CanvasImageInterpolation.HighQualityCubic);
+            {
+                var src = cover.Bounds;
+                if (bottom > 0) src = new Windows.Foundation.Rect(src.X, src.Bottom - src.Height * bottom, src.Width, src.Height * bottom);
+                ds.DrawImage(blur, new Windows.Foundation.Rect(0, 0, 3, 4), src, 1, CanvasImageInterpolation.HighQualityCubic);
+            }
             var px = rt.GetPixelColors();
             var outC = new Color[3];
             for (int x = 0; x < 3; x++)
@@ -168,7 +172,8 @@ public sealed partial class WallStage
         else { ri.Pool.StopAnimation("Offset"); ri.Pool.Offset = to; }
         bool show = page.Items.Count > 0 && (page.Rw?.PanelFocus ?? -1) < 0;
         ri.Pool.StartAnimation("Opacity", CsS(show ? 0.95f : 0, 220, CsQuart));
-        if (ri.AchRect != null) ri.Ach.StartAnimation("Opacity", CsS(show ? 1 : 0, 220, CsQuart));
+        // 12-03 jinyu：焦点移到左上 / 搜索那排按钮时成就面板也留着（光台跟着焦点卡，没有焦点卡就收起）
+        if (ri.AchRect != null) ri.Ach.StartAnimation("Opacity", CsS(page.Items.Count > 0 ? 1 : 0, 220, CsQuart));
     }
 
     /// <summary>焦点换了：停一会儿还在这款上才换片名（快速翻过去的不加载）。</summary>
@@ -213,8 +218,14 @@ public sealed partial class WallStage
                 try { logo = await CanvasBitmap.LoadAsync(G.Device, path); }
                 catch (Exception ex) { Log.Warn($"ident logo {g.Id}: {ex.Message}"); }
             }
+            // 12-03 jinyu：光台取横幅背景的颜色（横幅下部，和底部色场同一段），整体更和谐；没有横幅才退回封面
+            if (RwHeroArt(g) is { } hero)
+            {
+                try { using var hb = await CanvasBitmap.LoadAsync(G.Device, hero); colors = RiCoverColors(hb, bottom: 0.4); }
+                catch (Exception ex) { Log.Warn($"ident hero colors {g.Id}: {ex.Message}"); }
+            }
             string? cover = files.Portrait ?? (g.Art is { } k && k.Has('p') ? k.File('p') : null);
-            if (cover != null)
+            if (colors == null && cover != null)
             {
                 try { using var cb = await CanvasBitmap.LoadAsync(G.Device, cover); colors = RiCoverColors(cb); }
                 catch (Exception ex) { Log.Warn($"ident cover {g.Id}: {ex.Message}"); }
@@ -251,7 +262,7 @@ public sealed partial class WallStage
             if (g == null) { ri.Ach.Opacity = 0; return; }
             var at = new Vector3(RiX, RiY, 0);
             var achAt = ri.Ach.Offset;
-            bool achShow = painted && (page.Rw?.PanelFocus ?? -1) < 0;
+            bool achShow = painted;
             if (Reduced) { ri.Ident.Offset = at; ri.Ident.Opacity = 1; ri.Ach.Offset = achAt; ri.Ach.Opacity = achShow ? 1 : 0; return; }
             ri.Ident.Offset = at + new Vector3(0, 12, 0);
             ri.Ident.StartAnimation("Offset", CsV3(at, 380, CsQuart));
@@ -281,7 +292,7 @@ public sealed partial class WallStage
         bool was = ri.AchRect != null;
         bool ok = false;
         try { ok = RiPaintAch(page, ri); } catch (Exception ex) { Log.Warn($"ach panel: {ex.Message}"); }
-        if (!ok || was || page.Tab != 0 || (page.Rw?.PanelFocus ?? -1) >= 0) return;
+        if (!ok || was || page.Tab != 0) return;
         if (Reduced) { ri.Ach.Opacity = 1; return; }
         ri.Ach.StartAnimation("Opacity", CsS(1, 260, CsQuart));
     }
@@ -372,7 +383,7 @@ public sealed partial class WallStage
     /// <summary>点到首页的成就面板：打开这款游戏的成就页。</summary>
     private bool RiAchClick(CsPage page, float x, float y)
     {
-        if (!_ri.TryGetValue(page, out var ri) || ri.AchRect is not { } r || ri.AchItem is not { } g || ri.AchSet == null || (page.Rw?.PanelFocus ?? -1) >= 0 || ri.Ach.Opacity < 0.5f) return false;
+        if (!_ri.TryGetValue(page, out var ri) || ri.AchRect is not { } r || ri.AchItem is not { } g || ri.AchSet == null || ri.Ach.Opacity < 0.5f) return false;
         if (x < r.X - 10 || x > r.X + r.Width + 10 || y < r.Y - 10 || y > r.Y + r.Height + 10) return false;
         Cue(Sfx.ModalShow);
         RsOpen(g, page, AcPage(g));
