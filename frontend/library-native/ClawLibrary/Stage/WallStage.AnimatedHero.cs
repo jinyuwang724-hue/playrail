@@ -223,8 +223,22 @@ public sealed partial class WallStage
                 }
                 catch (ObjectDisposedException) { }
             }
-            // 动图停了：面板换回烤好的静态磨砂
-            try { if (st.Shown && st.Page.Rw is { Disposed: false } prw) { if (RwGlass) GlassGoStatic(prw, st.Page); else RwPaintPanels(st.Page); } } catch (Exception ex) { Log.Warn($"animated hero panels: {ex.Message}"); }
+            // 动图停了：面板换回烤好的静态磨砂。
+            // 新动图已经挂在同一行上就别把它的玻璃层藏掉（旧的淡出 340 ms 后才释放）
+            try
+            {
+                if (st.Shown && st.Page.Rw is { Disposed: false } prw)
+                {
+                    if (RwGlass)
+                    {
+                        var nx = _ah;
+                        bool newLive = nx is { Shown: true, Disposed: false } && ReferenceEquals(nx.Page.Rw, prw);
+                        if (!newLive) GlassGoStatic(prw, st.Page);
+                    }
+                    else RwPaintPanels(st.Page);
+                }
+            }
+            catch (Exception ex) { Log.Warn($"animated hero panels: {ex.Message}"); }
         }
         if (fade && st.Shown && !Reduced)
         {
