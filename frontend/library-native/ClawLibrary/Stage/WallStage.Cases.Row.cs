@@ -316,7 +316,8 @@ public sealed partial class WallStage
                         ds.Clear(Gfx.Rgba(0x1b, 0x1b, 0x22));
                         if (bmp != null)
                         {
-                            if (src.Cover) RwDrawCoverBg(ds, bmp, pw, ph, sharp: src.Anim == null);
+                            // 12-03 jinyu：有动图也先画静态清晰横幅——动图第一帧出来前，背景和液态玻璃里就已经是清晰画面（之前这段时间只有模糊底，玻璃看着像毛玻璃）
+                            if (src.Cover) RwDrawCoverBg(ds, bmp, pw, ph, sharp: true);
                             else
                             {
                                 double cover = Math.Max(pw / bmp.Bounds.Width, ph / bmp.Bounds.Height);

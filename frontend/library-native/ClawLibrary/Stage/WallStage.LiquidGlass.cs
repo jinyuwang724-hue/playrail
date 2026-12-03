@@ -284,6 +284,42 @@ public sealed partial class WallStage
         catch (Exception ex) { Log.Warn($"liquid glass: {ex.Message}"); if (g != null) { g.Wall.IsVisible = false; g.Video.IsVisible = false; } }
     }
 
+    /// <summary>动图第一帧出来：这一页的玻璃都挂上动图层（不重画面板图）。</summary>
+    private void GlassGoLive(RwChrome rw, AhState ah)
+    {
+        foreach (var (panel, g) in _glass)
+        {
+            if (!ReferenceEquals(g.Rw, rw) || !g.Wall.IsVisible) continue;
+            try
+            {
+                if (g.LumV < 0) { g.LumV = g.LumVTarget = g.Lum; g.InkDark = g.Lum > 0.5f; }
+                LgLiveInk[LgKey(g.P.X, g.P.Y, g.P.W, g.P.H)] = g.InkDark;
+                LgRenderVideo(g, ah);
+                var opv = G.C.CreateExpressionAnimation("s.Opacity * h.Opacity");
+                opv.SetReferenceParameter("s", panel);
+                opv.SetReferenceParameter("h", ah.Sprite);
+                g.Video.StartAnimation("Opacity", opv);
+                g.Video.IsVisible = true;
+            }
+            catch (Exception ex) { Log.Warn($"liquid glass live: {ex.Message}"); g.Video.IsVisible = false; }
+        }
+    }
+
+    /// <summary>动图停了：藏起动图层；只有字色和静态底图该用的不一样时才重画面板。</summary>
+    private void GlassGoStatic(RwChrome rw, CsPage page)
+    {
+        bool repaint = false;
+        foreach (var g in _glass.Values)
+        {
+            if (!ReferenceEquals(g.Rw, rw)) continue;
+            g.Video.IsVisible = false;
+            LgLiveInk.Remove(LgKey(g.P.X, g.P.Y, g.P.W, g.P.H));
+            if (g.LumV >= 0 && g.InkDark != g.Lum > 0.5f) repaint = true;
+            g.LumV = -1;
+        }
+        if (repaint) RwPaintPanels(page);
+    }
+
     /// <summary>动态横幅每来一帧（AhFrame，UI 线程）：把在显示的动图层重画一遍。</summary>
     private void GlassVideoFrame(AhState ah)
     {

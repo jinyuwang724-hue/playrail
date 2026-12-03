@@ -141,9 +141,11 @@ public sealed partial class WallStage
                 st.Sprite.Offset = new Vector3((CsW - hw) / 2, 0, 0);
                 st.Sprite.IsVisible = true;
                 st.Shown = true;
-                if (st.Page.Rw is { Disposed: false }) RwPaintPanels(st.Page);   // 面板换成实时磨砂
+                // 面板换成实时：液态玻璃只挂上动图层（不重画面板，重画面板要整块算像素，会顿一下）；磨砂照旧重画
+                if (st.Page.Rw is { Disposed: false } prw) { if (RwGlass) GlassGoLive(prw, st); else RwPaintPanels(st.Page); }
+                // 底图里已经有同位置的静态横幅，动图直接在上面淡入，不用等背景淡完
                 if (Reduced) st.Sprite.Opacity = 1;
-                else st.Sprite.StartAnimation("Opacity", CsS(1, 420, Bezier.EaseOut, 380));   // 等新背景淡完（360 ms）再浮出来
+                else st.Sprite.StartAnimation("Opacity", CsS(1, 280, Bezier.EaseOut));
             }
         }
         catch (Exception ex) { Log.Warn($"animated hero frame: {ex.Message}"); }
@@ -161,6 +163,7 @@ public sealed partial class WallStage
         try
         {
             if (st.Frame == null || st.Page.Rw is not { Disposed: false } rw || !_rwWall.TryGetValue(0, out var w)) return;
+            if (RwGlass) return;   // 液态玻璃有自己的动图层，底图里本来就有静态横幅，不用烤（烤完要整块重画面板，会顿）
             if (!ReferenceEquals(rw.Sharp, w.Sharp) || ReferenceEquals(_ahBakedInto, w.Sharp)) return;
             _ahBakedInto = w.Sharp;
             var dev = G.Device;
@@ -221,7 +224,7 @@ public sealed partial class WallStage
                 catch (ObjectDisposedException) { }
             }
             // 动图停了：面板换回烤好的静态磨砂
-            try { if (st.Shown && st.Page.Rw is { Disposed: false }) RwPaintPanels(st.Page); } catch (Exception ex) { Log.Warn($"animated hero panels: {ex.Message}"); }
+            try { if (st.Shown && st.Page.Rw is { Disposed: false } prw) { if (RwGlass) GlassGoStatic(prw, st.Page); else RwPaintPanels(st.Page); } } catch (Exception ex) { Log.Warn($"animated hero panels: {ex.Message}"); }
         }
         if (fade && st.Shown && !Reduced)
         {

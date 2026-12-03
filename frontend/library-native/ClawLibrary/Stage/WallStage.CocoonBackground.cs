@@ -68,7 +68,8 @@ public sealed partial class WallStage
         });
     }
 
-    private string RwBgKey(RwBgSrc s) => $"{s.Path}|{(s.Path != null && File.Exists(s.Path) ? File.GetLastWriteTimeUtc(s.Path).Ticks : 0)}|{s.Cover}|{s.Anim}|{CsRaster}";
+    // 12-03：底图总是画静态清晰横幅（动图盖在上面），和有没有动图无关，动图转好时不用整张底图重画
+    private string RwBgKey(RwBgSrc s) => $"{s.Path}|{(s.Path != null && File.Exists(s.Path) ? File.GetLastWriteTimeUtc(s.Path).Ticks : 0)}|{s.Cover}|{CsRaster}";
 
     /// <summary>外观与主题里换了背景：当前首页马上重新取。</summary>
     private void RwBgChanged()
