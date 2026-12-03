@@ -42,6 +42,8 @@ public sealed partial class WallStage
         public required SpriteVisual Wall, Video;
         public required CompositionSurfaceBrush WallBrush, VideoBrush;
         public CompositionDrawingSurface? WallSurf, VideoSurf;
+        /// <summary>正在淡出的旧玻璃底图（LgFadeOut）；面板内容换了要立刻拆掉。</summary>
+        public SpriteVisual? Fading;
         public CanvasBitmap? Map, MapR, MapB;   // 中间 / 红 / 蓝通道各一张（色散：红蓝往两边错开取样）
         public string MapKey = "";
         public float MapScale;
@@ -253,7 +255,15 @@ public sealed partial class WallStage
             if (g.Wall.Parent == null) host.Children.InsertBelow(g.Wall, g.Video);
             g.P = p; g.Raster = raster; g.Rw = rw;
             g.Lum = LgLum(rw, p.X, p.Y, p.W, p.H, raster);
+            // 12-03 jinyu「切换时容器背景会闪黑一下」：背景是 360 ms 淡入换的，玻璃底图层却一下就换成新背景（新背景暗处就是一块黑）。
+            // 背景在淡入换的时候，旧的玻璃底图留在上面跟着同样的曲线淡出。
+            CompositionDrawingSurface? oldSurf = null;
+            if (g.Fading is { } fading) { g.Fading = null; try { fading.Opacity = 0; fading.StopAnimation("Opacity"); fading.IsVisible = false; } catch (ObjectDisposedException) { } }
+            long since = Environment.TickCount64 - _rwWallFadeAt;
+            if (_rwWallFadeAt != 0 && since < 300 && !Reduced && panel.Opacity > 0.05f && g.WallSurf != null && g.Wall.IsVisible && ReferenceEquals(g.Rw, rw))
+            { oldSurf = g.WallSurf; g.WallSurf = null; }
             LgRenderWall(g);
+            if (oldSurf != null) LgFadeOut(g, panel, host, oldSurf, 360 - (int)since);
             bool live = RwLive(rw) && _ah is { Frame: not null };
             if (!live) { g.LumV = -1; LgLiveInk.Remove(LgKey(p.X, p.Y, p.W, p.H)); }
             else if (g.LumV < 0) { g.LumV = g.LumVTarget = g.Lum; g.InkDark = g.Lum > 0.5f; }
@@ -282,6 +292,29 @@ public sealed partial class WallStage
             }
         }
         catch (Exception ex) { Log.Warn($"liquid glass: {ex.Message}"); if (g != null) { g.Wall.IsVisible = false; g.Video.IsVisible = false; } }
+    }
+
+    /// <summary>旧的玻璃底图盖在新的上面（动图层下面），和背景同一条曲线淡出，淡完拆掉。</summary>
+    private void LgFadeOut(GlassLayer g, SpriteVisual panel, ContainerVisual host, CompositionDrawingSurface oldSurf, int ms)
+    {
+        var b = G.C.CreateSurfaceBrush(oldSurf); b.Stretch = CompositionStretch.Fill;
+        var s = G.Sprite(b, relative: false);
+        s.Size = new Vector2(g.P.W, g.P.H);
+        var off = G.C.CreateExpressionAnimation("p.Offset + d");
+        off.SetReferenceParameter("p", panel);
+        off.SetVector3Parameter("d", new Vector3(g.P.X, g.P.Y, 0) - panel.Offset);
+        s.StartAnimation("Offset", off);
+        host.Children.InsertAbove(s, g.Wall);
+        g.Fading = s;
+        // 不透明度 = 面板的 × 淡出量（面板自己在淡入淡出时也跟着）；淡出量用和背景淡入同一条曲线
+        var ps = G.C.CreatePropertySet();
+        ps.InsertScalar("f", 1);
+        var op = G.C.CreateExpressionAnimation("p.Opacity * ps.f");
+        op.SetReferenceParameter("p", panel);
+        op.SetReferenceParameter("ps", ps);
+        s.StartAnimation("Opacity", op);
+        ps.StartAnimation("f", CsS(0, Math.Max(60, ms), ClawLibrary.Engine.Bezier.EaseOut));
+        After(Math.Max(60, ms) + 40, () => { if (ReferenceEquals(g.Fading, s)) g.Fading = null; try { host.Children.Remove(s); s.Dispose(); b.Dispose(); ps.Dispose(); oldSurf.Dispose(); } catch (ObjectDisposedException) { } });
     }
 
     /// <summary>动图第一帧出来：这一页的玻璃都挂上动图层（不重画面板图）。</summary>

@@ -212,6 +212,7 @@ public sealed partial class WallStage
             host.Children.InsertAbove(fade, rw.Wall);
             fade.Opacity = 0;
             fade.StartAnimation("Opacity", CsS(1, 360, Bezier.EaseOut));
+            _rwWallFadeAt = Environment.TickCount64;   // 液态玻璃的底图层跟着同一段淡入换（GlassSync）
             var wall = rw.Wall;
             After(380, () => { try { wall.Brush = brush; host.Children.Remove(fade); fade.Dispose(); } catch (ObjectDisposedException) { } });
         }
@@ -243,6 +244,8 @@ public sealed partial class WallStage
     }
 
     private int _rwBgGen;
+    /// <summary>背景开始淡入换新的时刻（0 = 没在换）：这 360 ms 里重画的玻璃底图层也要淡着换，不能一下跳到新背景。</summary>
+    private long _rwWallFadeAt;
 
     private void RwLoadWallpaper(CsPage page, bool entry)
     {

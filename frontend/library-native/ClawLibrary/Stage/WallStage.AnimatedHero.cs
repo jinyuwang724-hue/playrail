@@ -25,7 +25,7 @@ public sealed partial class WallStage
         public required SpriteVisual Sprite;
         public CanvasRenderTarget? Frame;
         public CompositionDrawingSurface? Surf;
-        public int Pending, Frames;
+        public int Pending, Frames, PostSeek;
         public Vector2 VSize;
         public bool Shown, Disposed;
         /// <summary>底图就是动图的首帧图：动图直接显示（不淡入），从同一帧开始播。</summary>
@@ -85,20 +85,31 @@ public sealed partial class WallStage
         var sprite = G.Sprite(mb, relative: false);
         sprite.Opacity = 0;
         sprite.IsVisible = false;
-        var player = new MediaPlayer { IsLoopingEnabled = true, IsMuted = true, IsVideoFrameServerEnabled = true, AutoPlay = false };
+        var player = new MediaPlayer { IsLoopingEnabled = false, IsMuted = true, IsVideoFrameServerEnabled = true, AutoPlay = false };
         player.CommandManager.IsEnabled = false;   // 不进系统媒体控制（音量浮窗里不出现）
         var st = new AhState { Page = page, Path = path, Player = player, Sprite = sprite, PosterUnder = posterUnder };
-        // 从首帧图那一帧开始播（底图就是这一帧，接得上）
+        // 从首帧图那一帧开始播（底图就是这一帧，接得上）。片头常是黑场淡入：
+        // 等跳转真正完成才接帧（之前收到的是第 0 帧，黑的，会闪一下）；循环也不回 0，而是回到这一帧。
+        TimeSpan at = TimeSpan.Zero;
+        player.PlaybackSession.SeekCompleted += (ps, _) =>
+        {
+            if (st.Disposed || st.Seeked) return;
+            st.Seeked = true;
+            try { player.Play(); } catch { }
+        };
         player.MediaOpened += (mp, _) =>
         {
             try
             {
-                var at = AnimatedCovers.PosterAt(mp.PlaybackSession.NaturalDuration);
+                at = AnimatedCovers.PosterAt(mp.PlaybackSession.NaturalDuration);
                 if (at > TimeSpan.Zero) mp.PlaybackSession.Position = at;
-                st.Seeked = true;
-                if (!st.Disposed) mp.Play();
+                else { st.Seeked = true; if (!st.Disposed) mp.Play(); }
             }
             catch { }
+        };
+        player.MediaEnded += (mp, _) =>
+        {
+            try { if (!st.Disposed) { st.PostSeek = 0; mp.PlaybackSession.Position = at; mp.Play(); } } catch { }
         };
         player.VideoFrameAvailable += (_, _) => AhScheduleFrame(st, surfBrush);
         player.MediaFailed += (_, e) => Log.Warn($"animated hero play {path}: {e.ErrorMessage}");
@@ -124,7 +135,7 @@ public sealed partial class WallStage
         {
             uint vw = st.Player.PlaybackSession.NaturalVideoWidth, vh = st.Player.PlaybackSession.NaturalVideoHeight;
             if (vw == 0 || vh == 0) return;
-            if (st.PosterUnder && !st.Seeked) return;   // 还没跳到首帧图那一帧：这帧和底图对不上，不显示
+            if (!st.Seeked) return;   // 还没跳到首帧图那一帧：这帧是黑场片头、和底图对不上，不显示
             bool first = false;
             lock (st)
             {
@@ -132,11 +143,15 @@ public sealed partial class WallStage
                 if (st.Frame == null)
                 {
                     st.Frame = new CanvasRenderTarget(G.Device, vw, vh, 96);
+                    using (var cd = st.Frame.CreateDrawingSession()) cd.Clear(Colors.Transparent);   // 新纹理里是显存里的旧内容（上一张背景），先清掉
                     st.Surf = G.Surface((int)vw, (int)vh);
                     st.VSize = new Vector2(vw, vh);
-                    first = true;
                 }
                 st.Player.CopyFrameToVideoSurface(st.Frame);
+                // 12-03 jinyu「容器背景会很快闪黑 / 闪一下旧背景」：跳转后头几帧拷出来的常是还没解出图的黑帧或旧显存，
+                // 先只拷不显示，第 3 帧起才挂上（画面停在首帧图上，看不出来）
+                if (++st.PostSeek < 3) return;
+                first = !st.Shown;
                 using (var ds = CanvasComposition.CreateDrawingSession(st.Surf!))
                 {
                     ds.Clear(Colors.Transparent);

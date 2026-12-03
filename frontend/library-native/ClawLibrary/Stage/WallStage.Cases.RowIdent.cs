@@ -250,6 +250,8 @@ public sealed partial class WallStage
             ri.AchItem = g;
             ri.AchRecent = recent;
             ri.Ach.StopAnimation("Offset");
+            // 已经淡出了：先把不透明度落成 0，重画时玻璃底图直接换成新背景（不用跟着背景淡换，见 GlassSync）
+            if (!Reduced) { ri.Ach.StopAnimation("Opacity"); ri.Ach.Opacity = 0; }
             bool painted = false;
             try { painted = RiPaintAch(page, ri); } catch (Exception ex) { Log.Warn($"ach panel: {ex.Message}"); }
             // 光台换成这款封面的颜色：先压暗再亮回来，颜色不会硬切
