@@ -351,12 +351,11 @@ public sealed partial class WallStage
     }
 
 
-    // 12-03 jinyu「某个 UI 是黑字、另一个是白字，不统一」：整页的玻璃面板统一用一种字色（深 / 浅），
-    // 背景跟这个字色对不上的面板，由玻璃自己压暗或提亮到够对比（苹果的做法：内容色统一，材质跟着背景调）。
-    // 选哪种字色：按「为了够对比，各面板要盖多厚的白 / 黑」× 面积加起来，取盖得少的那种（带回差，动图播放中不来回跳）。
+    // 12-03 jinyu「某个 UI 是黑字、另一个是白字，不统一」：整页的玻璃面板统一用一种字色，背景跟字色对不上的面板由玻璃自己压暗补对比。
+    // 12-03 jinyu「图标是白边、别的元素是黑的，还是不统一」：首页图标（主页 / Steam / 文件夹 / Wi-Fi / 电量）本身是白描边彩色贴纸，
+    // 深字永远跟它们对不上——字色固定成浅色，亮背景上由玻璃压暗补对比（visionOS 的做法），不再按背景切深 / 浅。
     private static RwChrome? LgPageRw;
     private static bool LgPageDark;
-    private float _lgDx;
     private const float LgInkDarkMin = 0.6f, LgInkLightMax = 0.4f, LgTintMax = 0.75f;
 
     /// <summary>玻璃调色后大致的亮度（LgColor 的亮度 / 对比 / 压黑）。</summary>
@@ -374,36 +373,15 @@ public sealed partial class WallStage
         return Math.Min(a, LgTintMax);
     }
 
-    /// <summary>重新定整页字色；变了返回 true（调用方重画面板）。</summary>
+    /// <summary>定整页字色（现在固定浅字）；第一次定返回 true。</summary>
     private bool LgDecidePage(RwChrome rw, CsPage page)
     {
         if (!RwGlass || rw.Sharp == null) return false;
-        float R = rw.Raster > 0 ? rw.Raster : CsRaster, dx = _lgDx;
-        var rects = new List<(float X, float Y, float W, float H)>
-        {
-            (RwPanelL.X, RwPanelL.Y, RwPanelL.W, RwPanelL.H), (1496 - dx, 23, 386 + dx, 112),
-            (CgSearchX, CgY, CgH, CgH), (CgSearchX + CgH + CgGap, CgY, CgH, CgH), (CgSearchX + 2 * (CgH + CgGap), CgY, CgH, CgH),
-            (RwPanelRRight - CgH, CgY, CgH, CgH), (RwPanelRRight - 2 * CgH - CgGap, CgY, CgH, CgH),
-        };
-        if (_ri.TryGetValue(page, out var ri) && ri.AchItem != null) { float h = RiAchPanelH(RiAchRows); rects.Add((RiAchR - RiAchW, RiBottom - h, RiAchW, h)); }
-        double cd = 0, cl = 0;
-        foreach (var r in rects)
-        {
-            float L = -1;
-            var key = LgKey(r.X, r.Y, r.W, r.H);
-            foreach (var g in _glass.Values)
-                if (ReferenceEquals(g.Rw, rw) && g.LumV >= 0 && LgKey(g.P.X, g.P.Y, g.P.W, g.P.H) == key) { L = g.LumV; break; }
-            if (L < 0) L = LgLum(rw, r.X, r.Y, r.W, r.H, R);
-            cd += r.W * r.H * LgTintFor(L, true);
-            cl += r.W * r.H * LgTintFor(L, false);
-        }
-        bool dark;
-        if (ReferenceEquals(LgPageRw, rw)) dark = LgPageDark ? !(cl < cd * 0.75 - 500) : cd < cl * 0.75 - 500;   // 回差：另一种明显省才换
-        else dark = cd <= cl;
-        bool changed = !ReferenceEquals(LgPageRw, rw) || dark != LgPageDark;
-        LgPageRw = rw; LgPageDark = dark;
+        bool changed = !ReferenceEquals(LgPageRw, rw) || LgPageDark;
+        LgPageRw = rw; LgPageDark = false;
         return changed;
     }
+
     /// <summary>换了背景：前一张动图的实时字色 / 亮度作废，面板按新背景的静态亮度重新选字色（新动图起播后再接着实时取）。</summary>
     private void GlassResetLive(RwChrome rw)
     {
