@@ -48,6 +48,8 @@ public sealed partial class WallStage
         public (float X, float Y, float W, float H, float R, int Kind) P;
         public float Raster;
         public RwChrome? Rw;
+        /// <summary>面板背后的平均亮度（0–1，sRGB 亮度权重），亮度自适应用。</summary>
+        public float Lum = 0.5f;
     }
 
     private readonly Dictionary<SpriteVisual, GlassLayer> _glass = new();
@@ -130,7 +132,29 @@ public sealed partial class WallStage
         g.MapKey = key;
     }
 
-    private static readonly Matrix5x4 LgMatrix = LgVibrancy(LgSaturation, 1 - LgDim);
+    /// <summary>
+    /// 亮度自适应（12-03 jinyu，照 AndroidLiquidGlass AdaptiveLuminanceGlassContent）：背后平均亮度 L，l = sign(2L−1)·(2L−1)²；
+    ///   背景亮：亮度 +lerp(0.1, 0.5, l)、对比度 lerp(1, 0, l)、模糊加到 2 倍 —— 玻璃变成乳白，配黑字；
+    ///   背景暗：亮度 lerp(0.1, −0.2, −l)、对比度不变、模糊减到 1/4 —— 玻璃略压暗，配白字。
+    ///   原版模糊是 8dp → 16 / 2dp，这里按同样的倍数套在 2dp 上。
+    /// </summary>
+    private static (float Brightness, float Contrast, float BlurDp) LgAdapt(float L)
+    {
+        float l = 2 * L - 1; l = MathF.Sign(l) * l * l;
+        static float Lerp(float a, float b, float t) => a + (b - a) * t;
+        return l > 0 ? (Lerp(0.1f, 0.5f, l), Lerp(1, 0, l), LgBlurDp * Lerp(1, 2, l))
+                     : (Lerp(0.1f, -0.2f, -l), 1, LgBlurDp * Lerp(1, 0.25f, -l));
+    }
+
+    /// <summary>colorControls(brightness, contrast, saturation 1.5)，再整体 × (1 − 5 %) 压黑。</summary>
+    private static Matrix5x4 LgColor(float L)
+    {
+        var (br, ct, _) = LgAdapt(L);
+        var m = LgVibrancy(LgSaturation, ct * (1 - LgDim));
+        float off = (0.5f - 0.5f * ct + br) * (1 - LgDim);
+        m.M51 = off; m.M52 = off; m.M53 = off;
+        return m;
+    }
 
     /// <summary>AndroidLiquidGlass colorControls(saturation) 的矩阵（亮度权重 .213/.715/.072），再整体 × (1 − 5 %) 压黑。</summary>
     private static Matrix5x4 LgVibrancy(float s, float k)
@@ -156,7 +180,7 @@ public sealed partial class WallStage
         using var ds = CanvasComposition.CreateDrawingSession(surf);
         ds.Clear(Colors.Transparent);
         // 模糊 2dp → 透镜（红 / 绿 / 蓝各取一次，色散）→ 拼回三通道 → vibrancy + 压黑
-        using var blur = new GaussianBlurEffect { Source = src, BlurAmount = LgBlurDp * RwDp * R, BorderMode = EffectBorderMode.Hard, Optimization = EffectOptimization.Balanced };
+        using var blur = new GaussianBlurEffect { Source = src, BlurAmount = LgAdapt(g.Lum).BlurDp * RwDp * R, BorderMode = EffectBorderMode.Hard, Optimization = EffectOptimization.Balanced };
         DisplacementMapEffect Disp(CanvasBitmap? m) => new() { Source = blur, Displacement = m, Amount = g.MapScale, XChannelSelect = EffectChannelSelect.Red, YChannelSelect = EffectChannelSelect.Green };
         static Matrix5x4 Only(int c) => new() { M11 = c == 0 ? 1 : 0, M22 = c == 1 ? 1 : 0, M33 = c == 2 ? 1 : 0, M44 = 1 };
         using var dR = Disp(g.MapR); using var dG = Disp(g.Map); using var dB = Disp(g.MapB);
@@ -165,7 +189,7 @@ public sealed partial class WallStage
         using var cB = new ColorMatrixEffect { Source = dB, ColorMatrix = Only(2), AlphaMode = CanvasAlphaMode.Straight };
         using var rg = new ArithmeticCompositeEffect { Source1 = cR, Source2 = cG, MultiplyAmount = 0, Source1Amount = 1, Source2Amount = 1, Offset = 0, ClampOutput = true };
         using var rgb = new ArithmeticCompositeEffect { Source1 = rg, Source2 = cB, MultiplyAmount = 0, Source1Amount = 1, Source2Amount = 1, Offset = 0, ClampOutput = true };
-        using var cm = new ColorMatrixEffect { Source = rgb, ColorMatrix = LgMatrix, ClampOutput = true };
+        using var cm = new ColorMatrixEffect { Source = rgb, ColorMatrix = LgColor(g.Lum), ClampOutput = true };
         using var geo = CanvasGeometry.CreateRoundedRectangle(ds, 0, 0, p.W * R, p.H * R, p.R * R, p.R * R);
         using (ds.CreateLayer(1f, geo)) ds.DrawImage(cm);
     }
@@ -217,6 +241,7 @@ public sealed partial class WallStage
             if (g.Video.Parent == null) host.Children.InsertBelow(g.Video, panel);
             if (g.Wall.Parent == null) host.Children.InsertBelow(g.Wall, g.Video);
             g.P = p; g.Raster = raster; g.Rw = rw;
+            g.Lum = LgLum(rw, p.X, p.Y, p.W, p.H, raster);
             LgRenderWall(g);
             bool live = RwLive(rw) && _ah is { Frame: not null };
             if (live) LgRenderVideo(g, _ah!);
@@ -280,9 +305,12 @@ public sealed partial class WallStage
     /// 玻璃几乎全透明，固定一种字色在亮 / 暗背景上总有一边看不清。
     /// </summary>
     private static (Color Ink, bool Shadow) LgInk(RwChrome rw, float x, float y, float w, float h, float R)
+        => LgLum(rw, x, y, w, h, R) > 0.5f ? (Color.FromArgb(255, 0x1E, 0x1E, 0x24), false) : (Color.FromArgb(255, 0xF6, 0xF7, 0xFA), false);
+
+    /// <summary>面板背后底图的平均亮度（sRGB 亮度权重，0–1）。</summary>
+    private static float LgLum(RwChrome rw, float x, float y, float w, float h, float R)
     {
-        var dark = (Color.FromArgb(255, 0x1E, 0x1E, 0x24), false);
-        var light = (Color.FromArgb(255, 0xF6, 0xF7, 0xFA), false);
+        const float light = 0.3f;
         try
         {
             if (rw.Sharp == null) return light;
@@ -293,7 +321,7 @@ public sealed partial class WallStage
             var px = rw.Sharp.GetPixelBytes(x0, y0, pw, ph);
             double sum = 0; int n = 0;
             for (int i = 0; i < px.Length; i += 4 * 7) { sum += (0.2126 * px[i + 2] + 0.7152 * px[i + 1] + 0.0722 * px[i]) / 255; n++; }
-            return n > 0 && sum / n > 0.5 ? dark : light;
+            return n > 0 ? (float)(sum / n) : light;
         }
         catch { return light; }
     }
