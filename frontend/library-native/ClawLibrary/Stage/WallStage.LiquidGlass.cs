@@ -1,8 +1,8 @@
 // 液态玻璃面板（12-02 jinyu：首页 UI 换成液态玻璃试试，要 AndroidLiquidGlass 控制中心示例那种效果）。
 //   设置 › 外观 › 面板：磨砂（原来的 RwPanel / LiveFrost 路径，原样保留）/ 液态玻璃（这里）。
 //   做法和参数照 Kyant0/AndroidLiquidGlass 的 ControlCenterContent + RoundedRectRefractionShader：
-//     · 不模糊，只做 vibrancy（饱和度 ×1.5），表面盖 5 % 黑；
-//     · 透镜：离边 24dp 的带里，偏移 = (1 − √(1 − x²)) × 48dp（x = 1 − 深度 / 24dp），沿法线往里取样；
+//     · 12-03 改成玻璃游乐场那组：模糊 2dp，透镜带宽 = 短边一半 × 0.2、折射量 = 短边 × 0.2，色散 0.3；vibrancy（饱和度 ×1.5），表面盖 5 % 黑；
+//     · 透镜：离边 h 的带里，偏移 = (1 − √(1 − x²)) × 折射量（x = 1 − 深度 / h），沿法线往里取样；
 //       法线 = 半径取 min(圆角 × 1.5, 短边一半) 的圆角矩形梯度 + 指向中心的纵深分量，再归一；
 //     · 高光：0.5dp 描边，白 50 %，强度 = |法线 · 45°|²；没有投影。
 //   实现：每块面板的偏移量算成一张位移图（浮点），用 Win2D DisplacementMapEffect → ColorMatrix（饱和度 + 压黑）画进面板大小的面，
@@ -31,8 +31,9 @@ public sealed partial class WallStage
     /// <summary>正在画的这块玻璃面板上的字色（RwInk 先看它）。</summary>
     private static Color? LgInkOverride;
 
-    // AndroidLiquidGlass ControlCenterContent 的参数（dp；1dp = RwDp 设计单位）
-    private const float LgLensHeight = 24, LgLensAmount = 48, LgSaturation = 1.5f, LgDim = 0.05f;
+    // 12-03 jinyu 定的参数（照 AndroidLiquidGlass 玻璃游乐场的滑块）：模糊 2dp，折射带宽 0.2（× 短边一半），折射量 0.2（× 短边），色散 0.3，
+    // 圆角照设计稿不变；其余沿用控制中心款：饱和度 1.5、盖 5 % 黑、0.5dp 45° 高光、无投影。
+    private const float LgBlurDp = 2, LgLensHeightFrac = 0.2f, LgLensAmountFrac = 0.2f, LgDispersion = 0.3f, LgSaturation = 1.5f, LgDim = 0.05f;
     private const float LgHighlightWidth = 0.5f, LgHighlightAlpha = 0.5f, LgHighlightFalloff = 2f;
     private static readonly Vector2 LgHighlightDir = new(0.70710677f, 0.70710677f);   // 45°
 
@@ -41,7 +42,7 @@ public sealed partial class WallStage
         public required SpriteVisual Wall, Video;
         public required CompositionSurfaceBrush WallBrush, VideoBrush;
         public CompositionDrawingSurface? WallSurf, VideoSurf;
-        public CanvasBitmap? Map;
+        public CanvasBitmap? Map, MapR, MapB;   // 中间 / 红 / 蓝通道各一张（色散：红蓝往两边错开取样）
         public string MapKey = "";
         public float MapScale;
         public (float X, float Y, float W, float H, float R, int Kind) P;
@@ -93,13 +94,16 @@ public sealed partial class WallStage
         int w = Math.Max(1, (int)MathF.Ceiling(p.W * R)), h = Math.Max(1, (int)MathF.Ceiling(p.H * R));
         string key = $"{w}x{h}r{p.R}k{p.Kind}@{R}";
         if (g.Map != null && g.MapKey == key) return;
-        g.Map?.Dispose();
+        g.Map?.Dispose(); g.MapR?.Dispose(); g.MapB?.Dispose();
         var hs = new Vector2(p.W / 2, p.H / 2);
-        // 小胶囊（Kind 1：搜索 / 添加 / 排序…）照 AndroidLiquidGlass 的 LiquidButton：透镜 12dp / 24dp，大面板那套在小圆上会整颗变成弹珠
-        float lensH = (p.Kind == 1 ? LgLensHeight / 2 : LgLensHeight) * RwDp, amount = (p.Kind == 1 ? LgLensAmount / 2 : LgLensAmount) * RwDp;
+        // 透镜按元素短边算（游乐场的做法）：大面板、小胶囊弯的比例一样
+        float mn = MathF.Min(p.W, p.H);
+        float lensH = LgLensHeightFrac * mn / 2, amount = LgLensAmountFrac * mn;
         float grR = LgGradRadius(p.R, hs);
         float scale = 2.1f * amount * R;
         var px = new float[w * h * 4];
+        var pr = new float[w * h * 4];
+        var pb = new float[w * h * 4];
         for (int j = 0; j < h; j++)
         for (int i = 0; i < w; i++)
         {
@@ -114,14 +118,14 @@ public sealed partial class WallStage
                 if (n.LengthSquared() > 1e-8f) n = Vector2.Normalize(n);
                 off = -d * n * R;   // 往里取样
             }
+            // 色散：AndroidLiquidGlass 的 7 段光谱取样，强度 ∝ x·y / (hx·hy)（越靠四角越强）；这里折成红 +0.6、蓝 −0.6 两次错位取样
+            var dsp = LgDispersion * off * (q.X * q.Y / (hs.X * hs.Y)) * 0.6f;
             int k = (j * w + i) * 4;
-            px[k] = 0.5f + off.X / scale;
-            px[k + 1] = 0.5f + off.Y / scale;
-            px[k + 2] = 0;
-            px[k + 3] = 1;
+            void Put(float[] a, Vector2 o) { a[k] = 0.5f + o.X / scale; a[k + 1] = 0.5f + o.Y / scale; a[k + 2] = 0; a[k + 3] = 1; }
+            Put(px, off); Put(pr, off + dsp); Put(pb, off - dsp);
         }
-        var bytes = MemoryMarshal.AsBytes(px.AsSpan()).ToArray();
-        g.Map = CanvasBitmap.CreateFromBytes(G.Device, bytes, w, h, Windows.Graphics.DirectX.DirectXPixelFormat.R32G32B32A32Float, 96, CanvasAlphaMode.Ignore);
+        CanvasBitmap Bmp(float[] a) => CanvasBitmap.CreateFromBytes(G.Device, MemoryMarshal.AsBytes(a.AsSpan()).ToArray(), w, h, Windows.Graphics.DirectX.DirectXPixelFormat.R32G32B32A32Float, 96, CanvasAlphaMode.Ignore);
+        g.Map = Bmp(px); g.MapR = Bmp(pr); g.MapB = Bmp(pb);
         g.MapScale = scale;
         g.MapKey = key;
     }
@@ -151,12 +155,17 @@ public sealed partial class WallStage
         if (surf == null || (int)surf.Size.Width != w || (int)surf.Size.Height != h) { surf?.Dispose(); surf = G.Surface(w, h); }
         using var ds = CanvasComposition.CreateDrawingSession(surf);
         ds.Clear(Colors.Transparent);
-        using var disp = new DisplacementMapEffect
-        {
-            Source = src, Displacement = g.Map, Amount = g.MapScale,
-            XChannelSelect = EffectChannelSelect.Red, YChannelSelect = EffectChannelSelect.Green,
-        };
-        using var cm = new ColorMatrixEffect { Source = disp, ColorMatrix = LgMatrix, ClampOutput = true };
+        // 模糊 2dp → 透镜（红 / 绿 / 蓝各取一次，色散）→ 拼回三通道 → vibrancy + 压黑
+        using var blur = new GaussianBlurEffect { Source = src, BlurAmount = LgBlurDp * RwDp * R, BorderMode = EffectBorderMode.Hard, Optimization = EffectOptimization.Balanced };
+        DisplacementMapEffect Disp(CanvasBitmap? m) => new() { Source = blur, Displacement = m, Amount = g.MapScale, XChannelSelect = EffectChannelSelect.Red, YChannelSelect = EffectChannelSelect.Green };
+        static Matrix5x4 Only(int c) => new() { M11 = c == 0 ? 1 : 0, M22 = c == 1 ? 1 : 0, M33 = c == 2 ? 1 : 0, M44 = 1 };
+        using var dR = Disp(g.MapR); using var dG = Disp(g.Map); using var dB = Disp(g.MapB);
+        using var cR = new ColorMatrixEffect { Source = dR, ColorMatrix = Only(0), AlphaMode = CanvasAlphaMode.Straight };
+        using var cG = new ColorMatrixEffect { Source = dG, ColorMatrix = Only(1), AlphaMode = CanvasAlphaMode.Straight };
+        using var cB = new ColorMatrixEffect { Source = dB, ColorMatrix = Only(2), AlphaMode = CanvasAlphaMode.Straight };
+        using var rg = new ArithmeticCompositeEffect { Source1 = cR, Source2 = cG, MultiplyAmount = 0, Source1Amount = 1, Source2Amount = 1, Offset = 0, ClampOutput = true };
+        using var rgb = new ArithmeticCompositeEffect { Source1 = rg, Source2 = cB, MultiplyAmount = 0, Source1Amount = 1, Source2Amount = 1, Offset = 0, ClampOutput = true };
+        using var cm = new ColorMatrixEffect { Source = rgb, ColorMatrix = LgMatrix, ClampOutput = true };
         using var geo = CanvasGeometry.CreateRoundedRectangle(ds, 0, 0, p.W * R, p.H * R, p.R * R, p.R * R);
         using (ds.CreateLayer(1f, geo)) ds.DrawImage(cm);
     }
@@ -258,7 +267,7 @@ public sealed partial class WallStage
             try
             {
                 foreach (var v in new[] { g.Wall, g.Video }) { (v.Parent as ContainerVisual)?.Children.Remove(v); v.Dispose(); }
-                g.WallSurf?.Dispose(); g.VideoSurf?.Dispose(); g.Map?.Dispose();
+                g.WallSurf?.Dispose(); g.VideoSurf?.Dispose(); g.Map?.Dispose(); g.MapR?.Dispose(); g.MapB?.Dispose();
             }
             catch (ObjectDisposedException) { }
             _glass.Remove(panel);
