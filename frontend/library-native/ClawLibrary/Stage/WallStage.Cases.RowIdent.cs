@@ -23,6 +23,7 @@ public sealed partial class WallStage
     // 片名台：左对齐第一张卡，底边在焦点卡放大后的上沿上面
     private const float RiX = RwX, RiW = 760, RiH = 300, RiBottom = RwY - RwH * (RwFocus - 1) / 2 - 34;
     private const float RiY = RiBottom - RiH;
+    private const float RiPad = 80;
     private const float RwUnfocused = 0.94f, RwUnfocusedDim = 0.2f;
 
     // 光台：焦点卡底边往下、比卡宽一圈
@@ -30,8 +31,8 @@ public sealed partial class WallStage
 
     private sealed class RiState
     {
-        public SpriteVisual Ident = null!, Shade = null!, Pool = null!, Ach = null!;
-        public CompositionDrawingSurface? IdentSurf, ShadeSurf, PoolSurf, AchSurf;
+        public SpriteVisual Ident = null!, Shade = null!, Pool = null!, Ach = null!, Top = null!;
+        public CompositionDrawingSurface? IdentSurf, ShadeSurf, PoolSurf, AchSurf, TopSurf;
         public string Key = "";
         public int Seq;
         /// <summary>右侧成就小面板（设计坐标，点它进成就页）；没有成就时为 null。</summary>
@@ -48,10 +49,12 @@ public sealed partial class WallStage
     {
         if (page.Tab != 0 || page.Rw is not { } rw || _ri.ContainsKey(page)) return;
         SpriteVisual Sp() => G.Sprite(G.C.CreateSurfaceBrush(), relative: false);
-        var ri = new RiState { Ident = Sp(), Shade = Sp(), Pool = Sp(), Ach = Sp() };
+        var ri = new RiState { Ident = Sp(), Shade = Sp(), Pool = Sp(), Ach = Sp(), Top = Sp() };
         _ri[page] = ri;
         // 暗角在背景层（壁纸上、面板下），片名和光台在内容层最底下（卡片下面）
         rw.Ui.Children.InsertAtBottom(ri.Shade);
+        rw.Ui.Children.InsertAtBottom(ri.Top);
+        RiPaintTop(ri);
         page.Content.Children.InsertAtBottom(ri.Ident);
         page.Content.Children.InsertAtBottom(ri.Pool);
         page.Content.Children.InsertAtBottom(ri.Ach);
@@ -66,7 +69,7 @@ public sealed partial class WallStage
     private void RiDispose(CsPage page)
     {
         if (!_ri.Remove(page, out var ri)) return;
-        foreach (var s in new[] { ri.IdentSurf, ri.ShadeSurf, ri.PoolSurf, ri.AchSurf }) s?.Dispose();
+        foreach (var s in new[] { ri.IdentSurf, ri.ShadeSurf, ri.PoolSurf, ri.AchSurf, ri.TopSurf }) s?.Dispose();
         foreach (var r in ri.AchRecent) r.Icon?.Dispose();
     }
 
@@ -78,6 +81,27 @@ public sealed partial class WallStage
         v.Size = new Vector2(w, h);
         v.Offset = new Vector3(x, y, 0);
         return surf;
+    }
+
+    /// <summary>
+    /// 顶边托底（12-03 jinyu：P3R 这类大白横幅上顶栏看不清）：只在屏幕最上面 260 一条，很淡的黑往下缓动淡开，
+    /// 和 Apple TV / PS5 主页一样只托住有界面的那一条边，画面中间不动。
+    /// </summary>
+    private void RiPaintTop(RiState ri)
+    {
+        float w = CsW, h = 260;
+        using var ds = CanvasComposition.CreateDrawingSession(RiSurf(ref ri.TopSurf, ri.Top, 0, 0, w, h));
+        ds.Clear(Colors.Transparent);
+        ds.Transform = Matrix3x2.CreateScale(CsRaster);
+        const int N = 9;
+        var st = new CanvasGradientStop[N];
+        for (int i = 0; i < N; i++)
+        {
+            float t = i / (float)(N - 1), e = 1 - t;
+            st[i] = new CanvasGradientStop { Position = t, Color = Color.FromArgb((byte)(40 * e * e * e), 0, 0, 0) };   // 顶上约 16 %，三次方缓动淡到 0
+        }
+        using var br = new CanvasLinearGradientBrush(ds, st) { StartPoint = new Vector2(0, 0), EndPoint = new Vector2(0, h) };
+        ds.FillRectangle(0, 0, w, h, br);
     }
 
     /// <summary>左下暗角：从左下角往右上淡开，只为托住片名，几乎看不出来。</summary>
@@ -263,7 +287,7 @@ public sealed partial class WallStage
             }
             else RiPaintPool(ri, colors);
             if (g == null) { ri.Ach.Opacity = 0; return; }
-            var at = new Vector3(RiX, RiY, 0);
+            var at = new Vector3(RiX - RiPad, RiY - RiPad, 0);
             var achAt = ri.Ach.Offset;
             bool achShow = painted;
             if (Reduced) { ri.Ident.Offset = at; ri.Ident.Opacity = 1; ri.Ach.Offset = achAt; ri.Ach.Opacity = achShow ? 1 : 0; return; }
@@ -420,10 +444,11 @@ public sealed partial class WallStage
 
     private void RiPaintIdent(RiState ri, LibraryItem? g, CanvasBitmap? logo)
     {
-        using var ds = CanvasComposition.CreateDrawingSession(RiSurf(ref ri.IdentSurf, ri.Ident, RiX, RiY, RiW, RiH));
+        // 画布四周多留 RiPad：标志后面的暗晕不会被画布边切出直边
+        using var ds = CanvasComposition.CreateDrawingSession(RiSurf(ref ri.IdentSurf, ri.Ident, RiX - RiPad, RiY - RiPad, RiW + 2 * RiPad, RiH + 2 * RiPad));
         ds.Clear(Colors.Transparent);
         if (g == null) return;
-        ds.Transform = Matrix3x2.CreateScale(CsRaster);
+        ds.Transform = Matrix3x2.CreateTranslation(RiPad, RiPad) * Matrix3x2.CreateScale(CsRaster);
         float bottom = RiH;
         using var art = new CanvasCommandList(ds);
         using (var s = art.CreateDrawingSession())
@@ -451,9 +476,16 @@ public sealed partial class WallStage
                 s.DrawText(g.Title, new Windows.Foundation.Rect(0, bottom - 200, RiW - 40, 200), Colors.White, tf);
             }
         }
+        // 12-03：亮横幅上白色标志看不清——先垫一圈很宽很淡的暗晕，再叠原来那层贴身投影
+        using (var halo = new ShadowEffect { Source = art, BlurAmount = 34 * CsRaster, ShadowColor = Color.FromArgb(80, 0, 0, 0) })
+        {
+            var t = ds.Transform; ds.Transform = Matrix3x2.Identity;
+            ds.DrawImage(halo);
+            ds.Transform = t;
+        }
         using (var shadow = new ShadowEffect { Source = art, BlurAmount = 10 * CsRaster, ShadowColor = Color.FromArgb(150, 0, 0, 0) })
         {
-            var t = ds.Transform; ds.Transform = Matrix3x2.CreateTranslation(0, 3 * CsRaster);
+            var t = ds.Transform; ds.Transform = Matrix3x2.CreateTranslation(0, 3 * CsRaster);   // 只往下错 3（art 里已经带了 RiPad 平移）
             ds.DrawImage(shadow);
             ds.Transform = t;
         }

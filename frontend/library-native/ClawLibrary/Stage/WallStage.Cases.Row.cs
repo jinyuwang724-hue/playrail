@@ -217,6 +217,7 @@ public sealed partial class WallStage
             After(380, () => { try { wall.Brush = brush; host.Children.Remove(fade); fade.Dispose(); } catch (ObjectDisposedException) { } });
         }
         else rw.Wall.Brush = brush;
+        GlassResetLive(rw);   // 12-03：上一张动图的实时字色别带到新背景上（P3R 白底上搜索 / 设置钮还是白图标）
         try { if (!rw.Disposed) RwPaintPanels(page); } catch (Exception ex) { Log.Error("row panels", ex); }
         CsBgReady(page, entry);
     }

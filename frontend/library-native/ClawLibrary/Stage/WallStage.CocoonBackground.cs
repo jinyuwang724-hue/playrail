@@ -92,9 +92,35 @@ public sealed partial class WallStage
     ///   从横幅 45 % 高处开始出现、到底边渐隐；③ 清晰的横幅，从 50 % 到 92 % 渐隐。
     ///   于是往下看是「清晰 → 渐渐变糊 → 只剩颜色」，没有一条明显的分界。
     /// </summary>
-    private static void RwDrawCoverBg(CanvasDrawingSession ds, CanvasBitmap bmp, int pw, int ph, bool sharp = true)
+    // ---------------- 横幅压高光（12-03 jinyu：P3R 大片纯白 + 电光蓝很刺眼；业界做法是压高光、不整体压暗） ----------------
+    // 每个通道过一条软膝曲线：0.62 以下原样，往上用指数曲线收到最高 0.86（膝点处斜率 = 1，看不出折点）。
+    // 中间调和颜色基本不动，只是纯白 / 纯色不再顶满。静态横幅、首帧图、动图每一帧都走这条曲线，所以接得上。
+    private const float RwToneKnee = 0.62f, RwToneCeil = 0.86f;
+    private static readonly float[] RwToneTable = MakeToneTable();
+
+    private static float[] MakeToneTable()
     {
-        var b = bmp.Bounds;
+        const int N = 64;
+        var t = new float[N];
+        double a = 1.0, k = RwToneKnee, c = RwToneCeil, den = 1 - Math.Exp(-a);
+        for (int i = 0; i < N; i++)
+        {
+            double x = i / (double)(N - 1);
+            t[i] = (float)(x <= k ? x : k + (c - k) * (1 - Math.Exp(-a * (x - k) / (1 - k))) / den);
+        }
+        return t;
+    }
+
+    /// <summary>横幅压高光（TableTransfer，用完要 Dispose）。</summary>
+    internal static TableTransferEffect RwTone(Windows.Graphics.Effects.IGraphicsEffectSource src) => new()
+    {
+        Source = src, RedTable = RwToneTable, GreenTable = RwToneTable, BlueTable = RwToneTable, AlphaDisable = true, ClampOutput = true,
+    };
+
+    private static void RwDrawCoverBg(CanvasDrawingSession ds, CanvasBitmap bmp0, int pw, int ph, bool sharp = true)
+    {
+        using var bmp = RwTone(bmp0);
+        var b = bmp0.Bounds;
         var dev = ds.Device;
         float scale = pw / 1920f;
         double k = Math.Max(pw / b.Width, ph * 0.9 / b.Height);   // 11-29：再放大，模糊区压到卡片后面（卡片上沿约 0.6 屏高）

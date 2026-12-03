@@ -24,6 +24,8 @@ public sealed partial class WallStage
         public required MediaPlayer Player;
         public required SpriteVisual Sprite;
         public CanvasRenderTarget? Frame;
+        /// <summary>解码器原样拷出来的一帧；压过高光（RwTone）再画进 Frame，背景、玻璃、取亮度都用 Frame。</summary>
+        public CanvasRenderTarget? Raw;
         public CompositionDrawingSurface? Surf;
         public int Pending, Frames, PostSeek;
         public Vector2 VSize;
@@ -143,11 +145,19 @@ public sealed partial class WallStage
                 if (st.Frame == null)
                 {
                     st.Frame = new CanvasRenderTarget(G.Device, vw, vh, 96);
+                    st.Raw = new CanvasRenderTarget(G.Device, vw, vh, 96);
                     using (var cd = st.Frame.CreateDrawingSession()) cd.Clear(Colors.Transparent);   // 新纹理里是显存里的旧内容（上一张背景），先清掉
+                    using (var cd = st.Raw.CreateDrawingSession()) cd.Clear(Colors.Transparent);
                     st.Surf = G.Surface((int)vw, (int)vh);
                     st.VSize = new Vector2(vw, vh);
                 }
-                st.Player.CopyFrameToVideoSurface(st.Frame);
+                st.Player.CopyFrameToVideoSurface(st.Raw!);
+                using (var fd = st.Frame.CreateDrawingSession())
+                using (var tone = RwTone(st.Raw!))
+                {
+                    fd.Clear(Colors.Transparent);
+                    fd.DrawImage(tone);
+                }
                 // 12-03 jinyu「容器背景会很快闪黑 / 闪一下旧背景」：跳转后头几帧拷出来的常是还没解出图的黑帧或旧显存，
                 // 先只拷不显示，第 3 帧起才挂上（画面停在首帧图上，看不出来）
                 if (++st.PostSeek < 3) return;
@@ -250,6 +260,7 @@ public sealed partial class WallStage
                     st.Sprite.Dispose();
                     st.Surf?.Dispose();
                     st.Frame?.Dispose();
+                    st.Raw?.Dispose();
                 }
                 catch (ObjectDisposedException) { }
             }

@@ -54,6 +54,8 @@ public sealed partial class WallStage
         public float Lum = 0.5f;
         /// <summary>动图层用的亮度：每隔几帧按动图画面重取，再平滑过去（AndroidLiquidGlass 是 1 秒动画）。</summary>
         public float LumV = -1, LumVTarget = 0.5f;
+        /// <summary>面板背后的平均彩度（max − min，0–1）：背景本来就很艳时玻璃少加饱和（12-03 P3R 电光蓝面板刺眼）。</summary>
+        public float Chroma, ChromaV = -1;
         /// <summary>字色现在是不是深色（带回差，避免在 0.5 附近来回跳）。</summary>
         public bool InkDark;
     }
@@ -155,15 +157,19 @@ public sealed partial class WallStage
     {
         float l = 2 * L - 1; l = MathF.Sign(l) * l * l;
         static float Lerp(float a, float b, float t) => a + (b - a) * t;
-        return l > 0 ? (Lerp(0.1f, 0.5f, l), Lerp(1, 0, l), LgBlurDp * Lerp(1, 2, l))
+        // 12-03 jinyu「P3R 很刺眼」：亮背景不再往亮里推、也不把对比压到 0（那样是一块奶白），
+        // 改成苹果常规款玻璃那样：多磨砂一点、对比略收，字换深色
+        return l > 0 ? (Lerp(0.1f, 0.02f, l), Lerp(1, 0.7f, l), LgBlurDp * Lerp(1, 4, l))
                      : (Lerp(0.1f, -0.2f, -l), 1, LgBlurDp * Lerp(1, 0.25f, -l));
     }
 
     /// <summary>colorControls(brightness, contrast, saturation 1.5)，再整体 × (1 − 5 %) 压黑。</summary>
-    private static Matrix5x4 LgColor(float L)
+    private static Matrix5x4 LgColor(float L, float chroma = 0)
     {
         var (br, ct, _) = LgAdapt(L);
-        var m = LgVibrancy(LgSaturation, ct * (1 - LgDim));
+        // 背景彩度高（饱和的纯色大块）时饱和增强从 1.5 收到 1.0
+        float t = Math.Clamp((chroma - 0.25f) / 0.35f, 0, 1); t = t * t * (3 - 2 * t);
+        var m = LgVibrancy(LgSaturation + (1 - LgSaturation) * t, ct * (1 - LgDim));
         float off = (0.5f - 0.5f * ct + br) * (1 - LgDim);
         m.M51 = off; m.M52 = off; m.M53 = off;
         return m;
@@ -184,7 +190,7 @@ public sealed partial class WallStage
     }
 
     /// <summary>把 src（已经换算到面板像素坐标）经过透镜和 vibrancy 画进面板大小的面，裁成圆角。</summary>
-    private void LgRender(GlassLayer g, ref CompositionDrawingSurface? surf, ICanvasImage src, float lum)
+    private void LgRender(GlassLayer g, ref CompositionDrawingSurface? surf, ICanvasImage src, float lum, float chroma)
     {
         LgEnsureMap(g);
         var p = g.P; float R = g.Raster;
@@ -202,7 +208,7 @@ public sealed partial class WallStage
         using var cB = new ColorMatrixEffect { Source = dB, ColorMatrix = Only(2), AlphaMode = CanvasAlphaMode.Straight };
         using var rg = new ArithmeticCompositeEffect { Source1 = cR, Source2 = cG, MultiplyAmount = 0, Source1Amount = 1, Source2Amount = 1, Offset = 0, ClampOutput = true };
         using var rgb = new ArithmeticCompositeEffect { Source1 = rg, Source2 = cB, MultiplyAmount = 0, Source1Amount = 1, Source2Amount = 1, Offset = 0, ClampOutput = true };
-        using var cm = new ColorMatrixEffect { Source = rgb, ColorMatrix = LgColor(lum), ClampOutput = true };
+        using var cm = new ColorMatrixEffect { Source = rgb, ColorMatrix = LgColor(lum, chroma), ClampOutput = true };
         using var geo = CanvasGeometry.CreateRoundedRectangle(ds, 0, 0, p.W * R, p.H * R, p.R * R, p.R * R);
         using (ds.CreateLayer(1f, geo)) ds.DrawImage(cm);
     }
@@ -212,7 +218,7 @@ public sealed partial class WallStage
         if (g.Rw?.Sharp is not { } sharp) return;
         var p = g.P; float R = g.Raster;
         using var src = new Transform2DEffect { Source = sharp, TransformMatrix = Matrix3x2.CreateTranslation(-p.X * R, -p.Y * R) };
-        LgRender(g, ref g.WallSurf, src, g.Lum);
+        LgRender(g, ref g.WallSurf, src, g.Lum, g.Chroma);
         g.WallBrush.Surface = g.WallSurf;
     }
 
@@ -227,7 +233,7 @@ public sealed partial class WallStage
             Source = ah.Frame,
             TransformMatrix = Matrix3x2.CreateScale(k * R) * Matrix3x2.CreateTranslation(((CsW - vw * k) / 2 - p.X) * R, -p.Y * R),
         };
-        LgRender(g, ref g.VideoSurf, src, g.LumV >= 0 ? g.LumV : g.Lum);
+        LgRender(g, ref g.VideoSurf, src, g.LumV >= 0 ? g.LumV : g.Lum, g.ChromaV >= 0 ? g.ChromaV : g.Chroma);
         g.VideoBrush.Surface = g.VideoSurf;
     }
 
@@ -254,7 +260,7 @@ public sealed partial class WallStage
             if (g.Video.Parent == null) host.Children.InsertBelow(g.Video, panel);
             if (g.Wall.Parent == null) host.Children.InsertBelow(g.Wall, g.Video);
             g.P = p; g.Raster = raster; g.Rw = rw;
-            g.Lum = LgLum(rw, p.X, p.Y, p.W, p.H, raster);
+            g.Lum = LgLum(rw, p.X, p.Y, p.W, p.H, raster, out g.Chroma);
             // 12-03 jinyu「切换时容器背景会闪黑一下」：背景是 360 ms 淡入换的，玻璃底图层却一下就换成新背景（新背景暗处就是一块黑）。
             // 背景在淡入换的时候，旧的玻璃底图留在上面跟着同样的曲线淡出。
             CompositionDrawingSurface? oldSurf = null;
@@ -265,7 +271,7 @@ public sealed partial class WallStage
             LgRenderWall(g);
             if (oldSurf != null) LgFadeOut(g, panel, host, oldSurf, 360 - (int)since);
             bool live = RwLive(rw) && _ah is { Frame: not null };
-            if (!live) { g.LumV = -1; LgLiveInk.Remove(LgKey(p.X, p.Y, p.W, p.H)); }
+            if (!live) { g.LumV = -1; g.ChromaV = -1; LgLiveInk.Remove(LgKey(p.X, p.Y, p.W, p.H)); }
             else if (g.LumV < 0) { g.LumV = g.LumVTarget = g.Lum; g.InkDark = g.Lum > 0.5f; }
             if (live) LgRenderVideo(g, _ah!);
 
@@ -338,6 +344,17 @@ public sealed partial class WallStage
         }
     }
 
+    /// <summary>换了背景：前一张动图的实时字色 / 亮度作废，面板按新背景的静态亮度重新选字色（新动图起播后再接着实时取）。</summary>
+    private void GlassResetLive(RwChrome rw)
+    {
+        foreach (var g in _glass.Values)
+        {
+            if (!ReferenceEquals(g.Rw, rw)) continue;
+            LgLiveInk.Remove(LgKey(g.P.X, g.P.Y, g.P.W, g.P.H));
+            g.LumV = -1; g.ChromaV = -1;
+        }
+    }
+
     /// <summary>动图停了：藏起动图层；只有字色和静态底图该用的不一样时才重画面板。</summary>
     private void GlassGoStatic(RwChrome rw, CsPage page)
     {
@@ -348,7 +365,7 @@ public sealed partial class WallStage
             g.Video.IsVisible = false;
             LgLiveInk.Remove(LgKey(g.P.X, g.P.Y, g.P.W, g.P.H));
             if (g.LumV >= 0 && g.InkDark != g.Lum > 0.5f) repaint = true;
-            g.LumV = -1;
+            g.LumV = -1; g.ChromaV = -1;
         }
         if (repaint) RwPaintPanels(page);
     }
@@ -374,15 +391,20 @@ public sealed partial class WallStage
             if (!g.Video.IsVisible || g.Rw is not { Disposed: false } rw || !ReferenceEquals(ah.Page.Rw, rw)) continue;
             try
             {
-                if (lum != null) g.LumVTarget = LgAvg(lum, g.P.X, g.P.Y, g.P.W, g.P.H) ?? g.Lum;
-                if (g.LumV < 0) g.LumV = g.LumVTarget;
-                g.LumV += (g.LumVTarget - g.LumV) * MathF.Min(1, dt / 0.33f);   // 约 1 秒平滑过去
-                // 字色带回差：过 0.56 换深字、低于 0.44 换浅字
-                bool dark = g.InkDark ? g.LumV > 0.44f : g.LumV > 0.56f;
-                var key = LgKey(g.P.X, g.P.Y, g.P.W, g.P.H);
-                LgLiveInk[key] = dark;
-                if (dark != g.InkDark) flip = true;
-                g.InkDark = dark;
+                // 只有当前这张动图取亮度定字色；正在淡出的旧动图不再改字色（换背景时 GlassResetLive 已按新背景重选）
+                if (ReferenceEquals(ah, _ah))
+                {
+                    if (lum != null) { g.LumVTarget = LgAvg(lum, g.P.X, g.P.Y, g.P.W, g.P.H) ?? g.Lum; g.ChromaV = LgAvgChroma(lum, g.P.X, g.P.Y, g.P.W, g.P.H) ?? g.Chroma; }
+                    else if (g.LumV < 0) g.LumVTarget = g.Lum;
+                    if (g.LumV < 0) g.LumV = g.LumVTarget;
+                    g.LumV += (g.LumVTarget - g.LumV) * MathF.Min(1, dt / 0.33f);   // 约 1 秒平滑过去
+                    // 字色带回差：过 0.56 换深字、低于 0.44 换浅字
+                    bool dark = g.InkDark ? g.LumV > 0.44f : g.LumV > 0.56f;
+                    var key = LgKey(g.P.X, g.P.Y, g.P.W, g.P.H);
+                    LgLiveInk[key] = dark;
+                    if (dark != g.InkDark) flip = true;
+                    g.InkDark = dark;
+                }
                 LgRenderVideo(g, ah);
             }
             catch (Exception ex) { Log.Warn($"liquid glass frame: {ex.Message}"); g.Video.IsVisible = false; }
@@ -404,6 +426,24 @@ public sealed partial class WallStage
             ds.DrawImage(ah.Frame, new Windows.Foundation.Rect((CsW - vw * k) / 2 / LgLumDiv, 0, vw * k / LgLumDiv, vh * k / LgLumDiv), ah.Frame!.Bounds, 1, CanvasImageInterpolation.Linear);
         }
         return _lgLumRt.GetPixelBytes();
+    }
+
+    /// <summary>缩小图里一个设计矩形的平均彩度（max − min）。</summary>
+    private float? LgAvgChroma(byte[] px, float x, float y, float w, float h)
+    {
+        int W = (int)(CsW / LgLumDiv), H = (int)(CsH / LgLumDiv);
+        int x0 = Math.Clamp((int)(x / LgLumDiv), 0, W - 1), x1 = Math.Clamp((int)MathF.Ceiling((x + w) / LgLumDiv), x0 + 1, W);
+        int y0 = Math.Clamp((int)(y / LgLumDiv), 0, H - 1), y1 = Math.Clamp((int)MathF.Ceiling((y + h) / LgLumDiv), y0 + 1, H);
+        double sum = 0; int n = 0;
+        for (int j = y0; j < y1; j++)
+        for (int i = x0; i < x1; i++)
+        {
+            int k = (j * W + i) * 4;
+            if (px[k + 3] < 200) continue;
+            int mx = Math.Max(px[k], Math.Max(px[k + 1], px[k + 2])), mn = Math.Min(px[k], Math.Min(px[k + 1], px[k + 2]));
+            sum += (mx - mn) / 255.0; n++;
+        }
+        return n > 0 ? (float)(sum / n) : null;
     }
 
     /// <summary>缩小图里一个设计矩形的平均亮度（只算有画面的像素；没有就返回 null）。</summary>
@@ -449,9 +489,12 @@ public sealed partial class WallStage
             ? (Color.FromArgb(255, 0x1E, 0x1E, 0x24), false) : (Color.FromArgb(255, 0xF6, 0xF7, 0xFA), false);
 
     /// <summary>面板背后底图的平均亮度（sRGB 亮度权重，0–1）。</summary>
-    private static float LgLum(RwChrome rw, float x, float y, float w, float h, float R)
+    private static float LgLum(RwChrome rw, float x, float y, float w, float h, float R) => LgLum(rw, x, y, w, h, R, out _);
+
+    private static float LgLum(RwChrome rw, float x, float y, float w, float h, float R, out float chroma)
     {
         const float light = 0.3f;
+        chroma = 0;
         try
         {
             if (rw.Sharp == null) return light;
@@ -460,8 +503,13 @@ public sealed partial class WallStage
             int ph = Math.Min((int)rw.Sharp.SizeInPixels.Height - y0, (int)(h * R));
             if (pw <= 0 || ph <= 0) return light;
             var px = rw.Sharp.GetPixelBytes(x0, y0, pw, ph);
-            double sum = 0; int n = 0;
-            for (int i = 0; i < px.Length; i += 4 * 7) { sum += (0.2126 * px[i + 2] + 0.7152 * px[i + 1] + 0.0722 * px[i]) / 255; n++; }
+            double sum = 0, cs = 0; int n = 0;
+            for (int i = 0; i < px.Length; i += 4 * 7)
+            {
+                sum += (0.2126 * px[i + 2] + 0.7152 * px[i + 1] + 0.0722 * px[i]) / 255; n++;
+                cs += (Math.Max(px[i], Math.Max(px[i + 1], px[i + 2])) - Math.Min(px[i], Math.Min(px[i + 1], px[i + 2]))) / 255.0;
+            }
+            if (n > 0) chroma = (float)(cs / n);
             return n > 0 ? (float)(sum / n) : light;
         }
         catch { return light; }
