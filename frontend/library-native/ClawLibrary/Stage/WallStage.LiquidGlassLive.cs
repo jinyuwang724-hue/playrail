@@ -33,6 +33,45 @@ public sealed partial class WallStage
         public required SpriteVisual Tint;
         public string RingKey = "", FxKey = "", SrcKey = "";
         public readonly List<IDisposable> Extra = new();
+        /// <summary>共用全屏取画面时：这块玻璃取画面区域的左上角在 rw.Scene 里的位置（属性 o，跟着面板所在层动）。</summary>
+        public CompositionPropertySet? Pos;
+        public CompositionVisualSurface? Shared;
+    }
+
+    /// <summary>
+    /// 12-04：每个 rw 只对背景（rw.Scene）整屏取一次画面，所有玻璃面板的环共用（刷子的平移跟着面板位置用表达式动）；
+    /// false = 每块面板各取一次自己那块。12-04 在动态横幅上实测：共用整屏 32 帧、各取各的 47 帧（整屏取画面面积大得多）——默认关。
+    /// </summary>
+    internal static bool LgSharedOn = false;
+    private readonly Dictionary<RwChrome, CompositionVisualSurface> _lgShared = new();
+
+    private CompositionVisualSurface LgSharedSurf(RwChrome rw)
+    {
+        foreach (var k in _lgShared.Keys.Where(k => k.Disposed).ToList()) { try { _lgShared[k].Dispose(); } catch (ObjectDisposedException) { } _lgShared.Remove(k); }
+        if (_lgShared.TryGetValue(rw, out var s)) return s;
+        s = G.C.CreateVisualSurface();
+        s.SourceVisual = rw.Scene ?? rw.Back;
+        s.SourceOffset = Vector2.Zero;
+        s.SourceSize = new Vector2(CsW, CsH);
+        _lgShared[rw] = s;
+        return s;
+    }
+
+    /// <summary>环 / 中间那张的取画面刷子：M 把「面板取画面区域」坐标（左上 = 面板 − m）变到精灵坐标。</summary>
+    private CompositionSurfaceBrush LgSrcBrush(GlassLive lv, Matrix3x2 M)
+    {
+        var b = G.C.CreateSurfaceBrush(lv.Shared != null ? lv.Shared : lv.Surf);
+        b.Stretch = CompositionStretch.None;
+        b.HorizontalAlignmentRatio = 0;
+        b.VerticalAlignmentRatio = 0;
+        if (lv.Shared == null || lv.Pos == null) { b.TransformMatrix = M; return b; }
+        lv.Pos.TryGetVector2("o", out var o);
+        b.TransformMatrix = Matrix3x2.CreateTranslation(-o) * M;
+        var e = G.C.CreateExpressionAnimation("Matrix3x2.CreateTranslation(-ps.o) * M");
+        e.SetReferenceParameter("ps", lv.Pos);
+        e.SetMatrix3x2Parameter("M", M);
+        b.StartAnimation("TransformMatrix", e);
+        return b;
     }
 
     private readonly Dictionary<string, CompositionEffectFactory> _lgFx = new();
@@ -65,8 +104,11 @@ public sealed partial class WallStage
             host.Children.InsertBelow(root, panel);
         }
         var src = rw.Scene ?? rw.Back;
-        lv.Surf.SourceVisual = src;
+        bool shared = LgSharedOn && LgRgbOn;
+        lv.Shared = shared ? LgSharedSurf(rw) : null;
+        lv.Surf.SourceVisual = shared ? null : src;
         lv.Surf.SourceSize = new Vector2(p.W + 2 * m, p.H + 2 * m);
+        if (lv.Pos == null) { lv.Pos = G.C.CreatePropertySet(); lv.Pos.InsertVector2("o", Vector2.Zero); }
 
         var size = new Vector2(p.W, p.H);
         lv.Root.Size = size; lv.Layer.Size = size; lv.Tint.Size = size;
@@ -75,7 +117,7 @@ public sealed partial class WallStage
         clipGeo.CornerRadius = new Vector2(p.R);
         lv.Root.Clip = G.C.CreateGeometricClip(clipGeo);
 
-        string ringKey = $"{p.W:0.#}x{p.H:0.#}r{p.R:0.#}m{m}{(LgRgbOn ? "rgb" + LgRgbMinSide : "")}";
+        string ringKey = $"{p.W:0.#}x{p.H:0.#}r{p.R:0.#}m{m}{(LgRgbOn ? "rgb" + LgRgbMinSide : "")}{(shared ? "s" + lv.Shared!.GetHashCode() : "")}";
         if (lv.RingKey != ringKey)
         {
             lv.RingKey = ringKey;
@@ -145,7 +187,7 @@ public sealed partial class WallStage
             if (srcUp.Contains(v)) { common = v; break; }
             chain.Add(v);
         }
-        if (common == null) { lv.Surf.StopAnimation("SourceOffset"); lv.Surf.SourceOffset = baseOff; return; }
+        if (common == null) { lv.Surf.StopAnimation("SourceOffset"); lv.Surf.SourceOffset = baseOff; lv.Pos?.StopAnimation("o"); lv.Pos?.InsertVector2("o", baseOff); return; }
         // 取画面根那边到公共祖先的偏移（都是固定的）
         var srcOff = Vector2.Zero;
         foreach (var v in srcUp) { if (v == common) break; srcOff += new Vector2(v.Offset.X, v.Offset.Y); }
@@ -156,13 +198,19 @@ public sealed partial class WallStage
         e.SetReferenceParameter("s", panel);
         e.SetVector2Parameter("b", baseOff - srcOff);
         for (int i = 0; i < chain.Count; i++) e.SetReferenceParameter($"h{i}", chain[i]);
-        try { lv.Surf.StartAnimation("SourceOffset", e); lv.SrcKey = key; }
+        try
+        {
+            if (lv.Shared != null && lv.Pos != null) lv.Pos.StartAnimation("o", e);
+            else lv.Surf.StartAnimation("SourceOffset", e);
+            lv.SrcKey = key;
+        }
         catch (Exception ex)
         {
             Log.Warn($"liquid glass source anim: {ex.Message}");
             var o = new Vector2(panel.Offset.X, panel.Offset.Y) + baseOff - srcOff;
             foreach (var v in chain) o += new Vector2(v.Offset.X, v.Offset.Y);
             lv.Surf.SourceOffset = o;
+            lv.Pos?.InsertVector2("o", o);
         }
     }
 
@@ -277,9 +325,7 @@ public sealed partial class WallStage
                 lv.Extra.Add(vsf);
             }
             // 中间不偏移的一整张垫底（每个通道只画一次整块），环带只画自己那一圈（环形裁剪，不再一圈圈整块叠画）
-            var cb = G.C.CreateSurfaceBrush(lv.Surf);
-            cb.Stretch = CompositionStretch.None; cb.HorizontalAlignmentRatio = 0; cb.VerticalAlignmentRatio = 0;
-            cb.TransformMatrix = Matrix3x2.CreateTranslation(-m, -m);
+            var cb = LgSrcBrush(lv, Matrix3x2.CreateTranslation(-m, -m));
             var center = G.Sprite(cb, relative: false);
             center.Size = size;
             box.Children.InsertAtTop(center);
@@ -297,11 +343,7 @@ public sealed partial class WallStage
                         us.Add(q + hs + off + (ch == 0 ? dsp : ch == 2 ? -dsp : Vector2.Zero) + new Vector2(m));
                     }
                 if (!LgFitAffine(vs.ToArray(), us.ToArray(), out var S) || !Matrix3x2.Invert(S, out var M)) continue;
-                var b = G.C.CreateSurfaceBrush(lv.Surf);
-                b.Stretch = CompositionStretch.None;
-                b.HorizontalAlignmentRatio = 0;
-                b.VerticalAlignmentRatio = 0;
-                b.TransformMatrix = M;
+                var b = LgSrcBrush(lv, M);
                 var s = G.Sprite(b, relative: false);
                 s.Size = size;
                 // 环形：外沿 t0（最外圈放到面板外 2 px，面板边的抗锯齿交给 Root 的圆角裁剪），内沿 t1 再往里 0.5 px 和下一圈搭一点
@@ -389,6 +431,7 @@ public sealed partial class WallStage
             foreach (var v in lv.Layer.Children.ToList()) LgDisposeTree(v);
             lv.Layer.Effect?.Dispose();
             foreach (var x in lv.Extra) x.Dispose();
+            lv.Pos?.Dispose();
             lv.Surf.Dispose();
             lv.Root.Dispose();
         }

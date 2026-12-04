@@ -119,6 +119,8 @@ public sealed partial class WallStage
             }
             await Still("live");
             await Fps("live");
+            LgSharedOn = true; Repaint(); await Task.Delay(2000); await Fps("live-shared");
+            LgSharedOn = false; Repaint(); await Task.Delay(2000);
             LgRgbMinSide = 10000; Repaint(); await Task.Delay(2000); await Fps("fitted-single-all");
             LgRgbMinSide = 0; Repaint(); await Task.Delay(2000); await Fps("rgb-all");
             LgRgbMinSide = 100; LgRgbOn = false; Repaint(); await Task.Delay(2000); await Fps("old-rings");
