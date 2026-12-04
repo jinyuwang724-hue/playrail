@@ -277,6 +277,9 @@ public sealed partial class WallStage
     /// 刷子的仿射变换 = 用这一圈上下沿和中线一圈取样点，对烘图版位移图（法线 + depthEffect 方向、(1 − √(1 − x²)) 偏移、色散 ∝ x·y）最小二乘拟合出来的；
     /// 红 / 绿 / 蓝各一套（色散：红 +、蓝 − 错位），三套各在屏幕外取画面，一张精灵的效果各留一个通道相加拼回 RGB。
     /// </summary>
+    private sealed class LgRingSet { public Matrix3x2?[,] M = null!; public CompositionPathGeometry[] Geo = null!; }
+    private readonly Dictionary<string, LgRingSet> _lgRingSets = new();
+
     private void LgRingsRgb(GlassLive lv, (float X, float Y, float W, float H, float R, int Kind) p, float m, float lensH, float amount, bool rgb)
     {
         var hs = new Vector2(p.W / 2, p.H / 2);
@@ -301,6 +304,39 @@ public sealed partial class WallStage
                 for (int k = 1; k < e; k++) pts.Add(Vector2.Lerp(from, to, k / (float)e));
             }
             return pts.ToArray();
+        }
+        // 环带的裁剪形状和每圈每通道拟合出的仿射只跟面板尺寸有关：同尺寸的面板（往下滑那部分的一排排卡片）共用一份，不再每块现算
+        string ck = $"{p.W:0.##}x{p.H:0.##}r{p.R:0.##}m{m:0.##}l{lensH:0.###}a{amount:0.###}n{n}";
+        if (!_lgRingSets.TryGetValue(ck, out var set))
+        {
+            set = new LgRingSet { M = new Matrix3x2?[3, n], Geo = new CompositionPathGeometry[n] };
+            for (int i = 0; i < n; i++)
+            {
+                // 深度按平方分布：边上偏移变化陡（√ 曲线），切得密；往里变化平缓，切得疏
+                float u0 = i / (float)n, u1 = (i + 1) / (float)n;
+                float t0 = lensH * u0 * u0, t1 = lensH * u1 * u1;
+                for (int ch = 0; ch < 3; ch++)
+                {
+                    var vs = new List<Vector2>(); var us = new List<Vector2>();
+                    foreach (float t in new[] { t0 + 0.02f, t0 + (t1 - t0) * 0.33f, t0 + (t1 - t0) * 0.67f, t1 - 0.02f })
+                        foreach (var q in Contour(t, 6, 24))
+                        {
+                            var (off, dsp) = LgOffAt(q, hs, r, grR, lensH, amount);
+                            vs.Add(q + hs);
+                            us.Add(q + hs + off + (ch == 0 ? dsp : ch == 2 ? -dsp : Vector2.Zero) + new Vector2(m));
+                        }
+                    if (LgFitAffine(vs.ToArray(), us.ToArray(), out var S) && Matrix3x2.Invert(S, out var M)) set.M[ch, i] = M;
+                }
+                // 环形：外沿 t0（最外圈放到面板外 2 px，面板边的抗锯齿交给 Root 的圆角裁剪），内沿 t1 再往里 0.5 px 和下一圈搭一点
+                float ti = MathF.Min(t1 + 0.5f, MathF.Min(hs.X, hs.Y) - 0.5f);
+                using var outer = i == 0
+                    ? CanvasGeometry.CreateRectangle(G.Device, -2, -2, p.W + 4, p.H + 4)
+                    : CanvasGeometry.CreateRoundedRectangle(G.Device, t0, t0, p.W - 2 * t0, p.H - 2 * t0, MathF.Max(0, p.R - t0), MathF.Max(0, p.R - t0));
+                using var inner = CanvasGeometry.CreateRoundedRectangle(G.Device, ti, ti, p.W - 2 * ti, p.H - 2 * ti, MathF.Max(0, p.R - ti), MathF.Max(0, p.R - ti));
+                var ring = outer.CombineWith(inner, Matrix3x2.Identity, CanvasGeometryCombine.Exclude);
+                set.Geo[i] = G.C.CreatePathGeometry(new CompositionPath(ring));
+            }
+            _lgRingSets[ck] = set;
         }
         // 三套环各放在一个看不见的容器里（挂在屏幕外，只拿来取画面），再由一张精灵用一个效果把三张取到的画面各留一个通道、相加拼回 RGB。
         // （LayerVisual 的最小值混合、预乘 alpha 清零相加在合成器里都不生效，12-04 设备上试过）
@@ -331,29 +367,11 @@ public sealed partial class WallStage
             box.Children.InsertAtTop(center);
             for (int i = 0; i < n; i++)
             {
-                // 深度按平方分布：边上偏移变化陡（√ 曲线），切得密；往里变化平缓，切得疏
-                float u0 = i / (float)n, u1 = (i + 1) / (float)n;
-                float t0 = lensH * u0 * u0, t1 = lensH * u1 * u1;
-                var vs = new List<Vector2>(); var us = new List<Vector2>();
-                foreach (float t in new[] { t0 + 0.02f, t0 + (t1 - t0) * 0.33f, t0 + (t1 - t0) * 0.67f, t1 - 0.02f })
-                    foreach (var q in Contour(t, 6, 24))
-                    {
-                        var (off, dsp) = LgOffAt(q, hs, r, grR, lensH, amount);
-                        vs.Add(q + hs);
-                        us.Add(q + hs + off + (ch == 0 ? dsp : ch == 2 ? -dsp : Vector2.Zero) + new Vector2(m));
-                    }
-                if (!LgFitAffine(vs.ToArray(), us.ToArray(), out var S) || !Matrix3x2.Invert(S, out var M)) continue;
+                if (set.M[ch, i] is not { } M) continue;
                 var b = LgSrcBrush(lv, M);
                 var s = G.Sprite(b, relative: false);
                 s.Size = size;
-                // 环形：外沿 t0（最外圈放到面板外 2 px，面板边的抗锯齿交给 Root 的圆角裁剪），内沿 t1 再往里 0.5 px 和下一圈搭一点
-                float ti = MathF.Min(t1 + 0.5f, MathF.Min(hs.X, hs.Y) - 0.5f);
-                using var outer = i == 0
-                    ? CanvasGeometry.CreateRectangle(G.Device, -2, -2, p.W + 4, p.H + 4)
-                    : CanvasGeometry.CreateRoundedRectangle(G.Device, t0, t0, p.W - 2 * t0, p.H - 2 * t0, MathF.Max(0, p.R - t0), MathF.Max(0, p.R - t0));
-                using var inner = CanvasGeometry.CreateRoundedRectangle(G.Device, ti, ti, p.W - 2 * ti, p.H - 2 * ti, MathF.Max(0, p.R - ti), MathF.Max(0, p.R - ti));
-                var ring = outer.CombineWith(inner, Matrix3x2.Identity, CanvasGeometryCombine.Exclude);
-                s.Clip = G.C.CreateGeometricClip(G.C.CreatePathGeometry(new CompositionPath(ring)));
+                s.Clip = G.C.CreateGeometricClip(set.Geo[i]);
                 box.Children.InsertAtTop(s);
             }
         }

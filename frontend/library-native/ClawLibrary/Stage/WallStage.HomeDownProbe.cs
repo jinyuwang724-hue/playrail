@@ -92,6 +92,45 @@ public sealed partial class WallStage
         Log.Info("reclgd done");
     }
 
+    /// <summary>往下滑那部分的帧数（--state=reclgdfps）：每种玻璃做法各开 / 关三次，数滑动那 0.9 秒里的帧。</summary>
+    internal async Task RecLgDownFpsAsync()
+    {
+        await Task.Delay(3500);
+        try
+        {
+            for (int k = 0; k < 4 && _cs?.Page is { Tab: not 0 }; k++) { CsSwitchTab(-1); await Task.Delay(1500); }
+            if (_cs?.Page is not { Style: HomeStyle.Row, Tab: 0 }) return;
+            await Task.Delay(1500);
+            async Task Run(string name)
+            {
+                double open = 0, close = 0, rest = 0;
+                for (int i = 0; i < 3; i++)
+                {
+                    var c = new FrameRecorder { CountOnly = true };
+                    if (!c.Start(HostWindow)) return;
+                    Move(Direction.Down); await Task.Delay(900);
+                    open += c.StopCount() / 0.9;
+                    c = new FrameRecorder { CountOnly = true };
+                    if (!c.Start(HostWindow)) return;
+                    Move(Direction.Down); await Task.Delay(450); Move(Direction.Up); await Task.Delay(450);
+                    rest += c.StopCount() / 0.9;
+                    c = new FrameRecorder { CountOnly = true };
+                    if (!c.Start(HostWindow)) return;
+                    Back(); await Task.Delay(900);
+                    close += c.StopCount() / 0.9;
+                    await Task.Delay(600);
+                }
+                Log.Info($"reclgdfps {name}: open {open / 3:0} fps, scroll {rest / 3:0} fps, close {close / 3:0} fps");
+            }
+            await Run("rgb");
+            LgRgbMinSide = 10000; await Run("single");
+            LgRgbMinSide = 100; LgLiveOn = false; await Run("baked");
+            LgLiveOn = true;
+        }
+        catch (Exception ex) { Log.Error("reclgdfps", ex); }
+        Log.Info("reclgdfps done");
+    }
+
     /// <summary>成就面板 实时玻璃 vs 烘图玻璃 对比（--state=reclgab）：停在第 N 张有成就的卡上，各截一张。</summary>
     internal async Task RecLgAbAsync()
     {

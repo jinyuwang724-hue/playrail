@@ -44,6 +44,8 @@ public sealed partial class WallStage
         public CompositionDrawingSurface? WallSurf, VideoSurf;
         /// <summary>正在淡出的旧玻璃底图（LgFadeOut）；面板内容换了要立刻拆掉。</summary>
         public SpriteVisual? Fading;
+        /// <summary>面板所在容器到屏幕的位移（GlassSync 的 at）：烘图版取壁纸、算背后亮度时加上。</summary>
+        public Vector2 At;
         public CanvasBitmap? Map, MapR, MapB;   // 中间 / 红 / 蓝通道各一张（色散：红蓝往两边错开取样）
         public string MapKey = "";
         public float MapScale;
@@ -236,7 +238,7 @@ public sealed partial class WallStage
     {
         if (g.Rw?.Sharp is not { } sharp) return;
         var p = g.P; float R = g.Raster;
-        using var src = new Transform2DEffect { Source = sharp, TransformMatrix = Matrix3x2.CreateTranslation(-p.X * R, -p.Y * R) };
+        using var src = new Transform2DEffect { Source = sharp, TransformMatrix = Matrix3x2.CreateTranslation(-(p.X + g.At.X) * R, -(p.Y + g.At.Y) * R) };
         LgRender(g, ref g.WallSurf, src, g.Lum, g.Chroma);
         g.WallBrush.Surface = g.WallSurf;
     }
@@ -250,14 +252,16 @@ public sealed partial class WallStage
         using var src = new Transform2DEffect
         {
             Source = ah.Frame,
-            TransformMatrix = Matrix3x2.CreateScale(k * R) * Matrix3x2.CreateTranslation(((CsW - vw * k) / 2 - p.X) * R, -p.Y * R),
+            TransformMatrix = Matrix3x2.CreateScale(k * R) * Matrix3x2.CreateTranslation(((CsW - vw * k) / 2 - p.X - g.At.X) * R, -(p.Y + g.At.Y) * R),
         };
         LgRender(g, ref g.VideoSurf, src, g.LumV >= 0 ? g.LumV : g.Lum, g.ChromaV >= 0 ? g.ChromaV : g.Chroma);
         g.VideoBrush.Surface = g.VideoSurf;
     }
 
+    internal static long LgSyncTicks;
+
     /// <summary>RwPanel 画完一块面板后调：液态玻璃开着就在它下面垫底图层（+ 在播动图时的动图层），关着就藏起来。</summary>
-    private void GlassSync(SpriteVisual panel, (float X, float Y, float W, float H, float R, int Kind) p, float raster, RwChrome rw)
+    private void GlassSync(SpriteVisual panel, (float X, float Y, float W, float H, float R, int Kind) p, float raster, RwChrome rw, Vector2 at = default)
     {
         _glass.TryGetValue(panel, out var g);
         if (!RwGlass || panel.Parent is not ContainerVisual host || rw.Sharp == null)
@@ -278,8 +282,8 @@ public sealed partial class WallStage
                 if (v.Parent != host) (v.Parent as ContainerVisual)?.Children.Remove(v);
             if (g.Video.Parent == null) host.Children.InsertBelow(g.Video, panel);
             if (g.Wall.Parent == null) host.Children.InsertBelow(g.Wall, g.Video);
-            g.P = p; g.Raster = raster; g.Rw = rw;
-            g.Lum = LgLum(rw, p.X, p.Y, p.W, p.H, raster, out g.Chroma);
+            g.P = p; g.Raster = raster; g.Rw = rw; g.At = at;
+            g.Lum = LgLum(rw, p.X + at.X, p.Y + at.Y, p.W, p.H, raster, out g.Chroma);
             // 12-03 jinyu「切换时容器背景会闪黑一下」：背景是 360 ms 淡入换的，玻璃底图层却一下就换成新背景（新背景暗处就是一块黑）。
             // 背景在淡入换的时候，旧的玻璃底图留在上面跟着同样的曲线淡出。
             CompositionDrawingSurface? oldSurf = null;
@@ -293,7 +297,9 @@ public sealed partial class WallStage
             if (LgLiveOn)
             {
                 oldSurf?.Dispose();
+                long lt0 = System.Diagnostics.Stopwatch.GetTimestamp();
                 LgSyncLive(g, panel, host, rw);
+                LgSyncTicks += System.Diagnostics.Stopwatch.GetTimestamp() - lt0;
                 g.Wall.IsVisible = false; g.Video.IsVisible = false;
                 return;
             }
@@ -521,20 +527,26 @@ public sealed partial class WallStage
         return n > 0 ? (float)(sum / n) : null;
     }
 
+    /// <summary>拆掉一块面板下面垫的玻璃层（面板不再要玻璃时，比如占位卡换成了截图）。</summary>
+    private void GlassDrop(SpriteVisual panel)
+    {
+        if (!_glass.Remove(panel, out var g)) return;
+        try
+        {
+            foreach (var v in new[] { g.Wall, g.Video }) { (v.Parent as ContainerVisual)?.Children.Remove(v); v.Dispose(); }
+            LgDropLive(g);
+            g.WallSurf?.Dispose(); g.VideoSurf?.Dispose(); g.Map?.Dispose(); g.MapR?.Dispose(); g.MapB?.Dispose();
+        }
+        catch (ObjectDisposedException) { }
+    }
+
     /// <summary>页面拆掉时把垫在下面的玻璃层一起拆。</summary>
     private void GlassDropUnder(ContainerVisual root)
     {
-        foreach (var (panel, g) in _glass.ToList())
+        foreach (var (panel, _) in _glass.ToList())
         {
             if (panel.Parent != null && !IsUnder(panel, root)) continue;
-            try
-            {
-                foreach (var v in new[] { g.Wall, g.Video }) { (v.Parent as ContainerVisual)?.Children.Remove(v); v.Dispose(); }
-                LgDropLive(g);
-                g.WallSurf?.Dispose(); g.VideoSurf?.Dispose(); g.Map?.Dispose(); g.MapR?.Dispose(); g.MapB?.Dispose();
-            }
-            catch (ObjectDisposedException) { }
-            _glass.Remove(panel);
+            GlassDrop(panel);
         }
         static bool IsUnder(Visual v, ContainerVisual r) { for (var p = v.Parent; p != null; p = p.Parent) if (p == r) return true; return false; }
     }
@@ -550,6 +562,10 @@ public sealed partial class WallStage
     /// <summary>面板背后底图的平均亮度（sRGB 亮度权重，0–1）。</summary>
     private static float LgLum(RwChrome rw, float x, float y, float w, float h, float R) => LgLum(rw, x, y, w, h, R, out _);
 
+    private static CanvasRenderTarget? _lumSrc;
+    private static byte[]? _lumPx;
+    private static long _lumAt;
+
     private static float LgLum(RwChrome rw, float x, float y, float w, float h, float R, out float chroma)
     {
         const float light = 0.3f;
@@ -561,10 +577,17 @@ public sealed partial class WallStage
             int pw = Math.Min((int)rw.Sharp.SizeInPixels.Width - x0, (int)(w * R));
             int ph = Math.Min((int)rw.Sharp.SizeInPixels.Height - y0, (int)(h * R));
             if (pw <= 0 || ph <= 0) return light;
-            var px = rw.Sharp.GetPixelBytes(x0, y0, pw, ph);
+            // 整张读回一次、短时间内复用（GPU 读回每次都要等一帧：往下滑那部分十几块卡片各读两次时，开页面要多卡 100 ms）
+            int fw = (int)rw.Sharp.SizeInPixels.Width;
+            long now = Environment.TickCount64;
+            if (!ReferenceEquals(_lumSrc, rw.Sharp) || _lumPx == null || now - _lumAt > 250) { _lumPx = rw.Sharp.GetPixelBytes(); _lumSrc = rw.Sharp; }
+            _lumAt = now;
+            var px = _lumPx;
             double sum = 0, cs = 0; int n = 0;
-            for (int i = 0; i < px.Length; i += 4 * 7)
+            for (int yy = y0; yy < y0 + ph; yy += 3)
+            for (int xx = x0; xx < x0 + pw; xx += 7)
             {
+                int i = (yy * fw + xx) * 4;
                 sum += (0.2126 * px[i + 2] + 0.7152 * px[i + 1] + 0.0722 * px[i]) / 255; n++;
                 cs += (Math.Max(px[i], Math.Max(px[i + 1], px[i + 2])) - Math.Min(px[i], Math.Min(px[i + 1], px[i + 2]))) / 255.0;
             }

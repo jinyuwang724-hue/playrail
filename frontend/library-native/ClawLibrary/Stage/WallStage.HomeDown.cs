@@ -1,11 +1,12 @@
 // 单行首页的「负一屏」（12-04 jinyu 定稿 demo：https://claude.ai/artifact/BKG4cZ4wM529DtftdwgUc1 第一页）。
-// 首页卡片排 ↓ 进来（12-04 jinyu）：首页和负一屏是一张连续的长屏，整屏往上滑，负一屏从下面接上来；背景原地不动，随滑动进度实时变糊、变暗
-// （iOS 控制中心下拉时背后的那种变化），首页底部不加渐变。页签面板（三页的图标，后两页只留图标）在顶部正中，右上状态面板不显示。
+// 12-04 jinyu 统一概念：首页是一整张有 y 轴、能往下滑的页面，不再分「负一屏」，所有元素都跟着滑（这个文件是页面往下的那部分）。
+// 首页卡片排 ↓：整屏连续往上滑，这部分从下面接上来；背景（游戏横幅）原地不动、不模糊，随滑动进度压暗一些；首页底部不加渐变。
+// 所有容器都是和成就面板同一套液态玻璃（HdPanel → RwPanel + GlassSync）。页签面板（三页的图标，后两页只留图标）在这部分顶部正中，右上状态面板不显示。
 // 第一页三排（设计 px，左右边 38 对齐顶栏面板）：
 //   控制中心  450×213，步距 486：左上图标、名称、一行页面说明；A = 进对应的控制中心页面，退出时回到这里；
 //   速览      520×520，步距 556：新闻 / 好友 / 提醒 / 存储 / 成就。二次确认：A 锁进卡片里的第一项，↑↓ 选，再按 A 跳转，B 退出卡片；
 //   媒体与相册 448×280，步距 484：最近的截图，A = 进相册并停在这张。
-// 卡片是玻璃：底下是实时模糊过的背景，所以玻璃只剩染色 + 一圈细锐高光（和顶栏同一种边），字和图标都是白色。
+// 字和图标都是白色（背景压暗过）。
 using System.Numerics;
 using ClawLibrary.Data;
 using ClawLibrary.Engine;
@@ -59,10 +60,8 @@ public sealed partial class WallStage
         public required CsPage Page;
         public required RwChrome Rw;
         public required ContainerVisual Root, Body, RowCc, RowQv, RowMd;
-        public required SpriteVisual Bg, Dim, Tabs, Titles;
+        public required SpriteVisual Dim, Tabs, Titles;
         public CompositionDrawingSurface? TabsSurf, TitlesSurf;
-        /// <summary>背后整屏实时模糊（BackdropBrush → 高斯模糊 → 提饱和），开 / 关时动 b.BlurAmount。</summary>
-        public CompositionEffectBrush? BgFx;
         public CurSet Cur = null!;
         public readonly List<HdCard> Cc = new(), Qv = new(), Md = new();
         public int Zone = 1;                    // 0 页签、1 控制中心、2 速览、3 媒体
@@ -109,7 +108,7 @@ public sealed partial class WallStage
         var hd = new HdState
         {
             Page = p, Rw = rw, Root = root, Body = Box(), RowCc = Box(), RowQv = Box(), RowMd = Box(),
-            Bg = G.Sprite(G.Solid(Color.FromArgb(0, 0, 0, 0)), relative: false), Dim = G.Sprite(G.Solid(HdDimColor), relative: false),
+            Dim = G.Sprite(G.Solid(HdDimColor), relative: false),
             Tabs = Sp(), Titles = Sp(),
         };
         _hd = hd;
@@ -118,33 +117,42 @@ public sealed partial class WallStage
         hd.Body.Children.InsertAtTop(hd.RowCc);
         hd.Body.Children.InsertAtTop(hd.RowQv);
         hd.Body.Children.InsertAtTop(hd.RowMd);
-        root.Children.InsertAtTop(hd.Tabs);
+        hd.Body.Children.InsertAtTop(hd.Tabs);   // 页签面板也在滚动的页面里（12-04 jinyu：所有元素都跟着滑）
         hd.RowCc.Offset = new Vector3(0, HdCcY, 0);
         hd.RowQv.Offset = new Vector3(0, HdQvY, 0);
         hd.RowMd.Offset = new Vector3(0, HdMdY, 0);
         hd.Cur = CurNew(root);
-        // 12-04 jinyu：首页和负一屏是一整张长屏，↓ 整屏连续往上滑（首页内容、顶部面板滑走，负一屏从下面接上来）；
-        // 背景（壁纸 / 动态横幅）原地不动，跟着滑动的进度实时变糊、变暗（iOS 控制中心下拉时背后的变化），不再铺静态模糊壁纸。
-        // 模糊层放在背景层上面（rw.Mid 最上，暗角之上）、首页面板和卡片下面：只糊背景，不糊滑走的首页内容。
-        hd.Bg.Size = hd.Dim.Size = new Vector2(CsW, CsH);
-        rw.Mid.Children.InsertAtTop(hd.Bg);
+        // 12-04 jinyu：首页是一整张能往下滑的页面（不再分「负一屏」），所有元素都跟着滑；↓ 整屏连续往上滑，下面这部分从屏幕下沿接上来。
+        // 背景（游戏的横幅 / 动态横幅）原地不动、不模糊，跟着滑动的进度压暗一些。压暗层放在背景层上面（rw.Mid 最上），
+        // 所以下面这部分的液态玻璃卡片（和成就面板同一套，RwPanel + GlassSync）取到的就是压暗后的背景。
+        hd.Dim.Size = new Vector2(CsW, CsH);
         rw.Mid.Children.InsertAtTop(hd.Dim);
         p.Root.Children.InsertAtTop(root);
 
-        HdBackdrop(hd);
-        HdPaintTabs(hd);
-        HdPaintTitles(hd);
+        HdDimBind(hd);
         for (int i = 0; i < HdCcItems.Length; i++) hd.Cc.Add(HdNewCard(hd.RowCc, HdEdge + i * HdCcStep, HdCcW, HdCcH));
         for (int i = 0; i < HdQvItems.Length; i++) hd.Qv.Add(HdNewCard(hd.RowQv, HdEdge + i * HdQvStep, HdQvW, HdQvW));
-        long tBuild = swOpen.ElapsedMilliseconds;
-        HdPaintAll(hd);
-        long tPaint = swOpen.ElapsedMilliseconds;
         hd.Zone = 1; hd.Idx[1] = 0;
 
+        // 先起步：滑动是合成器线程上的动画，这一帧提交出去就开始动；卡片（玻璃高光 + 实时玻璃，十几块约 80 ms）放到下一轮再画——
+        // 那时这部分还在屏幕下沿外面，画好时刚好露出来（12-04 实测按 ↓ 后要等一整段才起步）
         HdFocus(hd, move: false);
         root.Offset = new Vector3(0, CsH, 0);
         HdSlide(hd, true);
         CurShow(hd.Cur, true, 200, 220);
+        After(650, () => { if (_hd == hd && hd.Open) HdHomeGlass(hd, false); });   // 首页那几块滑出屏幕以后停掉它们的实时玻璃
+        long tBuild = swOpen.ElapsedMilliseconds;
+        _dq.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            if (_hd != hd || !hd.Open) return;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            LgSyncTicks = 0;
+            HdPaintTabs(hd);
+            HdPaintTitles(hd);
+            HdPaintAll(hd);
+            HdCull(hd);
+            Log.Info($"home down paint {sw.ElapsedMilliseconds} ms (glass sync {LgSyncTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:0} ms)");
+        });
 
         // 读数据（盘符、Steam 注册表、通知中心等有同步的部分，12-04 量到开负一屏整段 72 ms、推上去第一帧卡一下）挪到推上去之后
         After(320, () => { if (_hd == hd && hd.Open) HdLoad(hd); });
@@ -152,7 +160,7 @@ public sealed partial class WallStage
         hd.Poll.Interval = TimeSpan.FromSeconds(5);
         hd.Poll.Tick += (_, _) => { if (_hd == hd && hd.Open) _ = HdLoadNotices(hd, ask: false); };
         hd.Poll.Start();
-        Log.Info($"home down open took {swOpen.ElapsedMilliseconds} ms (build {tBuild}, paint {tPaint - tBuild})");
+        Log.Info($"home down open took {swOpen.ElapsedMilliseconds} ms (build {tBuild})");
     }
 
     private void HdClose(bool instant = false)
@@ -166,17 +174,19 @@ public sealed partial class WallStage
         if (instant || Reduced)
         {
             foreach (var v in new Visual[] { hd.Page.Content, hd.Rw.Ui }) { try { v.StopAnimation("Offset"); v.Offset = Vector3.Zero; } catch (ObjectDisposedException) { } }
+            HdHomeGlass(hd, true);
             HdDispose(hd);
             return;
         }
         CurShow(hd.Cur, false, 120);
+        HdHomeGlass(hd, true);
         HdSlide(hd, false);
         After(700, () => HdDispose(hd));
     }
 
     /// <summary>
     /// 整屏滑：首页内容层和顶部面板层（rw.Ui）一起往上滑走一屏，负一屏从下面接上来（同一根弹簧，接缝不动 = 一张连续的长屏）；
-    /// 背景的模糊和压暗用表达式绑在负一屏的位置上（滑到哪儿糊到哪儿，手指拖、弹簧回弹都跟着）。
+    /// 背景的压暗用表达式绑在下面这部分的位置上（滑到哪儿暗到哪儿，手指拖、弹簧回弹都跟着）。
     /// </summary>
     private void HdSlide(HdState hd, bool down)
     {
@@ -189,13 +199,25 @@ public sealed partial class WallStage
         }
     }
 
+    /// <summary>首页上面那部分（顶栏、成就面板）的实时玻璃：滑走以后藏起来不再每帧取画面，滑回来之前再显出来。</summary>
+    private void HdHomeGlass(HdState hd, bool on)
+    {
+        foreach (var (panel, g) in _glass)
+        {
+            if (g.Live == null || !Under(panel, hd.Page.Root) || Under(panel, hd.Root)) continue;
+            try { g.Live.Root.IsVisible = on; } catch (ObjectDisposedException) { }
+        }
+        static bool Under(Visual v, Visual r) { for (var p = v.Parent; p != null; p = p.Parent) if (p == r) return true; return false; }
+    }
+
     private void HdDispose(HdState hd)
     {
-        foreach (var v in new Visual[] { hd.Root, hd.Bg, hd.Dim })
+        GlassDropUnder(hd.Root);
+        foreach (var v in new Visual[] { hd.Root, hd.Dim })
             try { (v.Parent as ContainerVisual)?.Children.Remove(v); } catch (ObjectDisposedException) { }
         foreach (var c in hd.Cc.Concat(hd.Qv).Concat(hd.Md)) c.S?.Dispose();
         hd.TabsSurf?.Dispose(); hd.TitlesSurf?.Dispose();
-        try { hd.Root.Dispose(); hd.Bg.Dispose(); hd.Dim.Dispose(); } catch (ObjectDisposedException) { }
+        try { hd.Root.Dispose(); hd.Dim.Dispose(); } catch (ObjectDisposedException) { }
     }
 
     private HdCard HdNewCard(ContainerVisual row, float x, float w, float h)
@@ -223,36 +245,44 @@ public sealed partial class WallStage
         return ds;
     }
 
-    // ---------------- 背景：原地不动，随滑动进度实时变糊、变暗 ----------------
+    // ---------------- 背景：原地不动、不模糊，随滑动进度压暗 ----------------
 
-    private const float HdBlur = 26 * RwDp;
-    private const float HdDimTo = 0.4f;
-    private static readonly Color HdDimColor = Color.FromArgb(255, 8, 8, 12);
+    private const float HdDimTo = 0.45f;
+    private static readonly Color HdDimColor = Color.FromArgb(255, 6, 6, 10);
 
-    private void HdBackdrop(HdState hd)
+    private void HdDimBind(HdState hd)
     {
-        // 进度 t = 1 − 负一屏 y / 屏高（0 = 首页，1 = 负一屏到位）；弹簧过冲时截到 0..1
-        const string T = "Clamp(1 - r.Offset.Y / h, 0, 1)";
-        try
-        {
-            var blur = new GaussianBlurEffect { Name = "b", BlurAmount = 0, BorderMode = EffectBorderMode.Hard, Optimization = EffectOptimization.Balanced, Source = new CompositionEffectSourceParameter("src") };
-            var sat = new SaturationEffect { Saturation = 1.3f, Source = blur };
-            var fx = G.C.CreateEffectFactory(sat, new[] { "b.BlurAmount" }).CreateBrush();
-            fx.SetSourceParameter("src", G.C.CreateBackdropBrush());
-            hd.BgFx = fx;
-            hd.Bg.Brush = fx;
-            var e = G.C.CreateExpressionAnimation($"{T} * m");
-            e.SetReferenceParameter("r", hd.Root);
-            e.SetScalarParameter("h", CsH);
-            e.SetScalarParameter("m", HdBlur);
-            fx.StartAnimation("b.BlurAmount", e);
-        }
-        catch (Exception ex) { Log.Warn($"home down backdrop: {ex.Message}"); }
-        var d = G.C.CreateExpressionAnimation($"{T} * m");
+        // 进度 t = 1 − 下面这部分的 y / 屏高（0 = 首页，1 = 滑到位）；弹簧过冲时截到 0..1
+        var d = G.C.CreateExpressionAnimation("Clamp(1 - r.Offset.Y / h, 0, 1) * m");
         d.SetReferenceParameter("r", hd.Root);
         d.SetScalarParameter("h", CsH);
         d.SetScalarParameter("m", HdDimTo);
         hd.Dim.StartAnimation("Opacity", d);
+    }
+
+    /// <summary>
+    /// 一块容器：和首页成就面板同一套液态玻璃（RwPanel 画高光 + 内容，GlassSync 在下面垫实时玻璃）。
+    /// x / y 是在它所在那排里的位置，at 是那排静止时到屏幕的位移（取背后亮度用）；content 按容器左上角为原点画。
+    /// 关了液态玻璃（外观设置）时退回染色 + 细边。
+    /// </summary>
+    private void HdPanel(HdState hd, ref CompositionDrawingSurface? surf, SpriteVisual v, float x, float y, float w, float h, float r, Vector2 at, Action<CanvasDrawingSession> content)
+    {
+        if (!RwGlass || hd.Rw.Sharp == null)
+        {
+            using var ds = HdDraw(ref surf, v, w, h);
+            v.Offset = new Vector3(x, y, 0);
+            HdGlass(ds, 0, 0, w, h, r);
+            content(ds);
+            return;
+        }
+        RwPanel(hd.Rw, ref surf, v, (x, y, w, h, r, 0), hd.Rw.Raster, ds =>
+        {
+            var t = ds.Transform;
+            ds.Transform = Matrix3x2.CreateTranslation(x, y) * t;
+            content(ds);
+            ds.Transform = t;
+        }, at);
+        HdCull(hd);
     }
 
     /// <summary>玻璃：染色 + 135° 的细锐高光边（左上亮、右下次亮）。</summary>
@@ -282,16 +312,16 @@ public sealed partial class WallStage
     private void HdPaintTabs(HdState hd)
     {
         var t = HdTabs;
-        using var ds = HdDraw(ref hd.TabsSurf, hd.Tabs, t.W, t.H);
-        hd.Tabs.Offset = new Vector3(t.X, t.Y, 0);
-        HdGlass(ds, 0, 0, t.W, t.H, t.R);
-        string[] icons = { "hd.grid", "hd.photo", "hd.people" };
-        for (int k = 0; k < 3; k++)
+        HdPanel(hd, ref hd.TabsSurf, hd.Tabs, t.X, t.Y, t.W, t.H, t.R, Vector2.Zero, ds =>
         {
-            float cx = 54 + k * 78, cy = t.H / 2;
-            if (k == 0) ds.FillCircle(cx, cy, 36, Color.FromArgb(40, 255, 255, 255));
-            LineIcons.Draw(ds, icons[k], cx, cy, 40, k == 0 ? HdWhite : HdDim, stroke: 1.6f);
-        }
+            string[] icons = { "hd.grid", "hd.photo", "hd.people" };
+            for (int k = 0; k < 3; k++)
+            {
+                float cx = 54 + k * 78, cy = t.H / 2;
+                if (k == 0) ds.FillCircle(cx, cy, 36, Color.FromArgb(40, 255, 255, 255));
+                LineIcons.Draw(ds, icons[k], cx, cy, 40, k == 0 ? HdWhite : HdDim, stroke: 1.6f);
+            }
+        });
     }
 
     private void HdPaintTitles(HdState hd)
@@ -313,12 +343,13 @@ public sealed partial class WallStage
     {
         var c = hd.Cc[i];
         var it = HdCcItems[i];
-        using var ds = HdDraw(ref c.S, c.V, c.W, c.H);
-        HdGlass(ds, 0, 0, c.W, c.H, HdCcR);
-        using (var geo = LsIconGeo(ds, it.Id).Transform(Matrix3x2.CreateScale(56f / 50) * Matrix3x2.CreateTranslation(62, 60)))
-            ds.FillGeometry(geo, HdWhite);
-        HdText(ds, it.Name, 34, 100, 38, 600, HdWhite);
-        HdText(ds, it.Desc, 34, 156, 26, 400, HdDim, c.W - 60);
+        HdPanel(hd, ref c.S, c.V, c.X, 0, c.W, c.H, HdCcR, new Vector2(0, HdCcY), ds =>
+        {
+            using (var geo = LsIconGeo(ds, it.Id).Transform(Matrix3x2.CreateScale(56f / 50) * Matrix3x2.CreateTranslation(62, 60)))
+                ds.FillGeometry(geo, HdWhite);
+            HdText(ds, it.Name, 34, 100, 38, 600, HdWhite);
+            HdText(ds, it.Desc, 34, 156, 26, 400, HdDim, c.W - 60);
+        });
     }
 
     // ---------------- 速览 ----------------
@@ -363,126 +394,127 @@ public sealed partial class WallStage
     {
         var c = hd.Qv[i];
         var (kind, name, icon) = HdQvItems[i];
-        using var ds = HdDraw(ref c.S, c.V, c.W, c.H);
         float W = c.W;
-        HdGlass(ds, 0, 0, W, c.H, HdQvR);
-        LineIcons.Draw(ds, icon, 60, 58, 40, HdWhite, stroke: 1.6f);
-        HdText(ds, name, 96, 38, 30, 600, HdWhite);
-        int top = hd.Top[i];
-        bool locked = hd.Lock && hd.Zone == 2 && hd.Idx[2] == i;
-        void Empty(string s) => HdText(ds, s, 40, 230, 26, 400, HdDim, W - 80, CanvasHorizontalAlignment.Center);
-        switch (kind)
+        HdPanel(hd, ref c.S, c.V, c.X, 0, c.W, c.H, HdQvR, new Vector2(0, HdQvY), ds =>
         {
-            case "news":
+            LineIcons.Draw(ds, icon, 60, 58, 40, HdWhite, stroke: 1.6f);
+            HdText(ds, name, 96, 38, 30, 600, HdWhite);
+            int top = hd.Top[i];
+            bool locked = hd.Lock && hd.Zone == 2 && hd.Idx[2] == i;
+            void Empty(string s) => HdText(ds, s, 40, 230, 26, 400, HdDim, W - 80, CanvasHorizontalAlignment.Center);
+            switch (kind)
             {
-                if (_hdNews.Count == 0) { Empty("正在读取"); break; }
-                var n0 = _hdNews[Math.Min(top, _hdNews.Count - 1)];
-                var img = n0.Image != null ? HdImage(n0.Image) : null;
-                using (var clip = CanvasGeometry.CreateRoundedRectangle(ds, 40, 104, 440, 150, 16, 16))
-                using (ds.CreateLayer(1, clip))
+                case "news":
                 {
-                    ds.FillRectangle(40, 104, 440, 150, Color.FromArgb(40, 255, 255, 255));
-                    if (img != null) HdDrawCover(ds, img, 40, 104, 440, 150);
-                }
-                HdText(ds, n0.Title, 40, 268, 26, 600, HdWhite, 440, lines: 2, lineHeight: 34);
-                HdText(ds, $"{n0.Source} · {HdWhen(n0.Time)}", 40, 338, 21, 400, HdDim, 440);
-                for (int k = 1; k < 3 && top + k < _hdNews.Count; k++)
-                {
-                    var n = _hdNews[top + k];
-                    float y = 376 + (k - 1) * 70;
-                    HdText(ds, n.Title, 40, y, 23, 500, HdWhite, 440);
-                    HdText(ds, $"{n.Source} · {HdWhen(n.Time)}", 40, y + 31, 19, 400, HdDim, 440);
-                }
-                break;
-            }
-            case "friends":
-            {
-                if (_hdFriends == null) { Empty(HdFriendsNote ?? "正在读取"); break; }
-                int on = _hdFriends.Count(f => f.State != 0);
-                HdText(ds, $"{on} 在线", 0, 40, 26, 500, HdDim, W - 40, CanvasHorizontalAlignment.Right);
-                if (_hdFriends.Count == 0) { Empty("还没有好友"); break; }
-                for (int k = 0; k < 5 && top + k < _hdFriends.Count; k++)
-                {
-                    var f = _hdFriends[top + k];
-                    float y = 100 + k * 80;
-                    var av = f.Avatar != null ? HdImage(f.Avatar) : null;
-                    using (var clip = CanvasGeometry.CreateCircle(ds, 69, y + 37, 29))
-                    using (ds.CreateLayer(f.State == 0 ? 0.55f : 1f, clip))
-                    {
-                        ds.FillCircle(69, y + 37, 29, Color.FromArgb(60, 255, 255, 255));
-                        if (av != null) ds.DrawImage(av, new Windows.Foundation.Rect(40, y + 8, 58, 58), av.Bounds);
-                    }
-                    var dot = f.Game != null ? Color.FromArgb(255, 0x8B, 0xC3, 0x4A) : f.State != 0 ? Color.FromArgb(255, 0x57, 0xB3, 0xF5) : Color.FromArgb(255, 0x7A, 0x7C, 0x84);
-                    ds.FillCircle(91, y + 59, 8, Color.FromArgb(255, 0x22, 0x23, 0x28));
-                    ds.FillCircle(91, y + 59, 5.5f, dot);
-                    HdText(ds, f.Name, 116, y + 6, 25, 600, HdWhite, W - 150);
-                    HdText(ds, HomeFeeds.FriendStatus(f), 116, y + 39, 20, 400, HdDim, W - 150);
-                }
-                break;
-            }
-            case "notice":
-            {
-                if (_hdNotices == null) { Empty(HomeFeeds.NoticeDenied ? "在 Windows 设置里允许游戏库读取通知" : "正在读取"); break; }
-                if (_hdNotices.Count == 0) { Empty("没有新通知"); break; }
-                for (int k = 0; k < 4 && top + k < _hdNotices.Count; k++)
-                {
-                    var n = _hdNotices[top + k];
-                    float y = 102 + k * 98;
-                    HdText(ds, n.App.Length > 0 ? $"{n.App} · {HdWhen(n.Time)}" : HdWhen(n.Time), 40, y + 8, 19, 400, HdDim, W - 80);
-                    HdText(ds, n.Title, 40, y + 34, 24, 600, HdWhite, W - 80);
-                    if (n.Body.Length > 0) HdText(ds, n.Body, 40, y + 64, 19, 400, HdDim, W - 80);
-                }
-                break;
-            }
-            case "disk":
-            {
-                long free = _hdDrives.Sum(d => d.Free);
-                if (_hdDrives.Count == 0) { Empty("正在读取"); break; }
-                string big = HdGb(free);
-                using (var l = TextKit.Layout(ds, big, TextKit.Num(600), 80, 440, CanvasHorizontalAlignment.Left))
-                {
-                    ds.DrawTextLayout(l, 40, 100, HdWhite);
-                    HdText(ds, "GB 可用", 40 + (float)l.LayoutBounds.Width + 10, 146, 28, 500, HdDim);
-                }
-                for (int k = 0; k < 3 && top + k < _hdDrives.Count; k++)
-                {
-                    var d = _hdDrives[top + k];
-                    float y = 236 + k * 92;
-                    HdText(ds, d.Label, 40, y + 10, 25, 600, HdWhite);
-                    HdText(ds, $"{HdGb(d.Free)} GB / {HdGb(d.Total)} GB", 0, y + 12, 22, 400, HdDim, W - 40, CanvasHorizontalAlignment.Right);
-                    float bw = W - 80, used = d.Total > 0 ? (float)(d.Total - d.Free) / d.Total : 0;
-                    ds.FillRoundedRectangle(40, y + 54, bw, 8, 4, 4, Color.FromArgb(46, 255, 255, 255));
-                    ds.FillRoundedRectangle(40, y + 54, Math.Max(8, bw * used), 8, 4, 4, used > 0.9f ? Color.FromArgb(255, 0xFF, 0x8A, 0x80) : HdWhite);
-                }
-                break;
-            }
-            case "ach":
-            {
-                if (_hdAch.Count == 0) { Empty(_hdAchAt == 0 ? "正在读取" : "还没有解锁成就"); break; }
-                for (int k = 0; k < 4 && top + k < _hdAch.Count; k++)
-                {
-                    var r = _hdAch[top + k];
-                    float y = 100 + k * 100;
-                    var ic = r.A.Icon != null ? HdImage(r.A.Icon) : null;
-                    using (var clip = CanvasGeometry.CreateRoundedRectangle(ds, 40, y + 6, 80, 80, 14, 14))
+                    if (_hdNews.Count == 0) { Empty("正在读取"); break; }
+                    var n0 = _hdNews[Math.Min(top, _hdNews.Count - 1)];
+                    var img = n0.Image != null ? HdImage(n0.Image) : null;
+                    using (var clip = CanvasGeometry.CreateRoundedRectangle(ds, 40, 104, 440, 150, 16, 16))
                     using (ds.CreateLayer(1, clip))
                     {
-                        ds.FillRectangle(40, y + 6, 80, 80, Color.FromArgb(50, 255, 255, 255));
-                        if (ic != null) ds.DrawImage(ic, new Windows.Foundation.Rect(40, y + 6, 80, 80), ic.Bounds);
+                        ds.FillRectangle(40, 104, 440, 150, Color.FromArgb(40, 255, 255, 255));
+                        if (img != null) HdDrawCover(ds, img, 40, 104, 440, 150);
                     }
-                    HdText(ds, r.A.Name, 140, y + 14, 25, 600, HdWhite, W - 180);
-                    HdText(ds, DateTimeOffset.FromUnixTimeSeconds(r.A.UnlockTime).ToLocalTime().ToString("M月d日"), 140, y + 50, 20, 400, HdDim, W - 180);
+                    HdText(ds, n0.Title, 40, 268, 26, 600, HdWhite, 440, lines: 2, lineHeight: 34);
+                    HdText(ds, $"{n0.Source} · {HdWhen(n0.Time)}", 40, 338, 21, 400, HdDim, 440);
+                    for (int k = 1; k < 3 && top + k < _hdNews.Count; k++)
+                    {
+                        var n = _hdNews[top + k];
+                        float y = 376 + (k - 1) * 70;
+                        HdText(ds, n.Title, 40, y, 23, 500, HdWhite, 440);
+                        HdText(ds, $"{n.Source} · {HdWhen(n.Time)}", 40, y + 31, 19, 400, HdDim, 440);
+                    }
+                    break;
                 }
-                break;
+                case "friends":
+                {
+                    if (_hdFriends == null) { Empty(HdFriendsNote ?? "正在读取"); break; }
+                    int on = _hdFriends.Count(f => f.State != 0);
+                    HdText(ds, $"{on} 在线", 0, 40, 26, 500, HdDim, W - 40, CanvasHorizontalAlignment.Right);
+                    if (_hdFriends.Count == 0) { Empty("还没有好友"); break; }
+                    for (int k = 0; k < 5 && top + k < _hdFriends.Count; k++)
+                    {
+                        var f = _hdFriends[top + k];
+                        float y = 100 + k * 80;
+                        var av = f.Avatar != null ? HdImage(f.Avatar) : null;
+                        using (var clip = CanvasGeometry.CreateCircle(ds, 69, y + 37, 29))
+                        using (ds.CreateLayer(f.State == 0 ? 0.55f : 1f, clip))
+                        {
+                            ds.FillCircle(69, y + 37, 29, Color.FromArgb(60, 255, 255, 255));
+                            if (av != null) ds.DrawImage(av, new Windows.Foundation.Rect(40, y + 8, 58, 58), av.Bounds);
+                        }
+                        var dot = f.Game != null ? Color.FromArgb(255, 0x8B, 0xC3, 0x4A) : f.State != 0 ? Color.FromArgb(255, 0x57, 0xB3, 0xF5) : Color.FromArgb(255, 0x7A, 0x7C, 0x84);
+                        ds.FillCircle(91, y + 59, 8, Color.FromArgb(255, 0x22, 0x23, 0x28));
+                        ds.FillCircle(91, y + 59, 5.5f, dot);
+                        HdText(ds, f.Name, 116, y + 6, 25, 600, HdWhite, W - 150);
+                        HdText(ds, HomeFeeds.FriendStatus(f), 116, y + 39, 20, 400, HdDim, W - 150);
+                    }
+                    break;
+                }
+                case "notice":
+                {
+                    if (_hdNotices == null) { Empty(HomeFeeds.NoticeDenied ? "在 Windows 设置里允许游戏库读取通知" : "正在读取"); break; }
+                    if (_hdNotices.Count == 0) { Empty("没有新通知"); break; }
+                    for (int k = 0; k < 4 && top + k < _hdNotices.Count; k++)
+                    {
+                        var n = _hdNotices[top + k];
+                        float y = 102 + k * 98;
+                        HdText(ds, n.App.Length > 0 ? $"{n.App} · {HdWhen(n.Time)}" : HdWhen(n.Time), 40, y + 8, 19, 400, HdDim, W - 80);
+                        HdText(ds, n.Title, 40, y + 34, 24, 600, HdWhite, W - 80);
+                        if (n.Body.Length > 0) HdText(ds, n.Body, 40, y + 64, 19, 400, HdDim, W - 80);
+                    }
+                    break;
+                }
+                case "disk":
+                {
+                    long free = _hdDrives.Sum(d => d.Free);
+                    if (_hdDrives.Count == 0) { Empty("正在读取"); break; }
+                    string big = HdGb(free);
+                    using (var l = TextKit.Layout(ds, big, TextKit.Num(600), 80, 440, CanvasHorizontalAlignment.Left))
+                    {
+                        ds.DrawTextLayout(l, 40, 100, HdWhite);
+                        HdText(ds, "GB 可用", 40 + (float)l.LayoutBounds.Width + 10, 146, 28, 500, HdDim);
+                    }
+                    for (int k = 0; k < 3 && top + k < _hdDrives.Count; k++)
+                    {
+                        var d = _hdDrives[top + k];
+                        float y = 236 + k * 92;
+                        HdText(ds, d.Label, 40, y + 10, 25, 600, HdWhite);
+                        HdText(ds, $"{HdGb(d.Free)} GB / {HdGb(d.Total)} GB", 0, y + 12, 22, 400, HdDim, W - 40, CanvasHorizontalAlignment.Right);
+                        float bw = W - 80, used = d.Total > 0 ? (float)(d.Total - d.Free) / d.Total : 0;
+                        ds.FillRoundedRectangle(40, y + 54, bw, 8, 4, 4, Color.FromArgb(46, 255, 255, 255));
+                        ds.FillRoundedRectangle(40, y + 54, Math.Max(8, bw * used), 8, 4, 4, used > 0.9f ? Color.FromArgb(255, 0xFF, 0x8A, 0x80) : HdWhite);
+                    }
+                    break;
+                }
+                case "ach":
+                {
+                    if (_hdAch.Count == 0) { Empty(_hdAchAt == 0 ? "正在读取" : "还没有解锁成就"); break; }
+                    for (int k = 0; k < 4 && top + k < _hdAch.Count; k++)
+                    {
+                        var r = _hdAch[top + k];
+                        float y = 100 + k * 100;
+                        var ic = r.A.Icon != null ? HdImage(r.A.Icon) : null;
+                        using (var clip = CanvasGeometry.CreateRoundedRectangle(ds, 40, y + 6, 80, 80, 14, 14))
+                        using (ds.CreateLayer(1, clip))
+                        {
+                            ds.FillRectangle(40, y + 6, 80, 80, Color.FromArgb(50, 255, 255, 255));
+                            if (ic != null) ds.DrawImage(ic, new Windows.Foundation.Rect(40, y + 6, 80, 80), ic.Bounds);
+                        }
+                        HdText(ds, r.A.Name, 140, y + 14, 25, 600, HdWhite, W - 180);
+                        HdText(ds, DateTimeOffset.FromUnixTimeSeconds(r.A.UnlockTime).ToLocalTime().ToString("M月d日"), 140, y + 50, 20, 400, HdDim, W - 180);
+                    }
+                    break;
+                }
             }
-        }
-        // 锁在卡片里：列表还有更多时右边一条细滚动指示
-        int total = HdQvCount(i), vis = HdVisible(kind);
-        if (locked && total > vis)
-        {
-            float trackY = 104, trackH = c.H - 140, th = Math.Max(30, trackH * vis / total), ty = trackY + (trackH - th) * top / Math.Max(1, total - vis);
-            ds.FillRoundedRectangle(W - 14, ty, 4, th, 2, 2, Color.FromArgb(120, 255, 255, 255));
-        }
+            // 锁在卡片里：列表还有更多时右边一条细滚动指示
+            int total = HdQvCount(i), vis = HdVisible(kind);
+            if (locked && total > vis)
+            {
+                float trackY = 104, trackH = c.H - 140, th = Math.Max(30, trackH * vis / total), ty = trackY + (trackH - th) * top / Math.Max(1, total - vis);
+                ds.FillRoundedRectangle(W - 14, ty, 4, th, 2, 2, Color.FromArgb(120, 255, 255, 255));
+            }
+        });
     }
 
     private string? HdFriendsNote;
@@ -546,14 +578,18 @@ public sealed partial class WallStage
         for (int i = 0; i < hd.Md.Count; i++)
         {
             var c = hd.Md[i];
-            using var ds = HdDraw(ref c.S, c.V, c.W, c.H);
-            using var clip = CanvasGeometry.CreateRoundedRectangle(ds, 0, 0, c.W, c.H, HdMdR, HdMdR);
             if (i >= shots.Count)
             {
-                HdGlass(ds, 0, 0, c.W, c.H, HdMdR);
-                HdText(ds, shots.Count == 0 && _hdShotsRead ? "还没有截图" : "正在读取", 0, c.H / 2 - 16, 24, 400, HdDim, c.W, CanvasHorizontalAlignment.Center);
+                string note = shots.Count == 0 && _hdShotsRead ? "还没有截图" : "正在读取";
+                HdPanel(hd, ref c.S, c.V, c.X, 0, c.W, c.H, HdMdR, new Vector2(0, HdMdY - HdScrollEnd), ds =>
+                    HdText(ds, note, 0, c.H / 2 - 16, 24, 400, HdDim, c.W, CanvasHorizontalAlignment.Center));
                 continue;
             }
+            // 截图本身铺满整块，不用玻璃（占位卡换成截图时把垫的玻璃拆掉）
+            GlassDrop(c.V);
+            c.V.Offset = new Vector3(c.X, 0, 0);
+            using var ds = HdDraw(ref c.S, c.V, c.W, c.H);
+            using var clip = CanvasGeometry.CreateRoundedRectangle(ds, 0, 0, c.W, c.H, HdMdR, HdMdR);
             var s = shots[i];
             var img = HdImage(s.Path);
             using (ds.CreateLayer(1, clip))
@@ -705,17 +741,30 @@ public sealed partial class WallStage
         To(hd.RowCc, new Vector3(-hd.XCc, HdCcY, 0));
         To(hd.RowQv, new Vector3(-hd.XQv, HdQvY, 0));
         To(hd.RowMd, new Vector3(-hd.XMd, HdMdY, 0));
-        HdCcFade(hd, move);
         var r = HdRect(hd);
         CurToCocoon(hd.Cur, r.X, r.Y, r.W, r.H, r.R, move && !Reduced);
+        HdCull(hd);
     }
 
-    /// <summary>整页推到媒体排时控制中心那排会钻到左上页签面板底下：淡掉。</summary>
-    private void HdCcFade(HdState hd, bool move)
+    /// <summary>
+    /// 屏幕外的卡片（一排里滚到右边外面的、没滚到的那一排）先把垫的实时玻璃藏起来：每块实时玻璃每帧都要对背景取三次画面，
+    /// 十几块一起取，滑动时只剩 24 帧。按滚动的目标位置判断，留一张卡宽的余量，滚过去之前就显出来。
+    /// </summary>
+    private void HdCull(HdState hd)
     {
-        float to = hd.ScrollY > HdScrollEnd / 2 ? 0 : 1;
-        if (Math.Abs(hd.RowCc.Opacity - to) < 0.01f) return;
-        if (move && !Reduced) hd.RowCc.StartAnimation("Opacity", CsS(to, 220, CsQuart)); else { hd.RowCc.StopAnimation("Opacity"); hd.RowCc.Opacity = to; }
+        void Row(List<HdCard> cards, float rowY, float sx)
+        {
+            foreach (var c in cards)
+            {
+                if (!_glass.TryGetValue(c.V, out var g) || g.Live == null) continue;
+                float x = c.X - sx, y = rowY - hd.ScrollY;
+                bool on = x + c.W > -c.W && x < CsW + c.W && y + c.H > 0 && y < CsH;
+                try { g.Live.Root.IsVisible = on; } catch (ObjectDisposedException) { }
+            }
+        }
+        Row(hd.Cc, HdCcY, hd.XCc);
+        Row(hd.Qv, HdQvY, hd.XQv);
+        Row(hd.Md, HdMdY, hd.XMd);
     }
 
     private void HdClampInner(HdState hd)
@@ -980,9 +1029,15 @@ public sealed partial class WallStage
         }
         else if (axis == 2)
         {
-            float v = Math.Clamp(t.S0 - (float)dy, -200, HdScrollEnd + 60);
+            // 一整张页面：拉过下面这部分的顶以后，上面的首页跟着一起被拉下来（接缝不动）
+            float v = Math.Clamp(t.S0 - (float)dy, -CsH, HdScrollEnd + 60);
+            float up = MathF.Max(0, v), pull = MathF.Max(0, -v);
             hd.Body.StopAnimation("Offset");
-            hd.Body.Offset = new Vector3(0, -v, 0);
+            hd.Body.Offset = new Vector3(0, -up, 0);
+            hd.Root.StopAnimation("Offset");
+            hd.Root.Offset = new Vector3(0, pull, 0);
+            foreach (var hv in new Visual[] { hd.Page.Content, hd.Rw.Ui }) { try { hv.StopAnimation("Offset"); hv.Offset = new Vector3(0, pull - CsH, 0); } catch (ObjectDisposedException) { } }
+            if (pull > 0) HdHomeGlass(hd, true);
             hd.ScrollY = v;
         }
         e.Handled = true;
@@ -1002,10 +1057,11 @@ public sealed partial class WallStage
         if (t.Axis == 2)
         {
             // 顶上再往下拉 = 回首页；否则落到最近的一档
-            if (hd.ScrollY < -110) { WithCue(Sfx.Back, () => HdClose()); return true; }
+            if (hd.ScrollY < -160) { hd.ScrollY = 0; WithCue(Sfx.Back, () => HdClose()); return true; }
             hd.ScrollY = hd.ScrollY > HdScrollEnd / 2 ? HdScrollEnd : 0;
             hd.Body.StartAnimation("Offset", RwSpring(new Vector3(0, -hd.ScrollY, 0), 300));
-            HdCcFade(hd, true);
+            HdSlide(hd, true);   // 拉下来一点又松开：整张页面弹回原位
+            After(650, () => { if (_hd == hd && hd.Open && hd.ScrollY >= 0) HdHomeGlass(hd, false); });
             return true;
         }
         if (t.Axis == 1)

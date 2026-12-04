@@ -447,23 +447,28 @@ public sealed partial class WallStage
     /// 按覆盖率抗锯齿的边；再把图标和文字画上去。坐标都是设计单位，像素 = 设计单位 × R。
     /// </summary>
     private void RwPanel(RwChrome rw, ref CompositionDrawingSurface? surf, SpriteVisual sprite,
-        (float X, float Y, float W, float H, float R, int Kind) p, float R, Action<CanvasDrawingSession> content)
+        (float X, float Y, float W, float H, float R, int Kind) p, float R, Action<CanvasDrawingSession> content, Vector2 at = default)
     {
+        // at：面板所在容器到屏幕的位移（静止时）。首页顶栏、成就面板的容器就是整屏，at = 0；
+        // 往下滑的那部分页面（WallStage.HomeDown.cs）里的卡片挂在各自的排里，取背后亮度时要加上它。
         var dev = G.Device;
         float pad = RwPanelPad;
-        int x0 = Math.Max(0, (int)Math.Floor((p.X - pad) * R)), y0 = Math.Max(0, (int)Math.Floor((p.Y - pad) * R));
-        int x1 = Math.Min((int)rw.Sharp!.SizeInPixels.Width, (int)Math.Ceiling((p.X + p.W + pad) * R));
-        int y1 = Math.Min((int)rw.Sharp.SizeInPixels.Height, (int)Math.Ceiling((p.Y + p.H + pad) * R));
+        bool glass = RwGlass;   // 液态玻璃（WallStage.LiquidGlass.cs）：这里只画高光，玻璃本体垫在下面
+        int x0 = (int)Math.Floor((p.X - pad) * R), y0 = (int)Math.Floor((p.Y - pad) * R);
+        int x1 = (int)Math.Ceiling((p.X + p.W + pad) * R), y1 = (int)Math.Ceiling((p.Y + p.H + pad) * R);
+        // 磨砂要从壁纸像素里取，只能画在壁纸范围内；玻璃只画高光，在哪儿都行
+        if (!glass) { x0 = Math.Max(0, x0); y0 = Math.Max(0, y0); x1 = Math.Min((int)rw.Sharp!.SizeInPixels.Width, x1); y1 = Math.Min((int)rw.Sharp.SizeInPixels.Height, y1); }
         int w = x1 - x0, h = y1 - y0;
         if (w <= 0 || h <= 0) return;
-        byte[] soft = rw.Soft!.GetPixelBytes(x0, y0, w, h);
+        byte[] soft = glass ? Array.Empty<byte>() : rw.Soft!.GetPixelBytes(x0, y0, w, h);
         var outPx = new byte[w * h * 4];
         Vector2 hs = new(p.W / 2, p.H / 2), c = new(p.X + hs.X, p.Y + hs.Y);
         float rad = p.R;
         bool dark = CocoonPalette.Dark;
-        bool glass = RwGlass;   // 液态玻璃（WallStage.LiquidGlass.cs）：这里只画高光，玻璃本体垫在下面
         bool live = RwLive(rw) && !glass;   // 在播动态横幅：面板里面留空，下面垫实时磨砂（WallStage.LiveFrost.cs），这里只画边光和投影
-        float lgB = glass ? LgBright(rw, p.X, p.Y, p.W, p.H, R) : 0;   // 背后越亮，字和图标的淡阴影越重（LgBright）
+        float lgB = glass ? LgBright(rw, p.X + at.X, p.Y + at.Y, p.W, p.H, R) : 0;   // 背后越亮，字和图标的淡阴影越重（LgBright）
+        float band = LgHighlightWidth * RwDp + 2, bandY = MathF.Max(band, rad + 2);
+        if (bandY > hs.Y) bandY = hs.Y;
         static float Sd(Vector2 q, Vector2 hh, float r) { var a = Vector2.Abs(q) - (hh - new Vector2(r)); return Vector2.Max(a, Vector2.Zero).Length() - r + MathF.Min(MathF.Max(a.X, a.Y), 0); }
         static float Sst(float e0, float e1, float x) { float t = Math.Clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); }
         for (int j = 0; j < h; j++)
@@ -471,7 +476,17 @@ public sealed partial class WallStage
         {
             int k = (j * w + i) * 4;
             var pt = new Vector2((x0 + i + 0.5f) / R, (y0 + j + 0.5f) / R);
+            // 玻璃只有边上一圈高光：离边远的里面（圆角范围以外）直接跳过，大卡片不用每个像素都算距离场
+            if (glass && pt.X > p.X + band && pt.X < p.X + p.W - band && pt.Y > p.Y + bandY && pt.Y < p.Y + p.H - bandY) continue;
             float best = Sd(pt - c, hs, rad);
+            if (glass)
+            {
+                float cov = Math.Clamp(0.5f - best * R, 0, 1);
+                float hl = best < 0.5f / R + 0.5f ? LgHighlight(pt - c, hs, rad, MathF.Max(-best, 0), R) * cov : 0;
+                byte hb = (byte)Math.Clamp(hl * 255 + 0.5f, 0, 255);   // 预乘白，没有投影（12-03 jinyu：白底上也只要这条细锐边，不加额外的边缘光影）
+                outPx[k] = outPx[k + 1] = outPx[k + 2] = outPx[k + 3] = hb;
+                continue;
+            }
             // 输出是预乘 BGRA：面板外面只有投影（黑色半透明，压暗下面真实的背景，不烤背景像素进来——
             // 否则切页时这圈边会带着上一页的背景，显出一块矩形）；面板里面是不透明的磨砂。
             float shadeA = 0;
@@ -527,12 +542,6 @@ public sealed partial class WallStage
                     a = cover + (1 - cover) * shadeA;
                 }
             }
-            if (glass)
-            {
-                float cov = Math.Clamp(0.5f - best * R, 0, 1);
-                float hl = best < 0.5f / R + 0.5f ? LgHighlight(pt - c, hs, rad, MathF.Max(-best, 0), R) * cov : 0;
-                r = g = b = a = hl;   // 预乘白，没有投影（12-03 jinyu：白底上也只要这条细锐边，不加额外的边缘光影）
-            }
             outPx[k] = (byte)Math.Clamp(b * 255 + 0.5f, 0, 255);
             outPx[k + 1] = (byte)Math.Clamp(g * 255 + 0.5f, 0, 255);
             outPx[k + 2] = (byte)Math.Clamp(r * 255 + 0.5f, 0, 255);
@@ -564,7 +573,7 @@ public sealed partial class WallStage
         sprite.Size = new Vector2(w / R, h / R);
         sprite.Offset = new Vector3(x0 / R, y0 / R, 0);
         LiveFrostSync(sprite, live, p, R, rw);
-        GlassSync(sprite, p, R, rw);
+        GlassSync(sprite, p, R, rw, at);
     }
 
     private static readonly Color RwWhite = Color.FromArgb(255, 0xfa, 0xfa, 0xfa);
