@@ -1,11 +1,11 @@
 // 单行首页的「负一屏」（12-04 jinyu 定稿 demo：https://claude.ai/artifact/BKG4cZ4wM529DtftdwgUc1 第一页）。
-// 首页卡片排 ↓ 进来：照 iOS 控制中心（12-04 jinyu）——首页原地不动、背后整屏实时模糊 + 压暗，模块从上往下一排排落下来；
-// 左上页签面板换成三页的图标（后两页只留图标，内容在 demo 里定了再做），右上状态面板换成负一屏自己画的一份。
+// 首页卡片排 ↓ 进来（12-04 jinyu）：首页和负一屏是一张连续的长屏，整屏往上滑，负一屏从下面接上来；背景原地不动，随滑动进度实时变糊、变暗
+// （iOS 控制中心下拉时背后的那种变化），首页底部不加渐变。页签面板（三页的图标，后两页只留图标）在顶部正中，右上状态面板不显示。
 // 第一页三排（设计 px，左右边 38 对齐顶栏面板）：
 //   控制中心  450×213，步距 486：左上图标、名称、一行页面说明；A = 进对应的控制中心页面，退出时回到这里；
 //   速览      520×520，步距 556：新闻 / 好友 / 提醒 / 存储 / 成就。二次确认：A 锁进卡片里的第一项，↑↓ 选，再按 A 跳转，B 退出卡片；
 //   媒体与相册 448×280，步距 484：最近的截图，A = 进相册并停在这张。
-// 卡片是玻璃：底下是实时模糊过的首页，所以玻璃只剩染色 + 一圈细锐高光（和顶栏同一种边），字和图标都是白色。
+// 卡片是玻璃：底下是实时模糊过的背景，所以玻璃只剩染色 + 一圈细锐高光（和顶栏同一种边），字和图标都是白色。
 using System.Numerics;
 using ClawLibrary.Data;
 using ClawLibrary.Engine;
@@ -32,7 +32,7 @@ public sealed partial class WallStage
     private const float HdMdY = 1169, HdMdW = 448, HdMdH = 280, HdMdStep = 484, HdMdR = 24;
     private const float HdT1 = 160, HdT2 = 485, HdT3 = 1117;
     private const float HdScrollEnd = HdMdY + HdMdH + 72 - CsH;   // 焦点到媒体排时整页上推这么多
-    private static readonly (float X, float Y, float W, float H, float R) HdTabs = (38, 23, 264, 112, 36);
+    private static readonly (float X, float Y, float W, float H, float R) HdTabs = ((CsW - 264) / 2, 23, 264, 112, 36);   // 12-04 jinyu：负一屏页签面板放在顶部正中，右上状态面板不显示
     private static readonly Color HdTint = Color.FromArgb(102, 12, 12, 16);
     private static readonly Color HdWhite = Color.FromArgb(255, 0xF5, 0xF5, 0xF7);
     private static readonly Color HdDim = Color.FromArgb(174, 0xF5, 0xF5, 0xF7);
@@ -59,11 +59,10 @@ public sealed partial class WallStage
         public required CsPage Page;
         public required RwChrome Rw;
         public required ContainerVisual Root, Body, RowCc, RowQv, RowMd;
-        public required SpriteVisual Bg, Dim, Tabs, Titles, Status;
-        public CompositionDrawingSurface? TabsSurf, TitlesSurf, StatusSurf;
+        public required SpriteVisual Bg, Dim, Tabs, Titles;
+        public CompositionDrawingSurface? TabsSurf, TitlesSurf;
         /// <summary>背后整屏实时模糊（BackdropBrush → 高斯模糊 → 提饱和），开 / 关时动 b.BlurAmount。</summary>
         public CompositionEffectBrush? BgFx;
-        public string StatusKey = "";
         public CurSet Cur = null!;
         public readonly List<HdCard> Cc = new(), Qv = new(), Md = new();
         public int Zone = 1;                    // 0 页签、1 控制中心、2 速览、3 媒体
@@ -111,29 +110,29 @@ public sealed partial class WallStage
         {
             Page = p, Rw = rw, Root = root, Body = Box(), RowCc = Box(), RowQv = Box(), RowMd = Box(),
             Bg = G.Sprite(G.Solid(Color.FromArgb(0, 0, 0, 0)), relative: false), Dim = G.Sprite(G.Solid(HdDimColor), relative: false),
-            Tabs = Sp(), Titles = Sp(), Status = Sp(),
+            Tabs = Sp(), Titles = Sp(),
         };
         _hd = hd;
-        hd.Bg.Size = hd.Dim.Size = new Vector2(CsW, CsH);
-        root.Children.InsertAtTop(hd.Bg);
-        root.Children.InsertAtTop(hd.Dim);
         root.Children.InsertAtTop(hd.Body);
         hd.Body.Children.InsertAtTop(hd.Titles);
         hd.Body.Children.InsertAtTop(hd.RowCc);
         hd.Body.Children.InsertAtTop(hd.RowQv);
         hd.Body.Children.InsertAtTop(hd.RowMd);
         root.Children.InsertAtTop(hd.Tabs);
-        root.Children.InsertAtTop(hd.Status);
         hd.RowCc.Offset = new Vector3(0, HdCcY, 0);
         hd.RowQv.Offset = new Vector3(0, HdQvY, 0);
         hd.RowMd.Offset = new Vector3(0, HdMdY, 0);
         hd.Cur = CurNew(root);
-        // 12-04 jinyu：照 iOS 控制中心——首页不动，整页盖在最上面（卡片、面板之上），背后整屏实时模糊 + 压暗；左上页签、右上状态换成负一屏自己画的
+        // 12-04 jinyu：首页和负一屏是一整张长屏，↓ 整屏连续往上滑（首页内容、顶部面板滑走，负一屏从下面接上来）；
+        // 背景（壁纸 / 动态横幅）原地不动，跟着滑动的进度实时变糊、变暗（iOS 控制中心下拉时背后的变化），不再铺静态模糊壁纸。
+        // 模糊层放在背景层上面（rw.Mid 最上，暗角之上）、首页面板和卡片下面：只糊背景，不糊滑走的首页内容。
+        hd.Bg.Size = hd.Dim.Size = new Vector2(CsW, CsH);
+        rw.Mid.Children.InsertAtTop(hd.Bg);
+        rw.Mid.Children.InsertAtTop(hd.Dim);
         p.Root.Children.InsertAtTop(root);
 
         HdBackdrop(hd);
         HdPaintTabs(hd);
-        HdPaintStatus(hd);
         HdPaintTitles(hd);
         for (int i = 0; i < HdCcItems.Length; i++) hd.Cc.Add(HdNewCard(hd.RowCc, HdEdge + i * HdCcStep, HdCcW, HdCcH));
         for (int i = 0; i < HdQvItems.Length; i++) hd.Qv.Add(HdNewCard(hd.RowQv, HdEdge + i * HdQvStep, HdQvW, HdQvW));
@@ -142,22 +141,16 @@ public sealed partial class WallStage
         long tPaint = swOpen.ElapsedMilliseconds;
         hd.Zone = 1; hd.Idx[1] = 0;
 
-        // 进场（iOS 控制中心）：首页原地不动，背后一边糊一边暗下去；模块从上往下一排排落下来，顶边对齐、竖向先压扁再弹开
         HdFocus(hd, move: false);
-        HdPanels(rw, 0, 200);
-        HdEnter(hd);
-        CurShow(hd.Cur, true, 200, 260);
+        root.Offset = new Vector3(0, CsH, 0);
+        HdSlide(hd, true);
+        CurShow(hd.Cur, true, 200, 220);
 
         // 读数据（盘符、Steam 注册表、通知中心等有同步的部分，12-04 量到开负一屏整段 72 ms、推上去第一帧卡一下）挪到推上去之后
         After(320, () => { if (_hd == hd && hd.Open) HdLoad(hd); });
         hd.Poll = _dq.CreateTimer();
         hd.Poll.Interval = TimeSpan.FromSeconds(5);
-        hd.Poll.Tick += (_, _) =>
-        {
-            if (_hd != hd || !hd.Open) return;
-            _ = HdLoadNotices(hd, ask: false);
-            if (RwStatusKey(hd.Rw) != hd.StatusKey) HdPaintStatus(hd);
-        };
+        hd.Poll.Tick += (_, _) => { if (_hd == hd && hd.Open) _ = HdLoadNotices(hd, ask: false); };
         hd.Poll.Start();
         Log.Info($"home down open took {swOpen.ElapsedMilliseconds} ms (build {tBuild}, paint {tPaint - tBuild})");
     }
@@ -170,42 +163,39 @@ public sealed partial class WallStage
         hd.Poll?.Stop();
         Log.Info("home down close");
         int gen = ++hd.Gen;
-        var p = hd.Page;
         if (instant || Reduced)
         {
-            HdPanels(hd.Rw, 1, 1);
+            foreach (var v in new Visual[] { hd.Page.Content, hd.Rw.Ui }) { try { v.StopAnimation("Offset"); v.Offset = Vector3.Zero; } catch (ObjectDisposedException) { } }
             HdDispose(hd);
             return;
         }
-        // 退场：模块往上收、淡掉（下面的先走），背后的模糊和压暗退回去，首页原样露出来
         CurShow(hd.Cur, false, 120);
-        HdLeave(hd);
-        HdPanels(hd.Rw, 1, 260);
-        After(520, () => HdDispose(hd));
+        HdSlide(hd, false);
+        After(700, () => HdDispose(hd));
+    }
+
+    /// <summary>
+    /// 整屏滑：首页内容层和顶部面板层（rw.Ui）一起往上滑走一屏，负一屏从下面接上来（同一根弹簧，接缝不动 = 一张连续的长屏）；
+    /// 背景的模糊和压暗用表达式绑在负一屏的位置上（滑到哪儿糊到哪儿，手指拖、弹簧回弹都跟着）。
+    /// </summary>
+    private void HdSlide(HdState hd, bool down)
+    {
+        var p = hd.Page;
+        float k = down ? 1 : 0;
+        hd.Root.StartAnimation("Offset", RwSpring(new Vector3(0, CsH * (1 - k), 0), 260));
+        foreach (var v in new Visual[] { p.Content, hd.Rw.Ui })
+        {
+            try { v.StartAnimation("Offset", RwSpring(new Vector3(0, -CsH * k, 0), 260)); } catch (ObjectDisposedException) { }
+        }
     }
 
     private void HdDispose(HdState hd)
     {
-        try { (hd.Root.Parent as ContainerVisual)?.Children.Remove(hd.Root); } catch (ObjectDisposedException) { }
+        foreach (var v in new Visual[] { hd.Root, hd.Bg, hd.Dim })
+            try { (v.Parent as ContainerVisual)?.Children.Remove(v); } catch (ObjectDisposedException) { }
         foreach (var c in hd.Cc.Concat(hd.Qv).Concat(hd.Md)) c.S?.Dispose();
-        hd.TabsSurf?.Dispose(); hd.TitlesSurf?.Dispose(); hd.StatusSurf?.Dispose();
-        try { hd.Root.Dispose(); } catch (ObjectDisposedException) { }
-    }
-
-    /// <summary>首页左上 / 右上面板（和它们下面垫的玻璃层）淡入 / 淡出：负一屏有自己画的一套，旧的糊在背后会叠出重影。</summary>
-    private void HdPanels(RwChrome rw, float to, double ms)
-    {
-        var list = new List<Visual>();
-        foreach (var panel in new[] { rw.PanelL, rw.PanelR })
-        {
-            list.Add(panel);
-            if (_glass.TryGetValue(panel, out var g)) { list.Add(g.Wall); list.Add(g.Video); if (g.Live != null) list.Add(g.Live.Root); }
-        }
-        foreach (var v in list)
-        {
-            try { v.StopAnimation("Opacity"); if (ms <= 1) v.Opacity = to; else v.StartAnimation("Opacity", CsS(to, ms, CsQuart)); }
-            catch (ObjectDisposedException) { }
-        }
+        hd.TabsSurf?.Dispose(); hd.TitlesSurf?.Dispose();
+        try { hd.Root.Dispose(); hd.Bg.Dispose(); hd.Dim.Dispose(); } catch (ObjectDisposedException) { }
     }
 
     private HdCard HdNewCard(ContainerVisual row, float x, float w, float h)
@@ -233,129 +223,36 @@ public sealed partial class WallStage
         return ds;
     }
 
-    // ---------------- 背景（iOS 控制中心：背后整屏实时模糊 + 压暗） ----------------
+    // ---------------- 背景：原地不动，随滑动进度实时变糊、变暗 ----------------
 
-    // 背后：首页本身（壁纸 / 动态横幅、卡片、焦点高亮）原地实时模糊，提一点饱和，再压暗——不再单独铺一张糊过的静态壁纸
     private const float HdBlur = 26 * RwDp;
-    private const float HdDimTo = 0.42f;
+    private const float HdDimTo = 0.4f;
     private static readonly Color HdDimColor = Color.FromArgb(255, 8, 8, 12);
 
     private void HdBackdrop(HdState hd)
     {
+        // 进度 t = 1 − 负一屏 y / 屏高（0 = 首页，1 = 负一屏到位）；弹簧过冲时截到 0..1
+        const string T = "Clamp(1 - r.Offset.Y / h, 0, 1)";
         try
         {
             var blur = new GaussianBlurEffect { Name = "b", BlurAmount = 0, BorderMode = EffectBorderMode.Hard, Optimization = EffectOptimization.Balanced, Source = new CompositionEffectSourceParameter("src") };
-            var sat = new SaturationEffect { Saturation = 1.35f, Source = blur };
+            var sat = new SaturationEffect { Saturation = 1.3f, Source = blur };
             var fx = G.C.CreateEffectFactory(sat, new[] { "b.BlurAmount" }).CreateBrush();
             fx.SetSourceParameter("src", G.C.CreateBackdropBrush());
             hd.BgFx = fx;
             hd.Bg.Brush = fx;
+            var e = G.C.CreateExpressionAnimation($"{T} * m");
+            e.SetReferenceParameter("r", hd.Root);
+            e.SetScalarParameter("h", CsH);
+            e.SetScalarParameter("m", HdBlur);
+            fx.StartAnimation("b.BlurAmount", e);
         }
         catch (Exception ex) { Log.Warn($"home down backdrop: {ex.Message}"); }
-        hd.Dim.Opacity = 0;
-    }
-
-    /// <summary>右上状态面板（负一屏自己的一份：同样的时间、网络、电量，玻璃和卡片一个样）。</summary>
-    private void HdPaintStatus(HdState hd)
-    {
-        var rw = hd.Rw;
-        var now = DateTime.Now;
-        string clock = RwClock(now), ampm = now.Hour < 12 ? "上午" : "下午";
-        float dx = MathF.Round(RwClockWidth(G.Device, clock, ampm) - RwClockW0);
-        float x = 1496 - dx, y = 23, w = 386 + dx, h = 112;
-        hd.StatusKey = RwStatusKey(rw);
-        using var ds = HdDraw(ref hd.StatusSurf, hd.Status, w, h);
-        hd.Status.Offset = new Vector3(x, y, 0);
-        HdGlass(ds, 0, 0, w, h, 36);
-        ds.Transform = Matrix3x2.CreateTranslation(-x, -y) * ds.Transform;
-        RwDrawRight(ds, rw, -dx, clock, ampm, HdWhite);
-    }
-
-    /// <summary>进场要动的模块（按从上到下、从左到右的出场顺序），带各自的延迟。只排屏幕上看得见的。</summary>
-    private List<(SpriteVisual V, double Delay)> HdModules(HdState hd, bool leaving)
-    {
-        var list = new List<(SpriteVisual, double)> { (hd.Tabs, 0), (hd.Status, 0), (hd.Titles, 30) };
-        void Row(List<HdCard> cards, float rowY, float rowX, double d0)
-        {
-            int k = 0;
-            foreach (var c in cards)
-            {
-                float sx = c.X - rowX, sy = rowY - hd.ScrollY;
-                if (sx + c.W < 0 || sx > CsW || sy + c.H < 0 || sy > CsH) continue;
-                list.Add((c.V, d0 + k++ * 22));
-            }
-        }
-        Row(hd.Cc, HdCcY, hd.XCc, 30);
-        Row(hd.Qv, HdQvY, hd.XQv, 80);
-        Row(hd.Md, HdMdY, hd.XMd, 130);
-        return list;
-    }
-
-    /// <summary>
-    /// 进场（照 iOS 控制中心下拉）：背后模糊 0 → 26 dp、压暗 0 → 42 %（缓出）；
-    /// 每个模块顶边对齐往下长：起始缩 (0.92, 0.8)、往上提 40、透明，欠阻尼弹簧（ζ 0.68）回到原位——竖向先压扁再弹开一点，像 iOS 26 的果冻落位；
-    /// 从上到下一排排错开（同排 22 ms、隔排 50 ms）。
-    /// </summary>
-    private void HdEnter(HdState hd)
-    {
-        if (Reduced)
-        {
-            hd.BgFx?.Properties.InsertScalar("b.BlurAmount", HdBlur);
-            hd.Dim.Opacity = HdDimTo;
-            return;
-        }
-        hd.BgFx?.StartAnimation("b.BlurAmount", CsS(HdBlur, 380, Bezier.EaseOut));
-        hd.Dim.StartAnimation("Opacity", CsS(HdDimTo, 320, Bezier.EaseOut));
-        foreach (var (v, delay) in HdModules(hd, leaving: false))
-        {
-            var home = v.Offset;
-            v.CenterPoint = new Vector3(v.Size.X / 2, 0, 0);
-            v.Scale = new Vector3(0.92f, 0.8f, 1);
-            v.Offset = home - new Vector3(0, 40, 0);
-            v.Opacity = 0;
-            v.StartAnimation("Opacity", CsS(1, 200, Bezier.EaseOut, delay));
-            v.StartAnimation("Scale", HdSpring(Vector3.One, delay));
-            v.StartAnimation("Offset", HdSpring(home, delay));
-        }
-    }
-
-    /// <summary>退场：倒着来——下面的模块先走，往上收（缩到 0.94 / 0.86、上提 28）淡掉；背后的模糊、压暗退回去。</summary>
-    private void HdLeave(HdState hd)
-    {
-        hd.BgFx?.StartAnimation("b.BlurAmount", CsS(0, 360, new Bezier(0.3f, 0f, 0.2f, 1f), 60));
-        hd.Dim.StartAnimation("Opacity", CsS(0, 320, new Bezier(0.3f, 0f, 0.2f, 1f), 60));
-        var mods = HdModules(hd, leaving: true);
-        double last = mods.Count == 0 ? 0 : mods.Max(m => m.Delay);
-        foreach (var (v, d) in mods)
-        {
-            double delay = (last - d) * 0.45;
-            var home = v.Offset;
-            v.CenterPoint = new Vector3(v.Size.X / 2, 0, 0);
-            var ease = new Bezier(0.4f, 0f, 1f, 1f);
-            v.StartAnimation("Opacity", CsS(0, 170, ease, delay));
-            var sc = G.C.CreateVector3KeyFrameAnimation();
-            sc.InsertKeyFrame(1, new Vector3(0.94f, 0.86f, 1), G.Ease(ease));
-            sc.Duration = Gfx.Ms(200);
-            if (delay > 0) sc.DelayTime = Gfx.Ms(delay);
-            v.StartAnimation("Scale", sc);
-            var of = G.C.CreateVector3KeyFrameAnimation();
-            of.InsertKeyFrame(1, home - new Vector3(0, 28, 0), G.Ease(ease));
-            of.Duration = Gfx.Ms(200);
-            if (delay > 0) of.DelayTime = Gfx.Ms(delay);
-            v.StartAnimation("Offset", of);
-        }
-        foreach (var v in new Visual[] { hd.Body })
-            v.StartAnimation("Opacity", CsS(0, 200, new Bezier(0.4f, 0f, 1f, 1f), 120));
-    }
-
-    private SpringVector3NaturalMotionAnimation HdSpring(Vector3 to, double delay)
-    {
-        var a = G.C.CreateSpringVector3Animation();
-        a.DampingRatio = 0.68f;
-        a.Period = TimeSpan.FromSeconds(1 / Math.Sqrt(320));
-        a.FinalValue = to;
-        if (delay > 0) { a.DelayTime = Gfx.Ms(delay); a.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay; }
-        return a;
+        var d = G.C.CreateExpressionAnimation($"{T} * m");
+        d.SetReferenceParameter("r", hd.Root);
+        d.SetScalarParameter("h", CsH);
+        d.SetScalarParameter("m", HdDimTo);
+        hd.Dim.StartAnimation("Opacity", d);
     }
 
     /// <summary>玻璃：染色 + 135° 的细锐高光边（左上亮、右下次亮）。</summary>
