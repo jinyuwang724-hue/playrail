@@ -170,8 +170,10 @@ public sealed partial class WallStage
         float l = 2 * L - 1; l = MathF.Sign(l) * l * l;
         static float Lerp(float a, float b, float t) => a + (b - a) * t;
         // 12-03 jinyu：亮底上不再加模糊、压对比（那样就是一块毛玻璃）——苹果的做法是玻璃照样透明，靠边缘的光影（RwPanel 里的 LgBright 部分）认出形状
+        // 12-04 jinyu「暗底上玻璃压成一块黑」：照苹果 HIG（Clear 玻璃底下够暗就不加压暗层；浅字在暗底上本来就够对比）——
+        // 暗底不再往下压（原来 lerp(0.1, −0.2) 在亮度 0.05 时把玻璃压到纯黑），只留一点点提亮，让玻璃比背景略亮一层、和背景分得开
         return l > 0 ? (Lerp(0.1f, 0.03f, l), 1, LgBlurDp)
-                     : (Lerp(0.1f, -0.2f, -l), 1, LgBlurDp * Lerp(1, 0.25f, -l));
+                     : (Lerp(0.1f, 0.035f, -l), 1, LgBlurDp * Lerp(1, 0.25f, -l));
     }
 
     /// <summary>colorControls(brightness, contrast, saturation 1.5)，再整体 × (1 − 5 %) 压黑。</summary>
@@ -295,6 +297,7 @@ public sealed partial class WallStage
                 g.Wall.IsVisible = false; g.Video.IsVisible = false;
                 return;
             }
+            if (g.Live != null) LgDropLive(g);
             LgRenderWall(g);
             if (oldSurf != null) LgFadeOut(g, panel, host, oldSurf, 360 - (int)since);
             if (live) LgRenderVideo(g, _ah!);

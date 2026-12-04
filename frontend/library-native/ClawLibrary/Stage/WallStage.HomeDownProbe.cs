@@ -41,6 +41,86 @@ public sealed partial class WallStage
         Log.Info("reclg done");
     }
 
+    /// <summary>首页 ↓ 进负一屏时录玻璃（--state=reclgd）：成就面板跟着首页内容推上去时里面的画面；负一屏里右上顶栏取到的画面；滚到媒体排再看一次。</summary>
+    internal async Task RecLgDownAsync()
+    {
+        await Task.Delay(3500);
+        string dir = Path.Combine(App.CacheDir, "rec");
+        async Task Still(string name)
+        {
+            await Task.Delay(700);
+            var r = new FrameRecorder { Full = true };
+            if (!r.Start(HostWindow)) return;
+            await Task.Delay(250);
+            Log.Info($"reclgd {name}: {await r.StopAndSaveAsync(Path.Combine(dir, "lgd-" + name), System.Diagnostics.Stopwatch.GetTimestamp())} frames");
+        }
+        try
+        {
+            Log.Info($"reclgd glass={RwGlass} rgb={LgRgbOn} panels={_glass.Count} live={_glass.Values.Count(g => g.Live != null)}");
+            for (int k = 0; k < 4 && _cs?.Page is { Tab: not 0 }; k++) { CsSwitchTab(-1); await Task.Delay(1500); }
+            if (_cs?.Page is not { Style: HomeStyle.Row, Tab: 0 }) { Log.Info("reclgd: not row home"); return; }
+            for (int i = 0; i < 4; i++) { Move(Direction.Right); await Task.Delay(350); }
+            await Task.Delay(3500);
+            await Still("home");
+            var rec = new FrameRecorder { Full = true };
+            if (rec.Start(HostWindow))
+            {
+                long m = System.Diagnostics.Stopwatch.GetTimestamp();
+                await Task.Delay(100);
+                Move(Direction.Down);
+                await Task.Delay(900);
+                Log.Info($"reclgd slide: {await rec.StopAndSaveAsync(Path.Combine(dir, "lgd-slide"), m)} frames");
+            }
+            else { Move(Direction.Down); await Task.Delay(900); }
+            await Still("down");
+            Move(Direction.Down); await Task.Delay(500); Move(Direction.Down); await Task.Delay(900);
+            await Still("media");
+            Move(Direction.Up); await Task.Delay(400); Move(Direction.Up); await Task.Delay(400); Move(Direction.Up); await Task.Delay(400);
+            Back(); await Task.Delay(1500);
+            for (int i = 0; i < 4; i++) { Move(Direction.Left); await Task.Delay(300); }
+        }
+        catch (Exception ex) { Log.Error("reclgd", ex); }
+        Log.Info("reclgd done");
+    }
+
+    /// <summary>成就面板 实时玻璃 vs 烘图玻璃 对比（--state=reclgab）：停在第 N 张有成就的卡上，各截一张。</summary>
+    internal async Task RecLgAbAsync()
+    {
+        await Task.Delay(3500);
+        string dir = Path.Combine(App.CacheDir, "rec");
+        async Task Still(string name)
+        {
+            await Task.Delay(700);
+            var r = new FrameRecorder { Full = true };
+            if (!r.Start(HostWindow)) return;
+            await Task.Delay(250);
+            Log.Info($"reclgab {name}: {await r.StopAndSaveAsync(Path.Combine(dir, "lgab-" + name), System.Diagnostics.Stopwatch.GetTimestamp())} frames");
+        }
+        void Repaint()
+        {
+            if (_cs?.Page is not { } page) return;
+            if (_ri.TryGetValue(page, out var ri)) { ri.Key = ""; RiFollow(page, 0); }
+            RwPaintPanels(page);
+        }
+        try
+        {
+            for (int k = 0; k < 4 && _cs?.Page is { Tab: not 0 }; k++) { CsSwitchTab(-1); await Task.Delay(1500); }
+            if (_cs?.Page is not { Style: HomeStyle.Row, Tab: 0 } p) { Log.Info("reclgab: not home"); return; }
+            int steps = int.TryParse(Environment.GetEnvironmentVariable("LGAB_STEPS"), out var s) ? s : 4;
+            for (int i = 0; i < steps; i++) { Move(Direction.Right); await Task.Delay(350); }
+            await Task.Delay(3500);
+            Log.Info($"reclgab card={p.Items[p.Sel].Title}");
+            await Still("live");
+            LgLiveOn = false; Repaint(); await Task.Delay(2500);
+            await Still("baked");
+            LgLiveOn = true; Repaint(); await Task.Delay(2000);
+            await Still("live2");
+            for (int i = 0; i < steps; i++) { Move(Direction.Left); await Task.Delay(300); }
+        }
+        catch (Exception ex) { Log.Error("reclgab", ex); }
+        Log.Info("reclgab done");
+    }
+
     internal async Task RecHdAsync()
     {
         await Task.Delay(3000);

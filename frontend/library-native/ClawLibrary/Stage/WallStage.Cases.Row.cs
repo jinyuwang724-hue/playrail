@@ -54,6 +54,10 @@ public sealed partial class WallStage
         public required ContainerVisual Root;
         /// <summary>背景层：壁纸、换背景时的淡入层、动态横幅、Cocoon 背景（实时液态玻璃从这里取画面，不含面板本身）。</summary>
         public ContainerVisual Back = null!;
+        /// <summary>背景层上面、面板下面的整屏内容（负一屏、暗角、顶边托底）——也在玻璃取画面的范围里。</summary>
+        public ContainerVisual Mid = null!;
+        /// <summary>Back + Mid：实时液态玻璃取画面的根（面板正下方实际是什么就取什么）。</summary>
+        public ContainerVisual Scene = null!;
         public required SpriteVisual Wall, PanelL, PanelR, More, Glow, Line, Rim, RGlow, RLine, RRim;
         /// <summary>背景层里壁纸上面的组件层（顶部面板、图标焦点）：开菜单时和内容层一起模糊；壁纸只压暗不糊（照 Cocoon 视频）。</summary>
         public LayerVisual Ui = null!;
@@ -101,10 +105,16 @@ public sealed partial class WallStage
         var back = G.Container(relative: false);
         back.Size = new Vector2(CsW, CsH);
         back.Children.InsertAtTop(wall);
-        root.Children.InsertAtTop(back);
+        var mid = G.Container(relative: false);
+        mid.Size = new Vector2(CsW, CsH);
+        var scene = G.Container(relative: false);
+        scene.Size = new Vector2(CsW, CsH);
+        scene.Children.InsertAtTop(back);
+        scene.Children.InsertAtTop(mid);
+        root.Children.InsertAtTop(scene);
         SpriteVisual Sp() { var s = G.Sprite(G.C.CreateSurfaceBrush(), relative: false); return s; }
         var rw = new RwChrome { Root = root, Wall = wall, PanelL = Sp(), PanelR = Sp(), More = Sp(), Glow = Sp(), Line = Sp(), Rim = Sp(), RGlow = Sp(), RLine = Sp(), RRim = Sp() };
-        rw.Back = back;
+        rw.Back = back; rw.Mid = mid; rw.Scene = scene;
         rw.Bat = _rwBat; rw.Net = _rwNet;
         rw.Ui = G.C.CreateLayerVisual();
         rw.Ui.Size = new Vector2(CsW, CsH);

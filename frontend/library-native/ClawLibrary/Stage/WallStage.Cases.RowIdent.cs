@@ -52,8 +52,8 @@ public sealed partial class WallStage
         var ri = new RiState { Ident = Sp(), Shade = Sp(), Pool = Sp(), Ach = Sp(), Top = Sp() };
         _ri[page] = ri;
         // 暗角在背景层（壁纸上、面板下），片名和光台在内容层最底下（卡片下面）
-        rw.Ui.Children.InsertAtBottom(ri.Shade);
-        rw.Ui.Children.InsertAtBottom(ri.Top);
+        rw.Mid.Children.InsertAtBottom(ri.Shade);
+        rw.Mid.Children.InsertAtBottom(ri.Top);
         RiPaintTop(ri);
         page.Content.Children.InsertAtBottom(ri.Ident);
         page.Content.Children.InsertAtBottom(ri.Pool);

@@ -118,9 +118,8 @@ public sealed partial class WallStage
         hd.RowQv.Offset = new Vector3(0, HdQvY, 0);
         hd.RowMd.Offset = new Vector3(0, HdMdY, 0);
         hd.Cur = CurNew(root);
-        // 放在背景层里、顶部面板下面：右上状态面板留着；左上页签面板换成负一屏自己的
-        if (_ri.TryGetValue(p, out var ri) && ri.Shade.Parent == rw.Ui) rw.Ui.Children.InsertAbove(root, ri.Shade);
-        else rw.Ui.Children.InsertAtBottom(root);
+        // 放在背景层上面（rw.Mid，暗角之上）、顶部面板下面：右上状态面板留着，它的液态玻璃实时取到负一屏自己的画面；左上页签面板换成负一屏自己的
+        rw.Mid.Children.InsertAtTop(root);
 
         HdPaintBg(hd);
         HdPaintTabs(hd);

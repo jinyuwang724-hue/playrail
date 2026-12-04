@@ -1,15 +1,17 @@
 // 实时液态玻璃（12-04 jinyu：「做真实时的液态玻璃，先做上去之后再看怎么优化」）。
-// 原来的玻璃是把壁纸像素在 Win2D 里折射一次烘成图，背景动（换图淡入、动图、Cocoon 背景）时玻璃里的画面不跟着动。
+// 原来的玻璃是把壁纸像素在 Win2D 里折射一次烘成图，背景动（换图淡入、动图、Cocoon 背景、负一屏）时玻璃里的画面不跟着动。
 // 现在全在合成器里每帧做：
-//   · 取画面：CompositionVisualSurface 实时渲染背景层（rw.Back：壁纸 + 淡入层 + 动态横幅 + Cocoon 背景；不含面板，免得自己折射自己），
-//     区域 = 面板矩形向外扩 m（折射会取到面板外面一点）；
-//   · 折射：合成器的效果里没有位移图，透镜改成「同心环」：离边 0..h 的透镜带切成 N 圈（约 0.75 设计 px 一圈），
-//     每圈一张精灵，用同一张实时画面、各自一个缩放（往中心取样：k = 1 − 偏移 / 到中心的距离），裁在各自的内缩圆角矩形里、里圈盖外圈；
-//     偏移照原来的公式 (1 − √(1 − x²)) × 折射量，x = 1 − 深度 / h；中间一张不缩放；
-//   · 模糊 2dp + 饱和 / 压黑：整组环放进一个 LayerVisual，LayerVisual.Effect = 高斯模糊 → 颜色矩阵（LgColor，按面板背后的亮度）；
+//   · 取画面：CompositionVisualSurface 实时渲染面板下面的整屏（rw.Scene = 背景层 rw.Back + 负一屏 / 暗角层 rw.Mid；不含面板，免得自己折射自己），
+//     区域 = 面板此刻在屏幕上的矩形向外扩 m（折射会取到面板外面一点）；面板所在的层在滑（负一屏推上去、切页左右滑）时取画面的位置跟着走；
+// 12-04 jinyu「折射、色散对齐之前做好的液态玻璃，别偷懒」：
+//   · 合成器没有逐像素位移：透镜带切成约 1.25 px 一圈的同心环（裁成内缩圆角矩形、里圈盖外圈），每圈刷子的仿射变换
+//     按烘图版位移图（法线 + depthEffect 方向、(1 − √(1 − x²)) × 折射量、色散 ∝ x·y）在这一圈上最小二乘拟合；
+//   · 色散：红 / 绿 / 蓝各一套环，各挂在屏幕外的容器里用 VisualSurface 取画面，再由一张精灵的效果各留一个通道相加拼回 RGB；
+//     （试过不行的：Composition Scenes 3D 网格不出画面；切几千块仿射小片掉到个位数帧；LayerVisual 最小值混合 / alpha 清零相加不生效）
+//   · 模糊 2dp + 饱和 / 压黑：整组放进一个 LayerVisual，LayerVisual.Effect = 高斯模糊 → 颜色矩阵（LgColor，按面板背后的亮度）；
 //   · 整页字色补对比的那层白 / 黑照旧盖在上面；高光和图标文字还是面板精灵自己画。
-// 暂时不做：色散（红蓝错位取样）。
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Microsoft.Graphics.Canvas.Effects;
 using Microsoft.UI.Composition;
 using Windows.UI;
@@ -20,7 +22,7 @@ public sealed partial class WallStage
 {
     /// <summary>实时玻璃开关（关了回到每次重画时烘一张图的旧做法）。</summary>
     private static bool LgLiveOn = true;
-    private const float LgRingStep = 0.75f;
+    private const float LgRingStep = 1.25f;   // 三套环（色散）时 0.75 px 一圈帧数掉到约 30，1.25 px 看不出台阶
 
     private sealed class GlassLive
     {
@@ -28,16 +30,20 @@ public sealed partial class WallStage
         public required LayerVisual Layer;
         public required CompositionVisualSurface Surf;
         public required SpriteVisual Tint;
-        public string RingKey = "", FxKey = "";
+        public string RingKey = "", FxKey = "", SrcKey = "";
+        public readonly List<IDisposable> Extra = new();
     }
 
     private readonly Dictionary<string, CompositionEffectFactory> _lgFx = new();
+    private CompositionEffectFactory? _lgRgbFx;
+    /// <summary>同心环按位移场拟合 + 红绿蓝三套（色散）；false = 旧的单套往中心缩。</summary>
+    private static bool LgRgbOn = true;
 
     private void LgSyncLive(GlassLayer g, SpriteVisual panel, ContainerVisual host, RwChrome rw)
     {
         var p = g.P;
         float mn = MathF.Min(p.W, p.H), lensH = LgLensHeightFrac * mn / 2, amount = LgLensAmountFrac * mn;
-        float m = MathF.Ceiling(amount + 8);
+        float m = MathF.Ceiling(amount * (1 + 0.6f * LgDispersion) + 8);
         var lv = g.Live;
         if (lv != null && lv.Root.Parent != host) { LgDropLive(g); lv = null; }
         if (lv == null)
@@ -53,8 +59,8 @@ public sealed partial class WallStage
             // 放在面板正下方（原来底图层的位置）
             host.Children.InsertBelow(root, panel);
         }
-        lv.Surf.SourceVisual = rw.Back;
-        lv.Surf.SourceOffset = new Vector2(p.X - m, p.Y - m);
+        var src = rw.Scene ?? rw.Back;
+        lv.Surf.SourceVisual = src;
         lv.Surf.SourceSize = new Vector2(p.W + 2 * m, p.H + 2 * m);
 
         var size = new Vector2(p.W, p.H);
@@ -64,42 +70,20 @@ public sealed partial class WallStage
         clipGeo.CornerRadius = new Vector2(p.R);
         lv.Root.Clip = G.C.CreateGeometricClip(clipGeo);
 
-        string ringKey = $"{p.W:0.#}x{p.H:0.#}r{p.R:0.#}";
+        string ringKey = $"{p.W:0.#}x{p.H:0.#}r{p.R:0.#}m{m}{(LgRgbOn ? "rgb" : "")}";
         if (lv.RingKey != ringKey)
         {
             lv.RingKey = ringKey;
-            foreach (var old in lv.Layer.Children.ToList()) { lv.Layer.Children.Remove(old); old.Dispose(); }
-            int n = Math.Clamp((int)MathF.Ceiling(lensH / LgRingStep), 3, 32);
-            var c = new Vector2(p.W / 2, p.H / 2);
-            for (int i = 0; i <= n; i++)
+            foreach (var old in lv.Layer.Children.ToList()) { lv.Layer.Children.Remove(old); LgDisposeTree(old); } foreach (var x in lv.Extra) x.Dispose(); lv.Extra.Clear();
             {
-                float t0 = lensH * i / n;
-                float off = 0, tm = lensH;
-                if (i < n)
-                {
-                    tm = lensH * (i + 0.5f) / n;
-                    float x = 1 - tm / lensH;
-                    off = (1 - MathF.Sqrt(MathF.Max(0, 1 - x * x))) * amount;
-                }
-                float kx = 1 - off / MathF.Max(1, c.X - tm), ky = 1 - off / MathF.Max(1, c.Y - tm);
-                kx = MathF.Max(0.2f, kx); ky = MathF.Max(0.2f, ky);
-                var b = G.C.CreateSurfaceBrush(lv.Surf);
-                b.Stretch = CompositionStretch.None;
-                b.HorizontalAlignmentRatio = 0;
-                b.VerticalAlignmentRatio = 0;
-                // 面板内点 q 取画面里 c + (q − c)·k 的位置（画面原点在面板左上 −m 处）
-                b.TransformMatrix = Matrix3x2.CreateTranslation(-(c + new Vector2(m))) * Matrix3x2.CreateScale(1 / kx, 1 / ky) * Matrix3x2.CreateTranslation(c);
-                var s = G.Sprite(b, relative: false);
-                s.Size = size;
-                if (i > 0)
-                {
-                    var rg = G.C.CreateRoundedRectangleGeometry();
-                    rg.Offset = new Vector2(t0, t0);
-                    rg.Size = new Vector2(MathF.Max(0, p.W - 2 * t0), MathF.Max(0, p.H - 2 * t0));
-                    rg.CornerRadius = new Vector2(MathF.Max(0, p.R - t0));
-                    s.Clip = G.C.CreateGeometricClip(rg);
-                }
-                lv.Layer.Children.InsertAtTop(s);   // 里圈盖外圈
+                if (LgRgbOn) try { LgRingsRgb(lv, p, m, lensH, amount); }
+                    catch (Exception ex)
+                    {
+                        Log.Warn($"liquid glass rgb rings: {ex.Message}");
+                        LgRgbOn = false;
+                        foreach (var old in lv.Layer.Children.ToList()) { lv.Layer.Children.Remove(old); LgDisposeTree(old); } foreach (var x in lv.Extra) x.Dispose(); lv.Extra.Clear();
+                    }
+                if (!LgRgbOn) LgRings(lv, p, m, lensH, amount);
             }
         }
 
@@ -136,7 +120,247 @@ public sealed partial class WallStage
         var op = G.C.CreateExpressionAnimation("s.Opacity");
         op.SetReferenceParameter("s", panel);
         lv.Root.StartAnimation("Opacity", op);
+        LgBindSource(lv, panel, host, src, new Vector2(d.X, d.Y) - new Vector2(m));
         lv.Root.IsVisible = true;
+    }
+
+    /// <summary>
+    /// 取画面的位置 = 面板此刻在取画面根（rw.Scene）坐标里的位置 − m：面板偏移 + 它所在各层的偏移（负一屏把首页内容推上去、切页左右滑都跟着）。
+    /// </summary>
+    private void LgBindSource(GlassLive lv, Visual panel, ContainerVisual host, Visual src, Vector2 baseOff)
+    {
+        // 面板这边往上：host、host 的父…直到碰到取画面根的祖先
+        var srcUp = new List<Visual>();
+        for (Visual? v = src; v != null; v = v.Parent) srcUp.Add(v);
+        var chain = new List<Visual>();
+        Visual? common = null;
+        for (Visual? v = host; v != null; v = v.Parent)
+        {
+            if (srcUp.Contains(v)) { common = v; break; }
+            chain.Add(v);
+        }
+        if (common == null) { lv.Surf.StopAnimation("SourceOffset"); lv.Surf.SourceOffset = baseOff; return; }
+        // 取画面根那边到公共祖先的偏移（都是固定的）
+        var srcOff = Vector2.Zero;
+        foreach (var v in srcUp) { if (v == common) break; srcOff += new Vector2(v.Offset.X, v.Offset.Y); }
+        string key = string.Join(",", chain.Select(v => v.GetHashCode()));
+        var expr = "s.Offset.XY + b";
+        for (int i = 0; i < chain.Count; i++) expr += $" + h{i}.Offset.XY";
+        var e = G.C.CreateExpressionAnimation(expr);
+        e.SetReferenceParameter("s", panel);
+        e.SetVector2Parameter("b", baseOff - srcOff);
+        for (int i = 0; i < chain.Count; i++) e.SetReferenceParameter($"h{i}", chain[i]);
+        try { lv.Surf.StartAnimation("SourceOffset", e); lv.SrcKey = key; }
+        catch (Exception ex)
+        {
+            Log.Warn($"liquid glass source anim: {ex.Message}");
+            var o = new Vector2(panel.Offset.X, panel.Offset.Y) + baseOff - srcOff;
+            foreach (var v in chain) o += new Vector2(v.Offset.X, v.Offset.Y);
+            lv.Surf.SourceOffset = o;
+        }
+    }
+
+    // ---------------- 位移场 ----------------
+
+    /// <summary>烘图版位移图在面板内一点 q（相对中心）的取样偏移和色散错位（设计 px）。</summary>
+    private static (Vector2 Off, Vector2 Dsp) LgOffAt(Vector2 q, Vector2 hs, float r, float grR, float lensH, float amount)
+    {
+        float sd = MathF.Min(LgSd(q, hs, r), 0);
+        var off = Vector2.Zero;
+        if (-sd < lensH)
+        {
+            float x = 1 + sd / lensH;
+            float d = (1 - MathF.Sqrt(MathF.Max(0, 1 - x * x))) * amount;
+            var n = LgGrad(q, hs, grR) + (q.LengthSquared() > 1e-8f ? Vector2.Normalize(q) : Vector2.Zero);   // depthEffect
+            if (n.LengthSquared() > 1e-8f) n = Vector2.Normalize(n);
+            off = -d * n;   // 往里取样
+        }
+        var dsp = LgDispersion * off * (q.X * q.Y / (hs.X * hs.Y)) * 0.6f;
+        return (off, dsp);
+    }
+
+    /// <summary>u ≈ v·A + t 的最小二乘（四点），返回 System.Numerics 行向量约定的矩阵。</summary>
+    private static bool LgFitAffine(Vector2[] v, Vector2[] u, out Matrix3x2 S)
+    {
+        // 正规方程：[Σxx Σxy Σx; Σxy Σyy Σy; Σx Σy n]
+        double sxx = 0, sxy = 0, syy = 0, sx = 0, sy = 0, n = v.Length;
+        double ux = 0, uxx = 0, uxy = 0, vy0 = 0, vyx = 0, vyy = 0;
+        for (int k = 0; k < v.Length; k++)
+        {
+            double x = v[k].X, y = v[k].Y;
+            sxx += x * x; sxy += x * y; syy += y * y; sx += x; sy += y;
+            uxx += x * u[k].X; uxy += y * u[k].X; ux += u[k].X;
+            vyx += x * u[k].Y; vyy += y * u[k].Y; vy0 += u[k].Y;
+        }
+        double det = sxx * (syy * n - sy * sy) - sxy * (sxy * n - sy * sx) + sx * (sxy * sy - syy * sx);
+        S = Matrix3x2.Identity;
+        if (Math.Abs(det) < 1e-9) return false;
+        (double, double, double) Solve(double b0, double b1, double b2)
+        {
+            double d0 = b0 * (syy * n - sy * sy) - sxy * (b1 * n - sy * b2) + sx * (b1 * sy - syy * b2);
+            double d1 = sxx * (b1 * n - sy * b2) - b0 * (sxy * n - sy * sx) + sx * (sxy * b2 - b1 * sx);
+            double d2 = sxx * (syy * b2 - b1 * sy) - sxy * (sxy * b2 - b1 * sx) + b0 * (sxy * sy - syy * sx);
+            return (d0 / det, d1 / det, d2 / det);
+        }
+        var (a11, a21, tx) = Solve(uxx, uxy, ux);   // u.X = a11·x + a21·y + tx
+        var (a12, a22, ty) = Solve(vyx, vyy, vy0);
+        S = new Matrix3x2((float)a11, (float)a12, (float)a21, (float)a22, (float)tx, (float)ty);
+        return true;
+    }
+
+    private static void LgDisposeTree(Visual v)
+    {
+        if (v is ContainerVisual c) foreach (var ch in c.Children.ToList()) LgDisposeTree(ch);
+        if (v is LayerVisual l) l.Effect?.Dispose();
+        v.Dispose();
+    }
+
+
+    // ---------------- 同心环 × 红绿蓝（拟合烘图版位移场） ----------------
+
+    /// <summary>
+    /// 12-04 jinyu「折射、色散对齐之前做好的液态玻璃，别偷懒」：透镜带切成约 0.75 px 一圈，每圈一张精灵（裁成内缩圆角矩形、里圈盖外圈），
+    /// 刷子的仿射变换 = 用这一圈上下沿和中线一圈取样点，对烘图版位移图（法线 + depthEffect 方向、(1 − √(1 − x²)) 偏移、色散 ∝ x·y）最小二乘拟合出来的；
+    /// 红 / 绿 / 蓝各一套（色散：红 +、蓝 − 错位），每套一层只留自己那个通道、另两个通道填 1，绿 / 蓝两层用最小值混合叠上去 = 拼回 RGB。
+    /// </summary>
+    private void LgRingsRgb(GlassLive lv, (float X, float Y, float W, float H, float R, int Kind) p, float m, float lensH, float amount)
+    {
+        var hs = new Vector2(p.W / 2, p.H / 2);
+        float r = MathF.Min(p.R, MathF.Min(hs.X, hs.Y)), grR = LgGradRadius(p.R, hs);
+        int n = Math.Clamp((int)MathF.Ceiling(lensH / LgRingStep), 3, 32);
+        var size = new Vector2(p.W, p.H);
+        // 等深线上的取样点（相对中心）
+        Vector2[] Contour(float t, int perCorner, float edgeStep)
+        {
+            var pts = new List<Vector2>();
+            float mr = MathF.Max(r, t), rr = MathF.Max(r - t, 0);
+            for (int c = 0; c < 4; c++)
+            {
+                float sx = c is 0 or 1 ? 1 : -1, sy = c is 1 or 2 ? 1 : -1, a0 = -MathF.PI / 2 + c * MathF.PI / 2;
+                var cc = new Vector2(sx * (hs.X - mr), sy * (hs.Y - mr));
+                for (int k = 0; k <= perCorner; k++) { float th = a0 + MathF.PI / 2 * k / perCorner; pts.Add(cc + rr * new Vector2(MathF.Cos(th), MathF.Sin(th))); }
+                var from = pts[^1];
+                int c2 = (c + 1) % 4;
+                float sx2 = c2 is 0 or 1 ? 1 : -1, sy2 = c2 is 1 or 2 ? 1 : -1, a2 = -MathF.PI / 2 + c2 * MathF.PI / 2;
+                var to = new Vector2(sx2 * (hs.X - mr), sy2 * (hs.Y - mr)) + rr * new Vector2(MathF.Cos(a2), MathF.Sin(a2));
+                int e = (int)MathF.Ceiling(Vector2.Distance(from, to) / edgeStep);
+                for (int k = 1; k < e; k++) pts.Add(Vector2.Lerp(from, to, k / (float)e));
+            }
+            return pts.ToArray();
+        }
+        // 三套环各放在一个看不见的容器里（挂在屏幕外，只拿来取画面），再由一张精灵用一个效果把三张取到的画面各留一个通道、相加拼回 RGB。
+        // （LayerVisual 的最小值混合、预乘 alpha 清零相加在合成器里都不生效，12-04 设备上试过）
+        var holder = G.Container(relative: false);
+        holder.Offset = new Vector3(-40000, 0, 0);
+        lv.Layer.Children.InsertAtBottom(holder);
+        var chSurf = new CompositionVisualSurface[3];
+        for (int ch = 0; ch < 3; ch++)
+        {
+            var box = G.Container(relative: false);
+            box.Size = size;
+            holder.Children.InsertAtTop(box);
+            var vsf = G.C.CreateVisualSurface();
+            vsf.SourceVisual = box;
+            vsf.SourceOffset = Vector2.Zero;
+            vsf.SourceSize = size;
+            chSurf[ch] = vsf;
+            lv.Extra.Add(vsf);
+            for (int i = 0; i <= n; i++)
+            {
+                float t0 = lensH * i / n;
+                var M = Matrix3x2.CreateTranslation(-m, -m);   // 中间一张：不偏移
+                if (i < n)
+                {
+                    float t1 = lensH * (i + 1) / n;
+                    var vs = new List<Vector2>(); var us = new List<Vector2>();
+                    foreach (float t in new[] { t0 + 0.02f, (t0 + t1) / 2, t1 - 0.02f })
+                        foreach (var q in Contour(t, 6, 24))
+                        {
+                            var (off, dsp) = LgOffAt(q, hs, r, grR, lensH, amount);
+                            vs.Add(q + hs);
+                            us.Add(q + hs + off + (ch == 0 ? dsp : ch == 2 ? -dsp : Vector2.Zero) + new Vector2(m));
+                        }
+                    if (LgFitAffine(vs.ToArray(), us.ToArray(), out var S) && Matrix3x2.Invert(S, out var inv)) M = inv;
+                }
+                var b = G.C.CreateSurfaceBrush(lv.Surf);
+                b.Stretch = CompositionStretch.None;
+                b.HorizontalAlignmentRatio = 0;
+                b.VerticalAlignmentRatio = 0;
+                b.TransformMatrix = M;
+                var s = G.Sprite(b, relative: false);
+                s.Size = size;
+                if (i > 0)
+                {
+                    var rg = G.C.CreateRoundedRectangleGeometry();
+                    rg.Offset = new Vector2(t0, t0);
+                    rg.Size = new Vector2(MathF.Max(0, p.W - 2 * t0), MathF.Max(0, p.H - 2 * t0));
+                    rg.CornerRadius = new Vector2(MathF.Max(0, p.R - t0));
+                    s.Clip = G.C.CreateGeometricClip(rg);
+                }
+                box.Children.InsertAtTop(s);   // 里圈盖外圈
+            }
+        }
+        if (_lgRgbFx == null)
+        {
+            static ColorMatrixEffect Keep(int c, string src) => new()
+            {
+                ColorMatrix = new Matrix5x4 { M11 = c == 0 ? 1 : 0, M22 = c == 1 ? 1 : 0, M33 = c == 2 ? 1 : 0, M44 = 1 },   // alpha 都留 1：三张相加后 alpha 截到 1，颜色正好是 (r, g, b)
+                Source = new CompositionEffectSourceParameter(src),
+            };
+            var rg = new ArithmeticCompositeEffect { Source1 = Keep(0, "r"), Source2 = Keep(1, "g"), MultiplyAmount = 0, Source1Amount = 1, Source2Amount = 1, Offset = 0, ClampOutput = true };
+            var rgb = new ArithmeticCompositeEffect { Source1 = rg, Source2 = Keep(2, "b"), MultiplyAmount = 0, Source1Amount = 1, Source2Amount = 1, Offset = 0, ClampOutput = true };
+            _lgRgbFx = G.C.CreateEffectFactory(rgb);
+        }
+        var eb = _lgRgbFx.CreateBrush();
+        string[] names = { "r", "g", "b" };
+        for (int ch = 0; ch < 3; ch++)
+        {
+            var sb = G.C.CreateSurfaceBrush(chSurf[ch]);
+            sb.Stretch = CompositionStretch.None; sb.HorizontalAlignmentRatio = 0; sb.VerticalAlignmentRatio = 0;
+            eb.SetSourceParameter(names[ch], sb);
+        }
+        var show = G.Sprite(eb, relative: false);
+        show.Size = size;
+        lv.Layer.Children.InsertAtTop(show);
+    }
+
+
+    // ---------------- 同心环（退路） ----------------
+
+    private void LgRings(GlassLive lv, (float X, float Y, float W, float H, float R, int Kind) p, float m, float lensH, float amount)
+    {
+        int n = Math.Clamp((int)MathF.Ceiling(lensH / LgRingStep), 3, 32);
+        var c = new Vector2(p.W / 2, p.H / 2);
+        var size = new Vector2(p.W, p.H);
+        for (int i = 0; i <= n; i++)
+        {
+            float t0 = lensH * i / n;
+            float off = 0, tm = lensH;
+            if (i < n)
+            {
+                tm = lensH * (i + 0.5f) / n;
+                float x = 1 - tm / lensH;
+                off = (1 - MathF.Sqrt(MathF.Max(0, 1 - x * x))) * amount;
+            }
+            float kx = 1 - off / MathF.Max(1, c.X - tm), ky = 1 - off / MathF.Max(1, c.Y - tm);
+            kx = MathF.Max(0.2f, kx); ky = MathF.Max(0.2f, ky);
+            var b = G.C.CreateSurfaceBrush(lv.Surf);
+            b.Stretch = CompositionStretch.None;
+            b.HorizontalAlignmentRatio = 0;
+            b.VerticalAlignmentRatio = 0;
+            b.TransformMatrix = Matrix3x2.CreateTranslation(-(c + new Vector2(m))) * Matrix3x2.CreateScale(1 / kx, 1 / ky) * Matrix3x2.CreateTranslation(c);
+            var s = G.Sprite(b, relative: false);
+            s.Size = size;
+            if (i > 0)
+            {
+                var rg = G.C.CreateRoundedRectangleGeometry();
+                rg.Offset = new Vector2(t0, t0);
+                rg.Size = new Vector2(MathF.Max(0, p.W - 2 * t0), MathF.Max(0, p.H - 2 * t0));
+                rg.CornerRadius = new Vector2(MathF.Max(0, p.R - t0));
+                s.Clip = G.C.CreateGeometricClip(rg);
+            }
+            lv.Layer.Children.InsertAtTop(s);   // 里圈盖外圈
+        }
     }
 
     private void LgDropLive(GlassLayer g)
@@ -146,8 +370,9 @@ public sealed partial class WallStage
         try
         {
             (lv.Root.Parent as ContainerVisual)?.Children.Remove(lv.Root);
-            foreach (var v in lv.Layer.Children.ToList()) v.Dispose();
+            foreach (var v in lv.Layer.Children.ToList()) LgDisposeTree(v);
             lv.Layer.Effect?.Dispose();
+            foreach (var x in lv.Extra) x.Dispose();
             lv.Surf.Dispose();
             lv.Root.Dispose();
         }
