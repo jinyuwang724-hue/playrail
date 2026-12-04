@@ -54,6 +54,13 @@ public sealed partial class App : Application, Microsoft.UI.Xaml.Markup.IXamlMet
                 Program.Args = Program.Args.Concat(extra).ToArray();
                 File.Delete(argsFile);
             }
+            // 12-05：0.1.408 起偶发 D2DERR_BAD_NUMBER（0x88990013，某处画图传了 NaN）直接崩掉、日志里什么都没有——先记下是哪里，
+            // 这一种（一次画图的数不对）吞掉不崩，其它照旧
+            UnhandledException += (_, e) =>
+            {
+                Log.Error($"xaml unhandled 0x{e.Exception?.HResult:X8} {e.Message}", e.Exception);
+                if (e.Exception?.HResult == unchecked((int)0x88990013)) e.Handled = true;
+            };
             if (StartupNote != null) Log.Info(StartupNote);
             Log.Info($"start pid={Environment.ProcessId} packaged={Packaged} args=[{string.Join(' ', Program.Args)}] since-process-start={SinceProcessStartMs():F0}ms");
             Stage.I18n.Init(Stage.UiPrefs.Load().Lang);

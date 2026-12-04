@@ -31,7 +31,7 @@ public sealed partial class WallStage
 
     private sealed class RiState
     {
-        public SpriteVisual Ident = null!, Shade = null!, Pool = null!, Ach = null!, Top = null!;
+        public SpriteVisual Ident = null!, Shade = null!, Pool = null!, Ach = null!, Top = null!, Floor = null!;
         public CompositionDrawingSurface? IdentSurf, ShadeSurf, PoolSurf, AchSurf, TopSurf;
         public string Key = "";
         public int Seq;
@@ -55,6 +55,8 @@ public sealed partial class WallStage
         rw.Mid.Children.InsertAtBottom(ri.Shade);
         rw.Mid.Children.InsertAtBottom(ri.Top);
         RiPaintTop(ri);
+        ri.Floor = RiFloor(page);
+        rw.Mid.Children.InsertAtTop(ri.Floor);
         page.Content.Children.InsertAtBottom(ri.Ident);
         page.Content.Children.InsertAtBottom(ri.Pool);
         page.Content.Children.InsertAtBottom(ri.Ach);
@@ -102,6 +104,32 @@ public sealed partial class WallStage
         }
         using var br = new CanvasLinearGradientBrush(ds, st) { StartPoint = new Vector2(0, 0), EndPoint = new Vector2(0, h) };
         ds.FillRectangle(0, 0, w, h, br);
+    }
+
+    /// <summary>
+    /// 首页底部的渐变压暗（12-04 jinyu：横幅下面不再铺颜色，做成往下渐暗，最底下正好接上往下滑那部分的暗度，看着是一整张连着的页面）。
+    /// 一张两屏高的渐变：首页这一屏从 55 % 高处开始往下渐暗，到屏幕底边是 HdFloorDim；再往下（往下滑那部分）一直是这个暗度。
+    /// 它在背景层上面（rw.Mid 最上，玻璃也取得到），y 绑在首页内容层上——内容往上滑，这层渐变一起往上走。
+    /// </summary>
+    private SpriteVisual RiFloor(CsPage page)
+    {
+        var br = G.C.CreateLinearGradientBrush();
+        br.MappingMode = CompositionMappingMode.Absolute;
+        br.StartPoint = new Vector2(0, CsH * 0.55f);
+        br.EndPoint = new Vector2(0, CsH);
+        const int N = 12;
+        for (int i = 0; i <= N; i++)
+        {
+            float t = i / (float)N, e = t * t * t * (t * (t * 6 - 15) + 10);
+            br.ColorStops.Add(G.C.CreateColorGradientStop(t, Color.FromArgb((byte)(HdFloorDim * e * 255), 6, 6, 10)));
+        }
+        br.ExtendMode = CompositionGradientExtendMode.Clamp;
+        var v = G.Sprite(br, relative: false);
+        v.Size = new Vector2(CsW, CsH * 2 + 400);
+        var e2 = G.C.CreateExpressionAnimation("Vector3(0, c.Offset.Y, 0)");
+        e2.SetReferenceParameter("c", page.Content);
+        v.StartAnimation("Offset", e2);
+        return v;
     }
 
     /// <summary>左下暗角：从左下角往右上淡开，只为托住片名，几乎看不出来。</summary>

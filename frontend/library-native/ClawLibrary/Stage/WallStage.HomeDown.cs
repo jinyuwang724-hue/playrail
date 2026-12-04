@@ -60,7 +60,7 @@ public sealed partial class WallStage
         public required CsPage Page;
         public required RwChrome Rw;
         public required ContainerVisual Root, Body, RowCc, RowQv, RowMd;
-        public required SpriteVisual Dim, Tabs, Titles;
+        public required SpriteVisual Tabs, Titles;
         public CompositionDrawingSurface? TabsSurf, TitlesSurf;
         public CurSet Cur = null!;
         public readonly List<HdCard> Cc = new(), Qv = new(), Md = new();
@@ -108,7 +108,6 @@ public sealed partial class WallStage
         var hd = new HdState
         {
             Page = p, Rw = rw, Root = root, Body = Box(), RowCc = Box(), RowQv = Box(), RowMd = Box(),
-            Dim = G.Sprite(G.Solid(HdDimColor), relative: false),
             Tabs = Sp(), Titles = Sp(),
         };
         _hd = hd;
@@ -123,13 +122,10 @@ public sealed partial class WallStage
         hd.RowMd.Offset = new Vector3(0, HdMdY, 0);
         hd.Cur = CurNew(root);
         // 12-04 jinyu：首页是一整张能往下滑的页面（不再分「负一屏」），所有元素都跟着滑；↓ 整屏连续往上滑，下面这部分从屏幕下沿接上来。
-        // 背景（游戏的横幅 / 动态横幅）原地不动、不模糊，跟着滑动的进度压暗一些。压暗层放在背景层上面（rw.Mid 最上），
-        // 所以下面这部分的液态玻璃卡片（和成就面板同一套，RwPanel + GlassSync）取到的就是压暗后的背景。
-        hd.Dim.Size = new Vector2(CsW, CsH);
-        rw.Mid.Children.InsertAtTop(hd.Dim);
+        // 背景（游戏的横幅 / 动态横幅）原地不动、不模糊；压暗是首页上那层跟着内容一起滑的渐变（RiFloor），滑到这部分时正好是它底下那段固定的暗度。
+        // 液态玻璃卡片（和成就面板同一套，RwPanel + GlassSync）取到的就是压暗后的背景。
         p.Root.Children.InsertAtTop(root);
 
-        HdDimBind(hd);
         for (int i = 0; i < HdCcItems.Length; i++) hd.Cc.Add(HdNewCard(hd.RowCc, HdEdge + i * HdCcStep, HdCcW, HdCcH));
         for (int i = 0; i < HdQvItems.Length; i++) hd.Qv.Add(HdNewCard(hd.RowQv, HdEdge + i * HdQvStep, HdQvW, HdQvW));
         hd.Zone = 1; hd.Idx[1] = 0;
@@ -186,7 +182,7 @@ public sealed partial class WallStage
 
     /// <summary>
     /// 整屏滑：首页内容层和顶部面板层（rw.Ui）一起往上滑走一屏，负一屏从下面接上来（同一根弹簧，接缝不动 = 一张连续的长屏）；
-    /// 背景的压暗用表达式绑在下面这部分的位置上（滑到哪儿暗到哪儿，手指拖、弹簧回弹都跟着）。
+    /// 背景的压暗是首页内容层上的一张渐变（RiFloor），跟着内容一起滑（手指拖、弹簧回弹都跟着）。
     /// </summary>
     private void HdSlide(HdState hd, bool down)
     {
@@ -213,11 +209,11 @@ public sealed partial class WallStage
     private void HdDispose(HdState hd)
     {
         GlassDropUnder(hd.Root);
-        foreach (var v in new Visual[] { hd.Root, hd.Dim })
+        foreach (var v in new Visual[] { hd.Root })
             try { (v.Parent as ContainerVisual)?.Children.Remove(v); } catch (ObjectDisposedException) { }
         foreach (var c in hd.Cc.Concat(hd.Qv).Concat(hd.Md)) c.S?.Dispose();
         hd.TabsSurf?.Dispose(); hd.TitlesSurf?.Dispose();
-        try { hd.Root.Dispose(); hd.Dim.Dispose(); } catch (ObjectDisposedException) { }
+        try { hd.Root.Dispose(); } catch (ObjectDisposedException) { }
     }
 
     private HdCard HdNewCard(ContainerVisual row, float x, float w, float h)
@@ -245,20 +241,8 @@ public sealed partial class WallStage
         return ds;
     }
 
-    // ---------------- 背景：原地不动、不模糊，随滑动进度压暗 ----------------
-
-    private const float HdDimTo = 0.45f;
-    private static readonly Color HdDimColor = Color.FromArgb(255, 6, 6, 10);
-
-    private void HdDimBind(HdState hd)
-    {
-        // 进度 t = 1 − 下面这部分的 y / 屏高（0 = 首页，1 = 滑到位）；弹簧过冲时截到 0..1
-        var d = G.C.CreateExpressionAnimation("Clamp(1 - r.Offset.Y / h, 0, 1) * m");
-        d.SetReferenceParameter("r", hd.Root);
-        d.SetScalarParameter("h", CsH);
-        d.SetScalarParameter("m", HdDimTo);
-        hd.Dim.StartAnimation("Opacity", d);
-    }
+    // 往下滑那部分的背景暗度（首页底部的渐变压暗 RiFloor 最底下就到这个值）
+    private const float HdFloorDim = 0.45f;
 
     /// <summary>
     /// 一块容器：和首页成就面板同一套液态玻璃（RwPanel 画高光 + 内容，GlassSync 在下面垫实时玻璃）。

@@ -88,9 +88,8 @@ public sealed partial class WallStage
     /// <summary>
     /// 游戏横幅画成背景（11-29 jinyu：横幅要大，至少盖到未选中封面的上沿；横幅和模糊之间的过渡要柔，不能僵）：
     ///   横幅等比放大到屏高 90 %，宽出屏幕的部分左右居中裁掉（11-30 jinyu：改回 0.1.361 的样子）；
-    ///   下面三层叠着：① 横幅下部取 16 段平均色的平滑色场（往下慢慢压暗）；② 同一张横幅的大半径模糊版，
-    ///   从横幅 45 % 高处开始出现、到底边渐隐；③ 清晰的横幅，从 50 % 到 92 % 渐隐。
-    ///   于是往下看是「清晰 → 渐渐变糊 → 只剩颜色」，没有一条明显的分界。
+    ///   下面两层叠着：① 同一张横幅的大半径模糊版，竖向拉到盖满整屏；② 清晰的横幅，从 70 % 到 97 % 渐隐。
+    ///   往下的压暗不在背景里，是首页上一层跟着页面滑的渐变（RiPaintFloor，12-04 jinyu：不要横幅下面那块按颜色铺的色场）。
     /// </summary>
     // ---------------- 横幅压高光（12-03 jinyu：P3R 大片纯白 + 电光蓝很刺眼；业界做法是压高光、不整体压暗） ----------------
     // 每个通道过一条软膝曲线：0.62 以下原样，往上用指数曲线收到最高 0.86（膝点处斜率 = 1，看不出折点）。
@@ -132,43 +131,17 @@ public sealed partial class WallStage
             ds.DrawImage(bmp, new Windows.Foundation.Rect((pw - b.Width * cover) / 2, (ph - b.Height * cover) / 2, b.Width * cover, b.Height * cover), b, 1, CanvasImageInterpolation.HighQualityCubic);
             return;
         }
-        // ① 色场：只取屏幕里看得见的那段横幅的下部 30 %
-        double visX = b.X + (-hx) / k, visW = pw / k;
-        var band = new Windows.Foundation.Rect(visX, b.Bottom - b.Height * 0.3, visW, b.Height * 0.3);
-        using var tiny = new CanvasRenderTarget(dev, 16, 1, 96);
-        using (var bandCl = new CanvasCommandList(dev))
-        {
-            using (var s = bandCl.CreateDrawingSession()) s.DrawImage(bmp, new Windows.Foundation.Rect(0, 0, 256, 32), band, 1, CanvasImageInterpolation.HighQualityCubic);
-            using var pre = new GaussianBlurEffect { Source = bandCl, BlurAmount = 10, BorderMode = EffectBorderMode.Hard };
-            using var s2 = tiny.CreateDrawingSession();
-            s2.DrawImage(pre, new Windows.Foundation.Rect(0, 0, 16, 1), new Windows.Foundation.Rect(0, 0, 256, 32), 1, CanvasImageInterpolation.HighQualityCubic);
-        }
-        float fieldTop = hh * 0.62f;
-        using (var field = new CanvasCommandList(dev))
-        {
-            using (var s = field.CreateDrawingSession())
-                s.DrawImage(tiny, new Windows.Foundation.Rect(-pw / 32.0, fieldTop, pw + pw / 16.0, ph - fieldTop + 200 * scale), new Windows.Foundation.Rect(0, 0, 16, 1), 1, CanvasImageInterpolation.Linear);
-            using var smooth = new GaussianBlurEffect { Source = field, BlurAmount = 70 * scale, BorderMode = EffectBorderMode.Hard, Optimization = EffectOptimization.Quality };
-            using (ds.CreateLayer(1f, new Windows.Foundation.Rect(0, fieldTop, pw, ph - fieldTop)))
-                ds.DrawImage(smooth);
-        }
-        // ② 模糊横幅：45 % → 100 % 渐隐
+        // 12-04 jinyu：横幅下面不再铺按横幅颜色取的色场（那块棕色），也不在这里压暗——压暗改成首页上一层跟着页面滑的渐变（RiPaintFloor），
+        // 最底下正好接上往下滑那部分的暗度。
+        // ② 模糊横幅：竖向拉到盖满整屏（糊过看不出拉伸），横幅下面一直到底都是它，没有色块
         using var hero = new CanvasCommandList(dev);
         using (var s = hero.CreateDrawingSession()) s.DrawImage(bmp, heroRect, b, 1, CanvasImageInterpolation.HighQualityCubic);
-        using (var blurred = new GaussianBlurEffect { Source = hero, BlurAmount = 34 * scale, BorderMode = EffectBorderMode.Hard, Optimization = EffectOptimization.Quality })
-        using (var m = RwFadeMask(dev, pw, hh, hh * 0.66f, hh))
-        using (var masked = new AlphaMaskEffect { Source = blurred, AlphaMask = m })
-            ds.DrawImage(masked);
-        // 往下压暗（盖在色场和模糊层上，清晰横幅不受影响）
-        var stops = new[]
+        using (var tall = new CanvasCommandList(dev))
         {
-            new CanvasGradientStop { Position = 0f, Color = Windows.UI.Color.FromArgb(0, 0, 0, 0) },
-            new CanvasGradientStop { Position = 0.3f, Color = Windows.UI.Color.FromArgb(24, 0, 0, 0) },
-            new CanvasGradientStop { Position = 0.6f, Color = Windows.UI.Color.FromArgb(60, 0, 0, 0) },
-            new CanvasGradientStop { Position = 1f, Color = Windows.UI.Color.FromArgb(104, 0, 0, 0) },
-        };
-        using (var dim = new CanvasLinearGradientBrush(ds, stops) { StartPoint = new Vector2(0, hh * 0.72f), EndPoint = new Vector2(0, ph) })
-            ds.FillRectangle(0, hh * 0.72f, pw, ph - hh * 0.72f, dim);
+            using (var s = tall.CreateDrawingSession()) s.DrawImage(bmp, new Windows.Foundation.Rect(hx, 0, hw, ph + 80 * scale), b, 1, CanvasImageInterpolation.HighQualityCubic);
+            using var blurred = new GaussianBlurEffect { Source = tall, BlurAmount = 34 * scale, BorderMode = EffectBorderMode.Hard, Optimization = EffectOptimization.Quality };
+            ds.DrawImage(blurred);
+        }
         // ③ 清晰横幅：50 % → 92 % 渐隐（有动态横幅时这层由动图那层画，见 WallStage.AnimatedHero.cs）
         if (!sharp) return;
         using (var m = RwFadeMask(dev, pw, hh, hh * 0.7f, hh * 0.97f))
