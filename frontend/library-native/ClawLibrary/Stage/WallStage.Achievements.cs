@@ -26,6 +26,8 @@ public sealed partial class WallStage
         public int Idx;               // 列表焦点
         public int Top;               // 列表第一行
         public float DragAcc;
+        /// <summary>打开时焦点落到这条成就上（负一屏「成就」卡跳过来）。</summary>
+        public string? FocusId;
     }
 
     private static readonly string[] AcFilters = { "全部", "已解锁", "未解锁" };
@@ -49,9 +51,9 @@ public sealed partial class WallStage
 
     private static string AchTitleKey(string? t) => t == null ? "" : new string(t.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
 
-    private RsPage AcPage(LibraryItem g)
+    private RsPage AcPage(LibraryItem g, string? focusId = null)
     {
-        var a = new AcState();
+        var a = new AcState { FocusId = focusId };
         var page = new RsPage
         {
             Title = "成就",
@@ -73,6 +75,12 @@ public sealed partial class WallStage
         try { var (sp, sid) = AchSrc(g); a.Set = await Achievements.LoadAsync(sp, sid); }
         catch (Exception ex) { Log.Warn($"achievements {g.Id}: {ex.Message}"); }
         a.Busy = false;
+        if (a.FocusId is { } fid)
+        {
+            int i = AcList(a).FindIndex(x => x.Id == fid);
+            if (i >= 0) { a.Idx = i; a.Top = Math.Max(0, i - AcVisible / 2); }
+            a.FocusId = null;
+        }
         RsPaintSoon();
     }
 

@@ -156,7 +156,8 @@ public sealed partial class WallStage
             var lib = _lib;
             var list = await Task.Run(() => Captures.Scan(lib));
             if (v != _shVersion || !_shOpen) return;
-            string? keep = ShFocusedPath();
+            string? keep = _shKeepOnce ?? ShFocusedPath();
+            _shKeepOnce = null;
             _shAll = list;
             SetShotCounts(list);
             _shLoaded = true;

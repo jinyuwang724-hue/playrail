@@ -1444,6 +1444,7 @@ public sealed partial class WallStage : IDisposable
         }
         MarkInput();
         if (_ob == null && (CtpPointerDown(e, pt) || CpPointerDown(e, pt) || CgpPointerDown(e, pt))) return;   // Cocoon 样式页面
+        if (_ob == null && !_ccOpen && HdPointerDown(e, pt)) return;   // 单行首页负一屏
         if (_ob == null && !_ccOpen && LsPointerDown(e, pt)) return;   // 单行首页左侧栏
         if (_ob == null && !_ccOpen && SpPointerDown(e, pt)) return;   // 单行首页右侧栏
         if (_ob == null && _ccOpen && e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch && pt.Position.X <= EdgeBackPx && !TouchNavigationHit(pt.Position.X, pt.Position.Y))
@@ -1500,6 +1501,7 @@ public sealed partial class WallStage : IDisposable
         if (_edge?.id == e.Pointer.PointerId) { e.Handled = true; return; }
         if (CgpActive) CgpHover(current.Position.X, current.Position.Y);
         if (CtpPointerMove(e) || CpPointerMove(e) || CgpPointerMove(e)) return;
+        if (HdPointerMove(e)) return;
         if (SpPointerMove(e)) return;
         if (_settingsGesture.Owns(e.Pointer.PointerId))
         {
@@ -1535,6 +1537,7 @@ public sealed partial class WallStage : IDisposable
             return;
         }
         if (CtpPointerUp(e) || CpPointerUp(e) || CgpPointerUp(e)) return;
+        if (HdPointerUp(e)) return;
         if (LsPointerUp(e)) return;
         if (SpPointerUp(e)) return;
         if (_edge is { } edge && edge.id == e.Pointer.PointerId)
@@ -1585,6 +1588,7 @@ public sealed partial class WallStage : IDisposable
     {
         _screensaverWakePointers.Remove(e.Pointer.PointerId);
         _pagePointer.Cancel(e.Pointer.PointerId);
+        HdPointerUp(e, canceled: true);
         SpPointerUp(e, canceled: true);
         LsPointerUp(e, canceled: true);
         CtpPointerUp(e);

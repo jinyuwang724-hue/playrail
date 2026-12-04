@@ -524,6 +524,7 @@ public sealed partial class WallStage
     private void CsSwitchTab(int delta)
     {
         if (_rs != null) { RsTab(delta); return; }
+        if (HdOpenNow) { Cue(Sfx.None); return; }
         if (LsOpenNow) { Cue(Sfx.None); return; }
         if (SpSwitchTab(delta)) return;   // 单行：RB 开 / 关右侧栏，LB 不响应
         if (_cs == null || _csInsert != null || _rm != null) { Cue(Sfx.None); return; }
@@ -1421,6 +1422,7 @@ public sealed partial class WallStage
         if (_rq != null) { Cue(Sfx.Bump); return; }
         if (_rs != null) { RsMove(dir); return; }
         if (_rm != null) { RmMove(dir); return; }
+        if (HdOpenNow) { HdMove(dir); return; }
         if (p.Style == HomeStyle.Row) { RwMove(p, dir); return; }
         if (p.Tab == 0) CsHomeMove(p, dir); else CsCatMove(p, dir);
     }
@@ -1591,6 +1593,7 @@ public sealed partial class WallStage
         if (_rq != null) { RqActivate(); return; }
         if (_rs != null) { RsActivate(); return; }
         if (_rm != null) { RmActivate(); return; }
+        if (HdOpenNow) { HdActivate(); return; }
         if (p.Style == HomeStyle.Row) { RwActivate(p); return; }
         if (p.Tab == 0)
         {
@@ -1644,6 +1647,7 @@ public sealed partial class WallStage
         if (_rq != null) return RqBack();
         if (_rs != null) return RsBack();
         if (_rm != null) return RmBack();
+        if (HdOpenNow) return HdBack();
         if (p.Style == HomeStyle.Row && p.Rw != null && CgBack(p, p.Rw)) return true;
         if (p.Style == HomeStyle.Row && p.Rw is { PanelFocus: >= 0 }) { RwPanelLeave(p); return true; }
         if (p.Tab != 0)
@@ -1663,6 +1667,7 @@ public sealed partial class WallStage
     {
         if (_csInsert != null) return;
         if (SpOpenNow || LsOpenNow) { Cue(Sfx.None); return; }
+        if (HdOpenNow && _rs == null) { Cue(Sfx.None); return; }
         if (_cs?.Page is { Style: HomeStyle.Row } rp)
         {
             if (_cgSearchOpen) { Cue(Sfx.None); return; }

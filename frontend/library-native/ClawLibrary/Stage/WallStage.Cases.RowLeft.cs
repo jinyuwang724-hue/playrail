@@ -63,6 +63,7 @@ public sealed partial class WallStage
         if (_ccOpen || _ob != null) return false;
         if (!CsActive || _cs?.Page is not { Style: HomeStyle.Row } p) return false;
         if (LsOpenNow) { LsClose(); return true; }
+        if (HdOpenNow) { Cue(Sfx.Bump); return true; }
         if (_csInsert != null || _csSearchOpen || _cgSearchOpen || _rm != null || _rs != null || _rq != null || SpOpenNow || _spEdit != null) { Cue(Sfx.Bump); return true; }
         CgDismissOverlays();
         LsOpen(p, 0);
@@ -75,7 +76,7 @@ public sealed partial class WallStage
         if (!CsActive || _cs?.Page is not { Style: HomeStyle.Row } p) return false;
         if (LsOpenNow) { LsClose(); return true; }
         if (SpOpenNow) { SpClose(); return true; }
-        if (_csInsert != null || _csSearchOpen || _cgSearchOpen || _rs != null || _rq != null) { Cue(Sfx.Bump); return true; }
+        if (_csInsert != null || _csSearchOpen || _cgSearchOpen || _rs != null || _rq != null || HdOpenNow) { Cue(Sfx.Bump); return true; }
         CgDismissOverlays();
         if (_rm != null) { RmClose(); return true; }
         RmShow(p);
@@ -398,6 +399,7 @@ public sealed partial class WallStage
     /// <summary>页面（非瞬时）关掉时调：从侧栏进来的页面退到底 = 收起控制中心、回到侧栏。</summary>
     private void LsPageClosed()
     {
+        if (HdPageClosed()) return;   // 从负一屏进的页面
         if (_lsFrom is not { } id || !_ccOpen) return;
         After(1, () =>
         {

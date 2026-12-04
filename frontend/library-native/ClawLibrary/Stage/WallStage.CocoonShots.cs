@@ -67,6 +67,7 @@ public sealed partial class WallStage
 
     private CshView? _csh;
     private int _cshZone;
+    private bool _cshDirect;
     private List<ShFilterItem> _cshItems = new();
     private bool _cshMenuOpen, _cshDlgOpen;
     private int _cshMenuSel;
@@ -77,7 +78,8 @@ public sealed partial class WallStage
     /// <summary>OpenShots 里调：Cocoon 相册每次从左列「全部」开始，一张一格（不叠连拍）。</summary>
     private void CshOnOpen()
     {
-        _cshZone = _shFilter == null ? 0 : 1;
+        _cshDirect = _shKeepOnce != null && _hdFrom != null;
+        _cshZone = _shFilter == null && _shKeepOnce == null ? 0 : 1;   // 负一屏点一张截图进来：焦点直接在那张上
         _cshMenuOpen = _cshDlgOpen = false;
         _cshTarget = null;
         _shStyle = ShStyle.Projector;
@@ -276,7 +278,7 @@ public sealed partial class WallStage
             CshBuildGrid(v, flat);
             if (!sameFilter) { v.RightScroll = 0; v.RightInit = false; v.Manual = false; }
         }
-        if (_shUnits.Count == 0 && _cshZone == 1) _cshZone = 0;
+        if (_shUnits.Count == 0 && _cshZone == 1 && _shLoaded) _cshZone = 0;
         CshPaintEmpty(v);
         CshScrollAndFocus(v, move: true);
         CshEnsureImages(v);
@@ -1046,6 +1048,7 @@ public sealed partial class WallStage
         if (_cshDlgOpen) { Cue(Sfx.Back); CshCloseDialog(); return true; }
         if (_cshMenuOpen) { CshCloseMenu(); return true; }
         if (_shViewer) { ShCloseViewer(); return true; }
+        if (_cshZone == 1 && _cshDirect) return false;   // 从负一屏点进来的：B 直接回负一屏
         if (_cshZone == 1 && _csh is { } v) { Cue(Sfx.Back); _cshZone = 0; v.Manual = false; CshScrollAndFocus(v, true); return true; }
         return false;
     }

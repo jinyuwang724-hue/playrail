@@ -1054,6 +1054,7 @@ public sealed partial class WallStage
         if (p.Tab == 0)
         {
             if (dir == Direction.Up) { if (!CgEnterFromCards(p, rw)) RwPanelEnter(p); return; }
+            if (dir == Direction.Down) { HdOpen(p); return; }   // 首页卡片排 ↓ = 负一屏
             if (dir == Direction.Left) j = s - 1; else if (dir == Direction.Right) j = s + 1;
         }
         else
