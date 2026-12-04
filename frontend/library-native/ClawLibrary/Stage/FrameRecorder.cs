@@ -24,6 +24,10 @@ public sealed class FrameRecorder
 
     /// <summary>录 window 所在的整块显示器。</summary>
     public bool Display;
+    /// <summary>只数帧（量帧率用），不拷贝。</summary>
+    public bool CountOnly;
+    private int _count;
+    public int StopCount() { _on = false; _session?.Dispose(); _pool?.Dispose(); return _count; }
 
     public bool Start(Window window)
     {
@@ -51,6 +55,7 @@ public sealed class FrameRecorder
     {
         using var frame = pool.TryGetNextFrame();
         if (frame == null || !_on) return;
+        if (CountOnly) { Interlocked.Increment(ref _count); return; }
         try
         {
             long qpc = (long)(frame.SystemRelativeTime.TotalSeconds * Stopwatch.Frequency);

@@ -110,9 +110,25 @@ public sealed partial class WallStage
             for (int i = 0; i < steps; i++) { Move(Direction.Right); await Task.Delay(350); }
             await Task.Delay(3500);
             Log.Info($"reclgab card={p.Items[p.Sel].Title}");
+            async Task Fps(string name)
+            {
+                var c = new FrameRecorder { CountOnly = true };
+                if (!c.Start(HostWindow)) return;
+                await Task.Delay(3000);
+                Log.Info($"reclgab fps {name}: {c.StopCount() / 3.0:0.0}");
+            }
             await Still("live");
+            await Fps("live");
+            LgRgbMinSide = 10000; Repaint(); await Task.Delay(2000); await Fps("fitted-single-all");
+            LgRgbMinSide = 0; Repaint(); await Task.Delay(2000); await Fps("rgb-all");
+            LgRgbMinSide = 100; LgRgbOn = false; Repaint(); await Task.Delay(2000); await Fps("old-rings");
+            LgRgbOn = true; LgDbgFx = 1; Repaint(); await Task.Delay(2000); await Fps("rgb-noblur");
+            LgDbgFx = 2; Repaint(); await Task.Delay(2000); await Fps("rgb-nofx");
+            LgDbgFx = 0; LgLiveOn = false; Repaint(); await Task.Delay(2000); await Fps("baked-pre");
+            LgLiveOn = true; Repaint(); await Task.Delay(2000);
             LgLiveOn = false; Repaint(); await Task.Delay(2500);
             await Still("baked");
+            await Fps("baked");
             LgLiveOn = true; Repaint(); await Task.Delay(2000);
             await Still("live2");
             for (int i = 0; i < steps; i++) { Move(Direction.Left); await Task.Delay(300); }

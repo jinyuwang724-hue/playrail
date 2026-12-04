@@ -95,6 +95,7 @@ public sealed partial class WallStage
     private void HdOpen(CsPage p)
     {
         if (_cs == null || p.Rw is not { Disposed: false } rw || _hd != null) return;
+        var swOpen = System.Diagnostics.Stopwatch.StartNew();
         Cue(Sfx.DetailIn);
         Log.Info("home down open");
         var root = G.Container(relative: false);
@@ -126,7 +127,9 @@ public sealed partial class WallStage
         HdPaintTitles(hd);
         for (int i = 0; i < HdCcItems.Length; i++) hd.Cc.Add(HdNewCard(hd.RowCc, HdEdge + i * HdCcStep, HdCcW, HdCcH));
         for (int i = 0; i < HdQvItems.Length; i++) hd.Qv.Add(HdNewCard(hd.RowQv, HdEdge + i * HdQvStep, HdQvW, HdQvW));
+        long tBuild = swOpen.ElapsedMilliseconds;
         HdPaintAll(hd);
+        long tPaint = swOpen.ElapsedMilliseconds;
         hd.Zone = 1; hd.Idx[1] = 0;
 
         // 进场：整屏从下面推上来，首页内容往上推走；左上面板换掉
@@ -137,11 +140,13 @@ public sealed partial class WallStage
         HdFocus(hd, move: false);
         CurShow(hd.Cur, true, 200, 220);
 
-        HdLoad(hd);
+        // 读数据（盘符、Steam 注册表、通知中心等有同步的部分，12-04 量到开负一屏整段 72 ms、推上去第一帧卡一下）挪到推上去之后
+        After(320, () => { if (_hd == hd && hd.Open) HdLoad(hd); });
         hd.Poll = _dq.CreateTimer();
         hd.Poll.Interval = TimeSpan.FromSeconds(5);
         hd.Poll.Tick += (_, _) => { if (_hd == hd && hd.Open) _ = HdLoadNotices(hd, ask: false); };
         hd.Poll.Start();
+        Log.Info($"home down open took {swOpen.ElapsedMilliseconds} ms (build {tBuild}, paint {tPaint - tBuild})");
     }
 
     private void HdClose(bool instant = false)
@@ -544,7 +549,7 @@ public sealed partial class WallStage
     private void HdLoad(HdState hd)
     {
         long now = Environment.TickCount64;
-        _hdDrives = HomeFeeds.Drives();
+        _ = Task.Run(HomeFeeds.Drives).ContinueWith(t => _dq.TryEnqueue(() => { if (t.Status == TaskStatus.RanToCompletion) _hdDrives = t.Result; if (_hd == hd) HdPaintQvKind(hd, "disk"); }));
         if (now - _hdNewsAt > 10 * 60_000 || _hdNews.Count == 0) _ = HdLoadNews(hd);
         if (now - _hdFriendsAt > 60_000 || _hdFriends == null) _ = HdLoadFriends(hd);
         if (now - _hdAchAt > 60_000) _ = HdLoadAch(hd);
