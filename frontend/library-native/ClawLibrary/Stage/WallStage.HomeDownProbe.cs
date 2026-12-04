@@ -59,8 +59,7 @@ public sealed partial class WallStage
             Log.Info($"reclgd glass={RwGlass} rgb={LgRgbOn} panels={_glass.Count} live={_glass.Values.Count(g => g.Live != null)}");
             for (int k = 0; k < 4 && _cs?.Page is { Tab: not 0 }; k++) { CsSwitchTab(-1); await Task.Delay(1500); }
             if (_cs?.Page is not { Style: HomeStyle.Row, Tab: 0 }) { Log.Info("reclgd: not row home"); return; }
-            for (int i = 0; i < 4; i++) { Move(Direction.Right); await Task.Delay(350); }
-            await Task.Delay(3500);
+            await Task.Delay(1500);   // 12-04：停在首页当前那张卡上（不再挪到赛博朋克，jinyu 以为背景变红了）
             await Still("home");
             var rec = new FrameRecorder { Full = true };
             if (rec.Start(HostWindow))
@@ -76,8 +75,18 @@ public sealed partial class WallStage
             Move(Direction.Down); await Task.Delay(500); Move(Direction.Down); await Task.Delay(900);
             await Still("media");
             Move(Direction.Up); await Task.Delay(400); Move(Direction.Up); await Task.Delay(400); Move(Direction.Up); await Task.Delay(400);
-            Back(); await Task.Delay(1500);
-            for (int i = 0; i < 4; i++) { Move(Direction.Left); await Task.Delay(300); }
+            await Task.Delay(600);
+            var rc = new FrameRecorder { Full = true };
+            if (rc.Start(HostWindow))
+            {
+                long m = System.Diagnostics.Stopwatch.GetTimestamp();
+                await Task.Delay(100);
+                Back();
+                await Task.Delay(800);
+                Log.Info($"reclgd close: {await rc.StopAndSaveAsync(Path.Combine(dir, "lgd-close"), m)} frames");
+            }
+            else { Back(); await Task.Delay(800); }
+            await Task.Delay(700);
         }
         catch (Exception ex) { Log.Error("reclgd", ex); }
         Log.Info("reclgd done");
