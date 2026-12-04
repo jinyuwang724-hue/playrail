@@ -58,6 +58,8 @@ public sealed partial class WallStage
         public float Chroma, ChromaV = -1;
         /// <summary>字色现在是不是深色（带回差，避免在 0.5 附近来回跳）。</summary>
         public bool InkDark;
+        /// <summary>实时玻璃（12-04）：每帧从背景层取画面，合成器里做折射；有它时底图层 / 动图层不显示。</summary>
+        public GlassLive? Live;
     }
 
     /// <summary>播动态横幅时每块玻璃按画面定的字色（键 = 面板矩形），LgInk 先看这里；不在播就清掉。</summary>
@@ -283,11 +285,18 @@ public sealed partial class WallStage
             long since = Environment.TickCount64 - _rwWallFadeAt;
             if (_rwWallFadeAt != 0 && since < 300 && !Reduced && panel.Opacity > 0.05f && g.WallSurf != null && g.Wall.IsVisible && ReferenceEquals(g.Rw, rw))
             { oldSurf = g.WallSurf; g.WallSurf = null; }
-            LgRenderWall(g);
-            if (oldSurf != null) LgFadeOut(g, panel, host, oldSurf, 360 - (int)since);
             bool live = RwLive(rw) && _ah is { Frame: not null };
             if (!live) { g.LumV = -1; g.ChromaV = -1; LgLiveInk.Remove(LgKey(p.X, p.Y, p.W, p.H)); }
             else if (g.LumV < 0) { g.LumV = g.LumVTarget = g.Lum; g.InkDark = g.Lum > 0.5f; }
+            if (LgLiveOn)
+            {
+                oldSurf?.Dispose();
+                LgSyncLive(g, panel, host, rw);
+                g.Wall.IsVisible = false; g.Video.IsVisible = false;
+                return;
+            }
+            LgRenderWall(g);
+            if (oldSurf != null) LgFadeOut(g, panel, host, oldSurf, 360 - (int)since);
             if (live) LgRenderVideo(g, _ah!);
 
             var d = new Vector3(p.X, p.Y, 0) - panel.Offset;
@@ -312,7 +321,7 @@ public sealed partial class WallStage
                 g.Video.StartAnimation("Opacity", opv);
             }
         }
-        catch (Exception ex) { Log.Warn($"liquid glass: {ex.Message}"); if (g != null) { g.Wall.IsVisible = false; g.Video.IsVisible = false; } }
+        catch (Exception ex) { Log.Warn($"liquid glass: {ex.Message}"); if (g != null) { g.Wall.IsVisible = false; g.Video.IsVisible = false; if (g.Live != null) g.Live.Root.IsVisible = false; } }
     }
 
     /// <summary>旧的玻璃底图盖在新的上面（动图层下面），和背景同一条曲线淡出，淡完拆掉。</summary>
@@ -343,11 +352,12 @@ public sealed partial class WallStage
     {
         foreach (var (panel, g) in _glass)
         {
-            if (!ReferenceEquals(g.Rw, rw) || !g.Wall.IsVisible) continue;
+            if (!ReferenceEquals(g.Rw, rw) || !(g.Wall.IsVisible || g.Live is { Root.IsVisible: true })) continue;
             try
             {
                 if (g.LumV < 0) { g.LumV = g.LumVTarget = g.Lum; g.InkDark = g.Lum > 0.5f; }
                 LgLiveInk[LgKey(g.P.X, g.P.Y, g.P.W, g.P.H)] = g.InkDark;
+                if (g.Live != null) continue;   // 实时玻璃：动图本身就在背景层里，取画面时自然带上
                 LgRenderVideo(g, ah);
                 var opv = G.C.CreateExpressionAnimation("s.Opacity * h.Opacity");
                 opv.SetReferenceParameter("s", panel);
@@ -434,7 +444,7 @@ public sealed partial class WallStage
 
         foreach (var g in _glass.Values)
         {
-            if (!g.Video.IsVisible || g.Rw is not { Disposed: false } rw || !ReferenceEquals(ah.Page.Rw, rw)) continue;
+            if (!(g.Video.IsVisible || g.Live is { Root.IsVisible: true }) || g.Rw is not { Disposed: false } rw || !ReferenceEquals(ah.Page.Rw, rw)) continue;
             try
             {
                 // 只有当前这张动图取亮度定字色；正在淡出的旧动图不再改字色（换背景时 GlassResetLive 已按新背景重选）
@@ -450,7 +460,7 @@ public sealed partial class WallStage
                     LgLiveInk[key] = dark;
                     g.InkDark = dark;
                 }
-                LgRenderVideo(g, ah);
+                if (g.Live == null) LgRenderVideo(g, ah);
             }
             catch (Exception ex) { Log.Warn($"liquid glass frame: {ex.Message}"); g.Video.IsVisible = false; }
         }
@@ -517,6 +527,7 @@ public sealed partial class WallStage
             try
             {
                 foreach (var v in new[] { g.Wall, g.Video }) { (v.Parent as ContainerVisual)?.Children.Remove(v); v.Dispose(); }
+                LgDropLive(g);
                 g.WallSurf?.Dispose(); g.VideoSurf?.Dispose(); g.Map?.Dispose(); g.MapR?.Dispose(); g.MapB?.Dispose();
             }
             catch (ObjectDisposedException) { }

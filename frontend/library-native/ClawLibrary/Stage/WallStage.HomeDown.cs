@@ -180,7 +180,7 @@ public sealed partial class WallStage
     private void HdPanelL(RwChrome rw, float to, double ms)
     {
         var list = new List<Visual> { rw.PanelL };
-        if (_glass.TryGetValue(rw.PanelL, out var g)) { list.Add(g.Wall); list.Add(g.Video); }
+        if (_glass.TryGetValue(rw.PanelL, out var g)) { list.Add(g.Wall); list.Add(g.Video); if (g.Live != null) list.Add(g.Live.Root); }
         foreach (var v in list)
         {
             try { v.StopAnimation("Opacity"); if (ms <= 1) v.Opacity = to; else v.StartAnimation("Opacity", CsS(to, ms, CsQuart)); }

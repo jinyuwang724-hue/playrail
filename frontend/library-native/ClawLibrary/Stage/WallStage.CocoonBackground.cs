@@ -279,7 +279,7 @@ public sealed partial class WallStage
             }
         }
         (st.Sprite.Parent as ContainerVisual)?.Children.Remove(st.Sprite);
-        rw.Root.Children.InsertAbove(st.Sprite, rw.Wall);
+        rw.Back.Children.InsertAbove(st.Sprite, rw.Wall);
         st.Sprite.IsVisible = true;
         if (st.Player.PlaybackSession.PlaybackState != MediaPlaybackState.Playing) st.Player.Play();
     }

@@ -68,7 +68,7 @@ public sealed partial class WallStage
         if (page.Rw is not { Disposed: false } rw || Reduced) return;
         if (_ah is { Disposed: false } cur && cur.Path == path && cur.Page == page)
         {
-            if (cur.Sprite.Parent == null) rw.Root.Children.InsertAbove(cur.Sprite, rw.Wall);
+            if (cur.Sprite.Parent == null) rw.Back.Children.InsertAbove(cur.Sprite, rw.Wall);
             AhPause(false);
             return;
         }
@@ -117,7 +117,7 @@ public sealed partial class WallStage
         player.MediaFailed += (_, e) => Log.Warn($"animated hero play {path}: {e.ErrorMessage}");
         player.Source = MediaSource.CreateFromUri(new Uri(path));
         _ah = st;
-        rw.Root.Children.InsertAbove(sprite, rw.Wall);
+        rw.Back.Children.InsertAbove(sprite, rw.Wall);
         Log.Info($"animated hero play {path}");
     }
 

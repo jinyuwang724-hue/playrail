@@ -6,6 +6,41 @@ namespace ClawLibrary.Stage;
 
 public sealed partial class WallStage
 {
+    /// <summary>实时液态玻璃自测（--state=reclg）：首页静止截一张，往右换两张卡录背景淡入时的玻璃，再停住截图。</summary>
+    internal async Task RecLgAsync()
+    {
+        await Task.Delay(3500);
+        string dir = Path.Combine(App.CacheDir, "rec");
+        async Task Still(string name)
+        {
+            await Task.Delay(900);
+            var r = new FrameRecorder { Full = true };
+            if (!r.Start(HostWindow)) return;
+            await Task.Delay(250);
+            Log.Info($"reclg {name}: {await r.StopAndSaveAsync(Path.Combine(dir, "lg-" + name), System.Diagnostics.Stopwatch.GetTimestamp())} frames");
+        }
+        try
+        {
+            Log.Info($"reclg glass={RwGlass} live={LgLiveOn} panels={_glass.Count} livepanels={_glass.Values.Count(g => g.Live != null)}");
+            await Still("a");
+            var r = new FrameRecorder { Full = true };
+            if (r.Start(HostWindow))
+            {
+                long m = System.Diagnostics.Stopwatch.GetTimestamp();
+                await Task.Delay(100);
+                Move(Direction.Right);
+                await Task.Delay(700);
+                Log.Info($"reclg switch: {await r.StopAndSaveAsync(Path.Combine(dir, "lg-switch"), m)} frames");
+            }
+            await Still("b");
+            Move(Direction.Right); await Task.Delay(1500);
+            await Still("c");
+            Move(Direction.Left); await Task.Delay(300); Move(Direction.Left); await Task.Delay(1500);
+        }
+        catch (Exception ex) { Log.Error("reclg", ex); }
+        Log.Info("reclg done");
+    }
+
     internal async Task RecHdAsync()
     {
         await Task.Delay(3000);
