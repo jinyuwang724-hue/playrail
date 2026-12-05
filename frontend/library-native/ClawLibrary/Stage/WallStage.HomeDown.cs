@@ -128,6 +128,9 @@ public sealed partial class WallStage
 
         for (int i = 0; i < HdCcItems.Length; i++) hd.Cc.Add(HdNewCard(hd.RowCc, HdEdge + i * HdCcStep, HdCcW, HdCcH));
         for (int i = 0; i < HdQvItems.Length; i++) hd.Qv.Add(HdNewCard(hd.RowQv, HdEdge + i * HdQvStep, HdQvW, HdQvW));
+        // 12-05 jinyu：从首页按住 ↓ 一路到底，焦点框没贴到相册上——媒体那排的卡片要等分几轮画到第三轮才建，
+        // 按得快时换到这一排时它还是空的，换排那一步出错，框留在上一排。和上面两排一样，打开时先把第一张建出来（画还是按原来的顺序）。
+        hd.Md.Add(HdNewCard(hd.RowMd, HdEdge, HdMdW, HdMdH));
         hd.Zone = 1; hd.Idx[1] = 0;
 
         // 先起步：滑动是合成器线程上的动画，这一帧提交出去就开始动；卡片（玻璃高光 + 实时玻璃，十几块约 80 ms）放到下一轮再画——
@@ -878,7 +881,7 @@ public sealed partial class WallStage
     private int HdNearest(HdState hd, int zone, float cx)
     {
         var (list, scroll) = zone switch { 1 => (hd.Cc, hd.XCc), 2 => (hd.Qv, hd.XQv), _ => (hd.Md, hd.XMd) };
-        int n = zone == 3 ? Math.Max(1, Math.Min(list.Count, Math.Max(1, hd.Shots.Count))) : list.Count;
+        int n = zone == 3 ? Math.Min(list.Count, Math.Max(1, hd.Shots.Count)) : list.Count;
         int best = 0; float bd = float.MaxValue;
         for (int i = 0; i < n; i++) { float d = Math.Abs(list[i].X - scroll + list[i].W / 2 - cx); if (d < bd) { bd = d; best = i; } }
         return best;

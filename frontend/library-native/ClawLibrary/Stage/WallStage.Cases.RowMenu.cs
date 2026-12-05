@@ -86,6 +86,7 @@ public sealed partial class WallStage
             {
                 rw.UiFx ??= RwBlurBrush();
                 rw.Ui.Effect = rw.UiFx;
+                RwCursorHome(p, inContent: true);
                 if (content != null) { rw.ContentFx ??= RwBlurBrush(); content.Effect = rw.ContentFx; }
             }
             var e = on ? Bezier.EaseOut : new Bezier(0.3f, 0f, 0.2f, 1f);
@@ -99,6 +100,7 @@ public sealed partial class WallStage
                     {
                         rw.Ui.Effect = null;
                         if (content != null) content.Effect = null;
+                        RwCursorHome(p, inContent: false);
                     }
                     catch (ObjectDisposedException) { }
                 });

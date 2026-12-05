@@ -80,6 +80,8 @@ public sealed partial class WallStage
         public bool StatusBusy;
         public CompositionLinearGradientBrush? Flow;
         public CompositionPropertySet? FlowProps;
+        /// <summary>焦点框平时住的容器：在组件层（Content，LayerVisual）正上方、位置和透明度跟着 Content 走（见 RwAttach）。</summary>
+        public ContainerVisual? CurBox;
         public string Drawn = "";
         public float Raster;
         public bool Live;   // 在播动态横幅、面板用实时磨砂（WallStage.LiveFrost.cs）：亮色主题下字色固定深色
@@ -131,7 +133,24 @@ public sealed partial class WallStage
         // 面板和图标焦点放在背景层：切页时页面内容会左右滑，背景层只淡入淡出，面板位置纹丝不动
         foreach (var v in new Visual[] { rw.PanelL, rw.PanelR, rw.RGlow, rw.RLine, rw.RRim }) rw.Ui.Children.InsertAtTop(v);
         RwPaintRing(rw);
-        foreach (var v in new Visual[] { rw.Glow, rw.Line, rw.Rim }) page.Content.Children.InsertAtTop(v);
+        // 12-05：焦点框的流光一直在转，它在组件层（Content 是 LayerVisual，开菜单时整层模糊）里面时，流光每动一帧合成器就把整层（所有卡片、面板）重画一遍——
+        // 首页停着不动 GPU 一直占 12 %，往下滑时也多一份。框改住在 Content 正上方一个容器里（Offset / Opacity 用表达式跟着 Content：切页、往下滑、手指拖都一起动），
+        // 流光只重画框自己；开菜单要整层模糊时再放回 Content（RwCursorHome），菜单关了放回来。画面不变（实测 GPU 11.7 % → 3.1 %）。
+        if (page.Content.Parent is ContainerVisual host)
+        {
+            var box = G.Container(relative: false);
+            box.Size = new Vector2(CsW, CsH);
+            host.Children.InsertAbove(box, page.Content);
+            var off = G.C.CreateExpressionAnimation("c.Offset");
+            off.SetReferenceParameter("c", page.Content);
+            box.StartAnimation("Offset", off);
+            var op = G.C.CreateExpressionAnimation("c.Opacity");
+            op.SetReferenceParameter("c", page.Content);
+            box.StartAnimation("Opacity", op);
+            rw.CurBox = box;
+            foreach (var v in new Visual[] { rw.Glow, rw.Line, rw.Rim }) box.Children.InsertAtTop(v);
+        }
+        else foreach (var v in new Visual[] { rw.Glow, rw.Line, rw.Rim }) page.Content.Children.InsertAtTop(v);
         if (_rwPanelNext)
         {
             _rwPanelNext = false;
@@ -151,6 +170,25 @@ public sealed partial class WallStage
         After(1500, () => SpPrewarm(page));   // 右侧栏先在后台搭好（按 R1 时不用现画）
         RiAttach(page);   // 片名台 / 光台（11-30 首页迭代）
         CgAttach(page);   // Steam / 本地页顶栏的排序、筛选胶囊
+    }
+
+    /// <summary>焦点框（连同 ✕ 的小框）放回组件层里（inContent，开菜单整层模糊时）或放回它平时的容器。</summary>
+    private void RwCursorHome(CsPage p, bool inContent)
+    {
+        if (p.Rw is not { Disposed: false, CurBox: { } box } rw) return;
+        var to = inContent ? p.Content : box;
+        var vs = new List<Visual> { rw.Glow, rw.Line, rw.Rim };
+        if (rw.XCur != null) vs.AddRange(rw.XCur.All);
+        try
+        {
+            foreach (var v in vs)
+            {
+                if (v.Parent == to) continue;
+                (v.Parent as ContainerVisual)?.Children.Remove(v);
+                to.Children.InsertAtTop(v);
+            }
+        }
+        catch (ObjectDisposedException) { }
     }
 
     private void RwDispose(CsPage page)

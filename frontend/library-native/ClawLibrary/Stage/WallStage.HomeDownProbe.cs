@@ -130,6 +130,87 @@ public sealed partial class WallStage
         catch (Exception ex) { Log.Error("lgstay", ex); }
     }
 
+    /// <summary>12-05 jinyu：从首页一路按 ↓ 到相册那排，焦点框没贴合——按不同快慢连按，停稳后录一张、记下框和卡片的位置。</summary>
+    internal async Task RecMdAsync()
+    {
+        await Task.Delay(3500);
+        string dir = Path.Combine(App.CacheDir, "rec");
+        try
+        {
+            for (int k = 0; k < 4 && _cs?.Page is { Tab: not 0 }; k++) { CsSwitchTab(-1); await Task.Delay(1500); }
+            if (_cs?.Page is not { Style: HomeStyle.Row, Tab: 0 }) return;
+            await Task.Delay(2500);
+            foreach (int gap in new[] { 20, 0, 60 })
+            {
+                for (int i = 0; i < 4; i++) { Move(Direction.Down); await Task.Delay(gap); }
+                await Task.Delay(1800);
+                if (_hd is { } hd)
+                {
+                    var r = HdRect(hd);
+                    var c = hd.Cur;
+                    Log.Info($"recmd gap {gap}: zone {hd.Zone} idx {hd.Idx[3]} md {hd.Md.Count} shots {hd.Shots.Count} scroll {hd.ScrollY} rect {r.X:0},{r.Y:0} {r.W:0}x{r.H:0} | cur W {c.W:0.#} H {c.H:0.#} to {c.To.X:0.#},{c.To.Y:0.#} glow off {c.Glow.Offset.X:0.#},{c.Glow.Offset.Y:0.#} scale {c.Glow.Scale.X:0.###},{c.Glow.Scale.Y:0.###} size {c.Glow.Size.X:0}x{c.Glow.Size.Y:0} | body {hd.Body.Offset.Y:0} rowmd {hd.RowMd.Offset.X:0},{hd.RowMd.Offset.Y:0}");
+                }
+                var rc = new FrameRecorder { Full = true };
+                if (rc.Start(HostWindow)) { await Task.Delay(250); await rc.StopAndSaveAsync(Path.Combine(dir, "md-" + gap), System.Diagnostics.Stopwatch.GetTimestamp()); }
+                Back(); await Task.Delay(2000);
+            }
+        }
+        catch (Exception ex) { Log.Error("recmd", ex); }
+        Log.Info("recmd done");
+    }
+
+    /// <summary>首页停着不动时 GPU 占用拆开看（外面按时间对性能计数器）：照常 → 藏掉实时玻璃 → 再停掉焦点框流光 → 都恢复。</summary>
+    internal async Task LgIdleAsync()
+    {
+        await Task.Delay(3500);
+        try
+        {
+            for (int k = 0; k < 4 && _cs?.Page is { Tab: not 0 }; k++) { CsSwitchTab(-1); await Task.Delay(1500); }
+            if (_cs?.Page is not { Style: HomeStyle.Row, Tab: 0 }) return;
+            await Task.Delay(3000);
+            var c = new FrameRecorder { CountOnly = true }; c.Start(HostWindow);
+            async Task Phase(string name) { long q0 = System.Diagnostics.Stopwatch.GetTimestamp(); Log.Info("lgidle " + name); await Task.Delay(8000); var sl = c.Slice(q0, System.Diagnostics.Stopwatch.GetTimestamp()); Log.Info($"lgidle {name} fps {sl.Fps:0} gaps {sl.Long}"); }
+            await Phase("normal");
+            foreach (var g in _glass.Values) if (g.Live != null) g.Live.Root.IsVisible = false;
+            await Phase("noglass");
+            var flows = new List<Microsoft.UI.Composition.CompositionPropertySet>();
+            if (_cs?.Page?.Rw?.FlowProps is { } fp) { fp.StopAnimation("a"); flows.Add(fp); }
+            await Phase("noglass-noflow");
+            foreach (var g in _glass.Values) if (g.Live != null) g.Live.Root.IsVisible = true;
+            await Phase("noflow");
+            _bnClock?.StopAnimation("t");
+            await Phase("noflow-nodrift");
+            c.StopCount();
+        }
+        catch (Exception ex) { Log.Error("lgidle", ex); }
+        Log.Info("lgidle done");
+    }
+
+    /// <summary>12-05 焦点框挪出组件层以后：首页、开菜单（整层模糊）、关菜单、往下滑途中、切页，各录一下看框在不在该在的地方。</summary>
+    internal async Task RecCur2Async()
+    {
+        await Task.Delay(3500);
+        string dir = Path.Combine(App.CacheDir, "rec");
+        async Task Still(string name) { var r = new FrameRecorder { Full = true }; if (!r.Start(HostWindow)) return; await Task.Delay(200); await r.StopAndSaveAsync(Path.Combine(dir, "cur-" + name), System.Diagnostics.Stopwatch.GetTimestamp()); }
+        async Task Clip(string name, Action act, int ms) { var r = new FrameRecorder { Full = false }; if (!r.Start(HostWindow)) { act(); await Task.Delay(ms); return; } long m = System.Diagnostics.Stopwatch.GetTimestamp(); act(); await Task.Delay(ms); await r.StopAndSaveAsync(Path.Combine(dir, "cur-" + name), m); }
+        try
+        {
+            for (int k = 0; k < 4 && _cs?.Page is { Tab: not 0 }; k++) { CsSwitchTab(-1); await Task.Delay(1500); }
+            if (_cs?.Page is not { Style: HomeStyle.Row, Tab: 0 } p) return;
+            await Task.Delay(2500);
+            await Still("home");
+            RmShow(p); await Task.Delay(900); await Still("menu");
+            Back(); await Task.Delay(900); await Still("aftermenu");
+            await Clip("slide", () => Move(Direction.Down), 500);
+            Back(); await Task.Delay(1500);
+            await Clip("tab", () => CsSwitchTab(1), 600);
+            await Task.Delay(800); await Still("tab1");
+            CsSwitchTab(-1); await Task.Delay(1500); await Still("back");
+        }
+        catch (Exception ex) { Log.Error("reccur", ex); }
+        Log.Info("reccur done");
+    }
+
     internal async Task LgProfAsync()
     {
         await Task.Delay(3500);
