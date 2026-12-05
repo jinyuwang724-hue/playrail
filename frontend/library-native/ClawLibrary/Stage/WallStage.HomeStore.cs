@@ -15,7 +15,7 @@ public sealed partial class WallStage
 {
     private static readonly (string Kind, string Title)[] HdRowKinds =
     {
-        ("event", ""), ("soon", "愿望单即将发售"), ("sale", "愿望单在打折"), ("free", "限时免费领取"),   // 12-05 jinyu：即将发售放在横幅下面
+        ("deal", "今日特惠"), ("soon", "愿望单即将发售"), ("sale", "愿望单在打折"), ("free", "限时免费领取"),   // 12-05 jinyu：大促横幅删掉，换成今日特惠
     };
     private const float HdStW = 448, HdStStep = 484, HdStR = 24, HdStText = 96;
     // 12-05 jinyu：大促不用玻璃面板、不居中——当一排的大标题，左对齐直接写在暗背景上；焦点框只框住字（左右各留 HdBnPad）
@@ -108,7 +108,7 @@ public sealed partial class WallStage
                 return await StoreFeeds.LoadAsync(new StoreContext(sid), max: 10);
             });
             _hdStore = snap;
-            Log.Info($"home down store: sale {snap.Sale.Count}, free {snap.Free.Count}, soon {snap.Soon.Count}, event {snap.Event?.Name ?? "-"}");
+            Log.Info($"home down store: sale {snap.Sale.Count}, free {snap.Free.Count}, soon {snap.Soon.Count}, deals {snap.Deals.Count}");
             if (_hd == hd && hd.Open) HdApplyStore(hd, snap);
         }
         catch (Exception ex) { Log.Warn($"home down store: {ex.Message}"); }
@@ -127,7 +127,7 @@ public sealed partial class WallStage
                 r.R = art ? HdStR : HdBnR;
                 foreach (var c0 in r.Cards) c0.H = r.H;
             }
-            r.Items = r.Kind switch { "sale" => snap.Sale, "free" => snap.Free, "soon" => snap.Soon, _ => new() };
+            r.Items = r.Kind switch { "sale" => snap.Sale, "deal" => snap.Deals, "free" => snap.Free, "soon" => snap.Soon, _ => new() };
             int n = r.Kind == "event" ? (r.Event != null ? 1 : 0) : r.Items.Count;
             r.Shown = n > 0;
             while (r.Cards.Count > n)
@@ -261,6 +261,7 @@ public sealed partial class WallStage
         switch (kind)
         {
             case "sale":
+            case "deal":
             {
                 using (var l = TextKit.Layout(ds, $"-{it.Discount}%", TextKit.Ui(700), 20, 200, CanvasHorizontalAlignment.Left))
                 {

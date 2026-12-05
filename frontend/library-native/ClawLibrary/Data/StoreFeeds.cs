@@ -28,6 +28,8 @@ public interface IStoreSource
     Task<List<StoreItem>> WishlistAsync(StoreContext ctx);
     /// <summary>限时免费领取：正在送的和马上要送的（Start 在将来）。</summary>
     Task<List<StoreItem>> FreeAsync(StoreContext ctx);
+    /// <summary>今日特惠：商店当下在推的打折游戏（不限愿望单）。</summary>
+    Task<List<StoreItem>> DealsAsync(StoreContext ctx);
     /// <summary>这个商店的大促日程。</summary>
     IEnumerable<StoreEvent> Events { get; }
     /// <summary>给大促补官方宣传图和活动页（找不到原样返回）。</summary>
@@ -46,22 +48,21 @@ public static class StoreFeeds
 
     public static readonly List<IStoreSource> Sources = new() { new SteamStore(), new EpicStore() };
 
-    public sealed record Snapshot(List<StoreItem> Sale, List<StoreItem> Free, List<StoreItem> Soon, StoreEvent? Event);
+    public sealed record Snapshot(List<StoreItem> Sale, List<StoreItem> Free, List<StoreItem> Soon, List<StoreItem> Deals, StoreEvent? Event);
 
     public static async Task<Snapshot> LoadAsync(StoreContext ctx, int max = 12)
     {
         var wish = await Task.WhenAll(Sources.Select(s => Safe(() => s.WishlistAsync(ctx), s.Store + " wishlist")));
         var free = await Task.WhenAll(Sources.Select(s => Safe(() => s.FreeAsync(ctx), s.Store + " free")));
+        var deals = (await Task.WhenAll(Sources.Select(s => Safe(() => s.DealsAsync(ctx), s.Store + " deals")))).SelectMany(x => x).ToList();
         var now = DateTimeOffset.UtcNow;
         var all = wish.SelectMany(x => x).ToList();
         var sale = all.Where(i => i.Discount > 0).OrderBy(i => i.End ?? DateTimeOffset.MaxValue).ThenByDescending(i => i.Discount).Take(max).ToList();
         var soon = all.Where(i => i.Discount == 0 && i.Price == null && (i.Release == null || i.Release > now))
             .OrderBy(i => i.Release ?? DateTimeOffset.MaxValue).ToList();   // 12-05 jinyu：即将发售全部列出
         var gifts = free.SelectMany(x => x).OrderBy(i => i.Start > now ? 1 : 0).ThenBy(i => i.End ?? DateTimeOffset.MaxValue).Take(max).ToList();
-        var ev = NextEvent(now);
-        if (ev != null && Sources.FirstOrDefault(s => s.Store == ev.Store) is { } src)
-            try { ev = await src.DecorateAsync(ev); } catch (Exception ex) { Log.Warn($"store event art: {ex.Message}"); }
-        return new Snapshot(sale, gifts, soon, ev);
+        // 12-05 jinyu：大促横幅删掉，换成「今日特惠」那排；日程和官方图的代码留着（DecorateAsync），现在不读
+        return new Snapshot(sale, gifts, soon, deals, NextEvent(now));
     }
 
     /// <summary>进行中的，或者 21 天内开始的那一场。</summary>
@@ -222,6 +223,36 @@ public sealed class SteamStore : IStoreSource
         return v.Length > 0 ? v : null;
     }
 
+    /// <summary>
+    /// 今日特惠（12-05 jinyu）：Steam 首页的「今日特惠」（Daily Deal）在前，接着首页「优惠」里的；国区价格。
+    /// 100 % 的算限时免费，放那一排，这里不要。
+    /// </summary>
+    public async Task<List<StoreItem>> DealsAsync(StoreContext ctx)
+    {
+        var list = new List<StoreItem>();
+        var seen = new HashSet<long>();
+        using var doc = JsonDocument.Parse(await StoreFeeds.Http.GetStringAsync("https://store.steampowered.com/api/featuredcategories?cc=CN&l=schinese"));
+        var cats = doc.RootElement.EnumerateObject().Where(p => p.Value.ValueKind == JsonValueKind.Object)
+            .OrderBy(p => StoreFeeds.Str(p.Value, "id") == "cat_dailydeal" ? 0 : 1)
+            .Where(p => StoreFeeds.Str(p.Value, "id") is "cat_dailydeal" or "cat_specials");
+        foreach (var c in cats)
+        {
+            if (!c.Value.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array) continue;
+            foreach (var it in items.EnumerateArray())
+            {
+                long id = StoreFeeds.Num(it, "id"), pct = StoreFeeds.Num(it, "discount_percent");
+                if (id == 0 || pct <= 0 || pct >= 100 || StoreFeeds.Num(it, "type") != 0 || !seen.Add(id)) continue;
+                long fin = StoreFeeds.Num(it, "final_price"), org = StoreFeeds.Num(it, "original_price"), exp = StoreFeeds.Num(it, "discount_expiration");
+                string? img = StoreFeeds.Str(it, "header_image");
+                list.Add(new StoreItem("Steam", id.ToString(), StoreFeeds.Str(it, "name") ?? "", img, 460f / 215,
+                    (int)pct, Yuan(fin), org > 0 ? Yuan(org) : null, null, exp > 0 ? DateTimeOffset.FromUnixTimeSeconds(exp) : null, null, null, $"steam://store/{id}"));
+            }
+        }
+        return list;
+    }
+
+    private static string Yuan(long cents) => $"¥{cents / 100.0:0.00}";   // 和愿望单那排一样写两位小数
+
     /// <summary>Steam 偶尔的「限时免费领取」：首页特惠里 100 % 折扣的。</summary>
     public async Task<List<StoreItem>> FreeAsync(StoreContext ctx)
     {
@@ -245,6 +276,7 @@ public sealed class EpicStore : IStoreSource
     public string Store => "Epic";
     public IEnumerable<StoreEvent> Events { get; } = Array.Empty<StoreEvent>();
     public Task<StoreEvent> DecorateAsync(StoreEvent e) => Task.FromResult(e);
+    public Task<List<StoreItem>> DealsAsync(StoreContext ctx) => Task.FromResult(new List<StoreItem>());
 
     public Task<List<StoreItem>> WishlistAsync(StoreContext ctx) => Task.FromResult(new List<StoreItem>());
 
