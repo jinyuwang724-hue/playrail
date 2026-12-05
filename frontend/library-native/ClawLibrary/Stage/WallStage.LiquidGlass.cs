@@ -248,7 +248,7 @@ public sealed partial class WallStage
         if (ah.Frame == null) return;
         var p = g.P; float R = g.Raster;
         float vw = ah.VSize.X, vh = ah.VSize.Y;
-        float k = MathF.Max(CsW / vw, CsH * 0.9f / vh);   // 和 AhFrame 同一套几何
+        float k = MathF.Max(CsW / vw, CsH * RwHeroFill / vh);   // 和 AhFrame 同一套几何
         using var src = new Transform2DEffect
         {
             Source = ah.Frame,
@@ -483,7 +483,7 @@ public sealed partial class WallStage
         int w = (int)(CsW / LgLumDiv), h = (int)(CsH / LgLumDiv);
         _lgLumRt ??= new CanvasRenderTarget(G.Device, w, h, 96);
         float vw = ah.VSize.X, vh = ah.VSize.Y;
-        float k = MathF.Max(CsW / vw, CsH * 0.9f / vh);
+        float k = MathF.Max(CsW / vw, CsH * RwHeroFill / vh);
         using (var ds = _lgLumRt.CreateDrawingSession())
         {
             ds.Clear(Colors.Transparent);

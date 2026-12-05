@@ -133,7 +133,7 @@ public sealed partial class WallStage
             // ② 动图：和 AhFrame 同一套几何
             lf.VideoSrc.Surface = ah.Surf;
             float vw = ah.VSize.X, vh = ah.VSize.Y;
-            float k = MathF.Max(CsW / vw, CsH * 0.9f / vh);
+            float k = MathF.Max(CsW / vw, CsH * RwHeroFill / vh);
             lf.VideoSrc.TransformMatrix = Matrix3x2.CreateScale(k) * Matrix3x2.CreateTranslation((CsW - vw * k) / 2 - p.X, -p.Y);
 
             var d = new Vector3(p.X, p.Y, 0) - panel.Offset;

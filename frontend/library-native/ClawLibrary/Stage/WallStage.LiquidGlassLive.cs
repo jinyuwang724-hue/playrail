@@ -277,7 +277,7 @@ public sealed partial class WallStage
     /// 刷子的仿射变换 = 用这一圈上下沿和中线一圈取样点，对烘图版位移图（法线 + depthEffect 方向、(1 − √(1 − x²)) 偏移、色散 ∝ x·y）最小二乘拟合出来的；
     /// 红 / 绿 / 蓝各一套（色散：红 +、蓝 − 错位），三套各在屏幕外取画面，一张精灵的效果各留一个通道相加拼回 RGB。
     /// </summary>
-    private sealed class LgRingSet { public Matrix3x2?[,] M = null!; public CompositionPathGeometry[] Geo = null!; }
+    private sealed class LgRingSet { public Matrix3x2?[,] M = null!; public CompositionPath[] Path = null!; }
     private readonly Dictionary<string, LgRingSet> _lgRingSets = new();
 
     private void LgRingsRgb(GlassLive lv, (float X, float Y, float W, float H, float R, int Kind) p, float m, float lensH, float amount, bool rgb)
@@ -309,7 +309,7 @@ public sealed partial class WallStage
         string ck = $"{p.W:0.##}x{p.H:0.##}r{p.R:0.##}m{m:0.##}l{lensH:0.###}a{amount:0.###}n{n}";
         if (!_lgRingSets.TryGetValue(ck, out var set))
         {
-            set = new LgRingSet { M = new Matrix3x2?[3, n], Geo = new CompositionPathGeometry[n] };
+            set = new LgRingSet { M = new Matrix3x2?[3, n], Path = new CompositionPath[n] };
             for (int i = 0; i < n; i++)
             {
                 // 深度按平方分布：边上偏移变化陡（√ 曲线），切得密；往里变化平缓，切得疏
@@ -334,7 +334,7 @@ public sealed partial class WallStage
                     : CanvasGeometry.CreateRoundedRectangle(G.Device, t0, t0, p.W - 2 * t0, p.H - 2 * t0, MathF.Max(0, p.R - t0), MathF.Max(0, p.R - t0));
                 using var inner = CanvasGeometry.CreateRoundedRectangle(G.Device, ti, ti, p.W - 2 * ti, p.H - 2 * ti, MathF.Max(0, p.R - ti), MathF.Max(0, p.R - ti));
                 var ring = outer.CombineWith(inner, Matrix3x2.Identity, CanvasGeometryCombine.Exclude);
-                set.Geo[i] = G.C.CreatePathGeometry(new CompositionPath(ring));
+                set.Path[i] = new CompositionPath(ring);
             }
             _lgRingSets[ck] = set;
         }
@@ -371,7 +371,7 @@ public sealed partial class WallStage
                 var b = LgSrcBrush(lv, M);
                 var s = G.Sprite(b, relative: false);
                 s.Size = size;
-                s.Clip = G.C.CreateGeometricClip(set.Geo[i]);
+                s.Clip = G.C.CreateGeometricClip(G.C.CreatePathGeometry(set.Path[i]));   // 12-05：几何对象每块各建一个（同一个 CompositionPathGeometry 挂在多个裁剪上，合成器报「层资源同一时刻只能用一次」闪退），路径照旧共用
                 box.Children.InsertAtTop(s);
             }
         }

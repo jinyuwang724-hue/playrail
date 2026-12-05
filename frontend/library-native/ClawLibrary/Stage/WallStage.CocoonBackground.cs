@@ -116,13 +116,16 @@ public sealed partial class WallStage
         Source = src, RedTable = RwToneTable, GreenTable = RwToneTable, BlueTable = RwToneTable, AlphaDisable = true, ClampOutput = true,
     };
 
+    /// <summary>横幅等比放大到至少这么高（屏高的比例）。12-05 jinyu：卡片下面那条模糊带去掉 → 铺满整屏，往下只靠 RiFloor 渐变压暗。</summary>
+    internal const float RwHeroFill = 1f;
+
     private static void RwDrawCoverBg(CanvasDrawingSession ds, CanvasBitmap bmp0, int pw, int ph, bool sharp = true)
     {
         using var bmp = RwTone(bmp0);
         var b = bmp0.Bounds;
         var dev = ds.Device;
         float scale = pw / 1920f;
-        double k = Math.Max(pw / b.Width, ph * 0.9 / b.Height);   // 11-29：再放大，模糊区压到卡片后面（卡片上沿约 0.6 屏高）
+        double k = Math.Max(pw / b.Width, ph * RwHeroFill / b.Height);   // 12-05 jinyu：铺满整屏，下面不再有模糊带
         float hw = (float)(b.Width * k), hh = (float)(b.Height * k), hx = (pw - hw) / 2;
         var heroRect = new Windows.Foundation.Rect(hx, 0, hw, hh);
         if (hh >= ph * 0.98f)

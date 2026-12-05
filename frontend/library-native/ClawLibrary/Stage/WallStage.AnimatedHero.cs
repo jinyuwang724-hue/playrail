@@ -75,16 +75,8 @@ public sealed partial class WallStage
         AhStop(fade: true);
         var surfBrush = G.C.CreateSurfaceBrush();
         surfBrush.Stretch = CompositionStretch.Fill;
-        // 竖向渐隐：和静态清晰层的 RwFadeMask(70 % → 97 %) 一样的 smootherstep 曲线
-        var mask = G.C.CreateLinearGradientBrush();
-        mask.StartPoint = new Vector2(0, 0);
-        mask.EndPoint = new Vector2(0, 1);
-        foreach (var (pos, a) in new[] { (0f, 1f), (0.70f, 1f), (0.745f, 0.9f), (0.79f, 0.68f), (0.835f, 0.39f), (0.88f, 0.15f), (0.925f, 0.03f), (0.97f, 0f), (1f, 0f) })
-            mask.ColorStops.Add(G.C.CreateColorGradientStop(pos, Windows.UI.Color.FromArgb((byte)(a * 255), 255, 255, 255)));
-        var mb = G.C.CreateMaskBrush();
-        mb.Source = surfBrush;
-        mb.Mask = mask;
-        var sprite = G.Sprite(mb, relative: false);
+        // 12-05 jinyu：横幅铺满整屏、不再往下渐隐（下面不再有模糊层），往下的压暗是首页那层渐变（RiFloor）
+        var sprite = G.Sprite(surfBrush, relative: false);
         sprite.Opacity = 0;
         sprite.IsVisible = false;
         var player = new MediaPlayer { IsLoopingEnabled = false, IsMuted = true, IsVideoFrameServerEnabled = true, AutoPlay = false };
@@ -175,7 +167,7 @@ public sealed partial class WallStage
             {
                 brush.Surface = st.Surf;
                 // 和 RwDrawCoverBg 同一套几何：等比放大到屏高 90 %（至少铺满宽），左右居中
-                float k = MathF.Max(CsW / vw, CsH * 0.9f / vh);
+                float k = MathF.Max(CsW / vw, CsH * RwHeroFill / vh);
                 float hw = vw * k, hh = vh * k;
                 st.Sprite.Size = new Vector2(hw, hh);
                 st.Sprite.Offset = new Vector3((CsW - hw) / 2, 0, 0);
@@ -209,15 +201,13 @@ public sealed partial class WallStage
             var dev = G.Device;
             int pw = (int)w.Sharp.SizeInPixels.Width, ph = (int)w.Sharp.SizeInPixels.Height;
             var b = st.Frame.Bounds;
-            double k = Math.Max(pw / b.Width, ph * 0.9 / b.Height);
+            double k = Math.Max(pw / b.Width, ph * RwHeroFill / b.Height);
             float hw = (float)(b.Width * k), hh = (float)(b.Height * k);
             using (var ds = w.Sharp.CreateDrawingSession())
             using (var frame = new CanvasCommandList(dev))
             {
                 using (var s = frame.CreateDrawingSession()) s.DrawImage(st.Frame, new Windows.Foundation.Rect((pw - hw) / 2, 0, hw, hh), b, 1, CanvasImageInterpolation.HighQualityCubic);
-                using var m = RwFadeMask(dev, pw, hh, hh * 0.7f, hh * 0.97f);
-                using var masked = new Microsoft.Graphics.Canvas.Effects.AlphaMaskEffect { Source = frame, AlphaMask = m };
-                ds.DrawImage(masked);
+                ds.DrawImage(frame);
             }
             float R = pw / CsW;
             using (var ds = w.Soft.CreateDrawingSession())
