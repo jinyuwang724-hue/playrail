@@ -94,6 +94,42 @@ public sealed partial class WallStage
 
     /// <summary>往下滑那部分的帧数（--state=reclgdfps）：每种玻璃做法各开 / 关三次，数滑动那 0.9 秒里的帧。</summary>
     /// <summary>12-05 往下滑卡顿：各部分开 / 关各量三遍（帧率、最长帧间隔、超过 25 ms 的次数），找出开销在哪。</summary>
+    /// <summary>量停在下面时 GPU 占用（外面用性能计数器按时间对）：首页 10 s → 下面不保温 10 s → 下面保温 10 s。</summary>
+    internal async Task LgStayAsync()
+    {
+        await Task.Delay(3500);
+        try
+        {
+            for (int k = 0; k < 4 && _cs?.Page is { Tab: not 0 }; k++) { CsSwitchTab(-1); await Task.Delay(1500); }
+            if (_cs?.Page is not { Style: HomeStyle.Row, Tab: 0 }) return;
+            await Task.Delay(3000);
+            // 滑动时的 GPU 占用：新画法 / 旧画法各连续上下滚 10 s（外面按时间对性能计数器）
+            async Task Churn(string name)
+            {
+                Move(Direction.Down); await Task.Delay(2500);
+                Log.Info("lggpu " + name);
+                var until = DateTime.Now.AddSeconds(10);
+                bool dn = true;
+                while (DateTime.Now < until) { Move(dn ? Direction.Down : Direction.Up); dn = !dn; await Task.Delay(400); }
+                Log.Info("lggpu " + name + " end");
+                Back(); await Task.Delay(2500);
+            }
+            await Churn("strips");
+            LgRingStripsOn = false; LgRingT2DOn = false; await Churn("fused"); LgRingStripsOn = true; LgRingT2DOn = true;
+            Log.Info("lgstay home");
+            await Task.Delay(10000);
+            Move(Direction.Down); await Task.Delay(2000);
+            Log.Info("lgstay cold");
+            await Task.Delay(10000);
+            HdDbgWarm = true; if (_hd != null) HdWarm(_hd, true);
+            Log.Info("lgstay warm");
+            await Task.Delay(10000);
+            Log.Info("lgstay end");
+            Back(); HdDbgWarm = false;
+        }
+        catch (Exception ex) { Log.Error("lgstay", ex); }
+    }
+
     internal async Task LgProfAsync()
     {
         await Task.Delay(3500);
@@ -103,8 +139,20 @@ public sealed partial class WallStage
             if (_cs?.Page is not { Style: HomeStyle.Row, Tab: 0 }) return;
             await Task.Delay(2500);
             Log.Info($"lgprof video={_ah != null} glass={RwGlass} rgb={LgRgbOn}");
+            FrameRecorder? one = null;
             async Task<(double fps, string gap, int lg)> Seg(Func<Task> act)
             {
+                if (one != null)
+                {
+                    long q0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                    bool on1 = true; double ui1 = 0, ui1At = 0;
+                    async Task Beat1() { long last = System.Diagnostics.Stopwatch.GetTimestamp(); while (on1) { await Task.Delay(4); long now = System.Diagnostics.Stopwatch.GetTimestamp(); double g = FrameRecorder.QpcMs(now - last); if (g > ui1) { ui1 = g; ui1At = FrameRecorder.QpcMs(now - q0); } last = now; } }
+                    var b1 = Beat1();
+                    await act();
+                    on1 = false; await b1;
+                    var sl = one.Slice(q0, System.Diagnostics.Stopwatch.GetTimestamp());
+                    return (sl.Fps, $"{sl.Gaps} ui {ui1:0}@{ui1At:0}", sl.Long);
+                }
                 var c = new FrameRecorder { CountOnly = true };
                 if (!c.Start(HostWindow)) return (0, "", 0);
                 // UI 线程心跳：量这一段里 UI 线程最长被占住多久
@@ -126,23 +174,28 @@ public sealed partial class WallStage
                 var r = new FrameRecorder { Full = true };
                 if (r.Start(HostWindow)) { await Task.Delay(250); await r.StopAndSaveAsync(Path.Combine(dir, "lgp-" + name), System.Diagnostics.Stopwatch.GetTimestamp()); }
                 Back(); await Task.Delay(1500);
+                // 12-05：每段重开一次录像时，开录像后约 150 ms 总有一下 120 ms 的空帧（不动也有）——整轮只开一次录像，按时间切段
+                one = new FrameRecorder { CountOnly = true };
+                if (!one.Start(HostWindow)) one = null;
+                await Task.Delay(1500);
                 for (int i = 0; i < 3; i++)
                 {
                     Log.Info("lgprof seg open");
                     var o = await Seg(async () => { Move(Direction.Down); await Task.Delay(900); });
                     Log.Info("lgprof seg scroll");
                     var s = await Seg(async () => { Move(Direction.Down); await Task.Delay(450); Move(Direction.Up); await Task.Delay(450); });
+                    var stay = await Seg(async () => { await Task.Delay(900); });
                     Log.Info("lgprof seg close");
                     var c = await Seg(async () => { Back(); await Task.Delay(900); });
                     var idle = await Seg(async () => { await Task.Delay(900); });
-                    Log.Info($"lgprof {name} #{i}: open {o.fps:0} fps max {o.gap} ms long {o.lg} | scroll {s.fps:0}/{s.gap}/{s.lg} | close {c.fps:0}/{c.gap}/{c.lg} | idle {idle.fps:0}/{idle.gap}");
+                    Log.Info($"lgprof {name} #{i}: open {o.fps:0} fps max {o.gap} ms long {o.lg} | scroll {s.fps:0}/{s.gap}/{s.lg} | stay {stay.fps:0} | close {c.fps:0}/{c.gap}/{c.lg} | idle {idle.fps:0}/{idle.gap}");
                     await Task.Delay(400);
                 }
+                one?.StopCount(); one = null;
             }
 
-            await Run("fused");
-            LgDbgNoRings = true; await Run("norings"); LgDbgNoRings = false;
-            LgLiveOn = false; await Run("baked"); LgLiveOn = true;
+            await Run("strips");
+            LgRingStripsOn = false; LgRingT2DOn = false; await Run("fused"); LgRingStripsOn = true; LgRingT2DOn = true;
         }
         catch (Exception ex) { Log.Error("lgprof", ex); }
         Log.Info("lgprof done");

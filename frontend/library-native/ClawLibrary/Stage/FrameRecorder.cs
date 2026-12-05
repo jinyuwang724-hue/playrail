@@ -32,6 +32,15 @@ public sealed class FrameRecorder
     public double MaxGapMs, MaxGapAtMs;
     public int LongGaps;
     public readonly List<string> Gaps = new();
+    /// <summary>只数帧时每一帧的时间（QPC），一段录像里切几段分别量（不用每段重开录像：开录像本身会让窗口顿一下）。</summary>
+    public readonly List<long> Times = new();
+    public (double Fps, string Gaps, int Long) Slice(long q0, long q1)
+    {
+        List<long> t; lock (Times) t = Times.Where(x => x >= q0 && x <= q1).ToList();
+        var gs = new List<string>(); int n = 0;
+        for (int i = 1; i < t.Count; i++) { double g = QpcMs(t[i] - t[i - 1]); if (g > 25) { n++; gs.Add($"{g:0}@{QpcMs(t[i] - q0):0}"); } }
+        return (t.Count / (QpcMs(q1 - q0) / 1000), "[" + string.Join(" ", gs) + "]", n);
+    }
     public int StopCount() { _on = false; _session?.Dispose(); _pool?.Dispose(); return _count; }
 
     public bool Start(Window window)
@@ -65,6 +74,7 @@ public sealed class FrameRecorder
             long q = (long)(frame.SystemRelativeTime.TotalSeconds * Stopwatch.Frequency);
             if (_lastQpc != 0) { double g = QpcMs(q - _lastQpc); if (g > MaxGapMs) { MaxGapMs = g; MaxGapAtMs = QpcMs(q - StartQpc); } if (g > 25) { LongGaps++; lock (Gaps) Gaps.Add($"{g:0}@{QpcMs(q - StartQpc):0}"); } }
             _lastQpc = q;
+            lock (Times) Times.Add(q);
             Interlocked.Increment(ref _count); return;
         }
         try

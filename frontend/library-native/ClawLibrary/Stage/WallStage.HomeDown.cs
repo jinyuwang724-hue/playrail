@@ -158,6 +158,7 @@ public sealed partial class WallStage
 
         // 读数据（盘符、Steam 注册表、通知中心等有同步的部分，12-04 量到开负一屏整段 72 ms、推上去第一帧卡一下）挪到推上去之后
         After(320, () => { if (_hd == hd && hd.Open) HdLoad(hd); });
+        After(600, () => { if (_hd == hd && hd.Open) HdWarm(hd, true); });
         hd.Poll = _dq.CreateTimer();
         hd.Poll.Interval = TimeSpan.FromSeconds(5);
         hd.Poll.Tick += (_, _) => { if (_hd == hd && hd.Open) _ = HdLoadNotices(hd, ask: false); };
@@ -181,6 +182,7 @@ public sealed partial class WallStage
             return;
         }
         CurShow(hd.Cur, false, 120);
+        HdWarm(hd, false);
         HdHomeGlass(hd, true);
         HdSlide(hd, false);
         After(700, () => HdDisposeGradually(hd));
@@ -202,6 +204,21 @@ public sealed partial class WallStage
     }
 
     /// <summary>首页上面那部分（顶栏、成就面板）的实时玻璃：滑走以后藏起来不再每帧取画面，滑回来之前再显出来。</summary>
+    internal static bool HdDbgWarm;
+    /// <summary>自测：停在下面时让合成器每帧都重画（1 → 1 的空动画），看滑回去第一帧那一下是不是闲下来以后资源被回收、重新分配。</summary>
+    private void HdWarm(HdState hd, bool on)
+    {
+        if (!HdDbgWarm) return;
+        try
+        {
+            if (!on) { hd.Body.StopAnimation("Opacity"); return; }
+            var a = G.C.CreateScalarKeyFrameAnimation();
+            a.InsertKeyFrame(0, 1); a.InsertKeyFrame(0.5f, 0.999f); a.InsertKeyFrame(1, 1); a.Duration = TimeSpan.FromSeconds(1);
+            a.IterationBehavior = AnimationIterationBehavior.Forever;
+            hd.Body.StartAnimation("Opacity", a);
+        }
+        catch (ObjectDisposedException) { }
+    }
     private void HdHomeGlass(HdState hd, bool on)
     {
         if (HdNoCull) return;

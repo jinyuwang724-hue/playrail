@@ -86,6 +86,13 @@ public sealed partial class WallStage
     /// false = 回到三套屏外图（对比用）。
     /// </summary>
     internal static bool LgRingFusedOn = true;
+    /// <summary>
+    /// 12-05 滑回去第一帧顿 120 ms：停着不动时合成器把玻璃的中间图收回去，一动全部重新分配。
+    /// 本想整块面板一个效果（只取一次画面），但合成器一个效果最多 4 个输入（设备上 5 个就报参数错误），同一个输入也不能在效果树里用两次，做不到。
+    /// 退一步：每圈还是一个精灵，但三个取画面刷子不带变换（直接就是取到的那张图），每通道的仿射放进效果里（Transform2D）——看合成器能不能省掉每个刷子的中间图。
+    /// </summary>
+    internal static bool LgRingT2DOn = true;
+    private CompositionEffectFactory? _lgRingT2DFx;
     /// <summary>同心环按位移场拟合 + 红绿蓝三套（色散）；false = 旧的单套往中心缩。</summary>
     private static bool LgRgbOn = true;
     /// <summary>自测用：0 正常，1 不模糊，2 不加层效果。</summary>
@@ -131,7 +138,7 @@ public sealed partial class WallStage
         clipGeo.CornerRadius = new Vector2(p.R);
         lv.Root.Clip = G.C.CreateGeometricClip(clipGeo);
 
-        string ringKey = $"{p.W:0.#}x{p.H:0.#}r{p.R:0.#}m{m}{(LgRgbOn ? "rgb" + LgRgbMinSide : "")}{(shared ? "s" + lv.Shared!.GetHashCode() : "")}{(LgDbgNoRings ? "nr" : "")}{(LgRingNestedOn ? "n" : LgRingMaskOn ? "k" : "c")}{(LgRingFusedOn ? "f" : "")}";
+        string ringKey = $"{p.W:0.#}x{p.H:0.#}r{p.R:0.#}m{m}{(LgRgbOn ? "rgb" + LgRgbMinSide : "")}{(shared ? "s" + lv.Shared!.GetHashCode() : "")}{(LgDbgNoRings ? "nr" : "")}{(LgRingNestedOn ? "n" : LgRingMaskOn ? "k" : "c")}{(LgRingFusedOn ? "f" : "")}{(LgRingT2DOn ? "t" : "")}{(LgRingStripsOn ? "s" : "")}";
         if (lv.RingKey != ringKey)
         {
             lv.RingKey = ringKey;
@@ -387,6 +394,16 @@ public sealed partial class WallStage
         // 三套环各放在一个看不见的容器里（挂在屏幕外，只拿来取画面），再由一张精灵用一个效果把三张取到的画面各留一个通道、相加拼回 RGB。
         // （LayerVisual 的最小值混合、预乘 alpha 清零相加在合成器里都不生效，12-04 设备上试过）
         // 小面板（短边 < LgRgbMinSide）色散只有一两个像素，只画一套（绿通道那套位移，直接画在玻璃层里），省掉三次屏外取画面
+        if (rgb && LgRingT2DOn && LgRingMaskOn && !LgRingNestedOn && lv.Shared == null)
+        {
+            try { LgRingsT2D(lv, set, n, size, m, p.R); return; }
+            catch (Exception ex)
+            {
+                Log.Warn($"liquid glass t2d rings: {ex.Message}");
+                LgRingT2DOn = false;
+                foreach (var old in lv.Layer.Children.ToList()) { lv.Layer.Children.Remove(old); LgDisposeTree(old); }
+            }
+        }
         if (rgb && LgRingFusedOn && LgRingMaskOn && !LgRingNestedOn)
         {
             try { LgRingsFused(lv, set, n, size, m); return; }
@@ -514,6 +531,67 @@ public sealed partial class WallStage
             var s = G.Sprite(eb, relative: false);
             s.Size = size;
             lv.Layer.Children.InsertAtTop(s);
+        }
+    }
+
+    /// <summary>一圈一个精灵，位移放在效果里做（见 LgRingT2DOn）。</summary>
+    /// <summary>
+    /// 12-05：每圈的精灵原来铺满整块面板、靠遮罩挖掉中间——GPU 每圈都把整块面板算一遍（三次取样 + 遮罩），一块面板十几遍。
+    /// 一圈只落在面板边上那一条（加四角的圆角那块）：拆成上 / 下 / 左 / 右四条精灵，各自只盖这一圈可能出现的范围（外沿 t0 到 max(内沿, 圆角)，各多留 2 px 给抗锯齿），
+    /// 刷子的变换跟着精灵的位置平移——每个像素算出来的值和整块画一样，只是不再算遮罩为 0 的地方。
+    /// </summary>
+    internal static bool LgRingStripsOn = true;
+    private void LgRingsT2D(GlassLive lv, LgRingSet set, int n, Vector2 size, float m, float pr)
+    {
+        if (_lgRingT2DFx == null)
+        {
+            static ColorMatrixEffect Keep(int c, Windows.Graphics.Effects.IGraphicsEffectSource s) => new()
+            {
+                ColorMatrix = new Matrix5x4 { M11 = c == 0 ? 1 : 0, M22 = c == 1 ? 1 : 0, M33 = c == 2 ? 1 : 0, M44 = 1 },
+                Source = s,
+            };
+            static Transform2DEffect T(string ch) => new() { Name = "t" + ch, Source = new CompositionEffectSourceParameter(ch), BorderMode = EffectBorderMode.Hard, InterpolationMode = CanvasImageInterpolation.Linear };
+            var rg = new ArithmeticCompositeEffect { Source1 = Keep(0, T("r")), Source2 = Keep(1, T("g")), MultiplyAmount = 0, Source1Amount = 1, Source2Amount = 1, Offset = 0, ClampOutput = true };
+            var rgbFx = new ArithmeticCompositeEffect { Source1 = rg, Source2 = Keep(2, T("b")), MultiplyAmount = 0, Source1Amount = 1, Source2Amount = 1, Offset = 0, ClampOutput = true };
+            _lgRingT2DFx = G.C.CreateEffectFactory(new AlphaMaskEffect { Source = rgbFx, AlphaMask = T("m") }, new[] { "tr.TransformMatrix", "tg.TransformMatrix", "tb.TransformMatrix", "tm.TransformMatrix" });
+        }
+        var center = G.Sprite(LgSrcBrush(lv, Matrix3x2.CreateTranslation(-m, -m)), relative: false);
+        center.Size = size;
+        lv.Layer.Children.InsertAtTop(center);
+        string[] names = { "r", "g", "b" };
+        for (int i = 0; i < n && !LgDbgNoRings; i++)
+        {
+            if (set.M[0, i] == null || set.M[1, i] == null || set.M[2, i] == null) continue;
+            var mk = set.Mask[i];
+            var mScale = Matrix3x2.CreateScale(size.X / (float)mk.Size.Width, size.Y / (float)mk.Size.Height);
+            void Piece(float x, float y, float w, float h)
+            {
+                if (w <= 0 || h <= 0) return;
+                var o = Matrix3x2.CreateTranslation(-x, -y);
+                var eb = _lgRingT2DFx.CreateBrush();
+                for (int ch = 0; ch < 3; ch++)
+                {
+                    var sb = G.C.CreateSurfaceBrush(lv.Surf);
+                    sb.Stretch = CompositionStretch.None; sb.HorizontalAlignmentRatio = 0; sb.VerticalAlignmentRatio = 0;
+                    eb.SetSourceParameter(names[ch], sb);
+                    eb.Properties.InsertMatrix3x2($"t{names[ch]}.TransformMatrix", set.M[ch, i]!.Value * o);
+                }
+                var mb = G.C.CreateSurfaceBrush(mk);
+                mb.Stretch = CompositionStretch.None; mb.HorizontalAlignmentRatio = 0; mb.VerticalAlignmentRatio = 0;
+                eb.SetSourceParameter("m", mb);
+                eb.Properties.InsertMatrix3x2("tm.TransformMatrix", mScale * o);
+                var s = G.Sprite(eb, relative: false);
+                s.Offset = new Vector3(x, y, 0);
+                s.Size = new Vector2(w, h);
+                lv.Layer.Children.InsertAtTop(s);
+            }
+            float W = size.X, H = size.Y, rc = MathF.Min(pr, MathF.Min(W, H) / 2);
+            float a0 = MathF.Max(0, MathF.Floor(set.T0[i] - 2)), e1 = MathF.Ceiling(MathF.Max(set.TI[i], rc) + 2), xi = MathF.Ceiling(set.TI[i] + 2);
+            if (!LgRingStripsOn || 2 * e1 >= H - 2 || 2 * xi >= W - 2) { Piece(0, 0, W, H); continue; }
+            Piece(a0, a0, W - 2 * a0, e1 - a0);              // 上
+            Piece(a0, H - e1, W - 2 * a0, e1 - a0);          // 下
+            Piece(a0, e1, xi - a0, H - 2 * e1);              // 左
+            Piece(W - xi, e1, xi - a0, H - 2 * e1);          // 右
         }
     }
 
