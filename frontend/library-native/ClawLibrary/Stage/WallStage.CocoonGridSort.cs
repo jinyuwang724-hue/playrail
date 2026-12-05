@@ -26,8 +26,11 @@ public sealed partial class WallStage
 
     /// <summary>PanelFocus 里次级顶栏按钮的编号（左上面板页签是 0–2）。</summary>
     private const int CgSearchFocus = 9, CgSortFocus = 10, CgFilterFocus = 11, CgAddFocus = 7, CgSetFocus = 8;
-    /// <summary>次级顶栏从左到右：搜索、添加游戏、设置 | 排序、筛选（12-02 jinyu：左边再加两个图标，右边只用图标）。</summary>
-    private static readonly int[] CgOrder = { CgSearchFocus, CgAddFocus, CgSetFocus, CgSortFocus, CgFilterFocus };
+    /// <summary>12-05 jinyu：右边再加两个（Steam 下载、随机一款），四颗正好和下面成就面板一样宽；成就面板也能拿到焦点。</summary>
+    private const int CgAchFocus = 12, CgDlFocus = 13, CgDiceFocus = 14;
+    /// <summary>次级顶栏从左到右：搜索、添加游戏、设置 | 下载、随机、排序、筛选。</summary>
+    private static readonly int[] CgOrder = { CgSearchFocus, CgAddFocus, CgSetFocus, CgDlFocus, CgDiceFocus, CgSortFocus, CgFilterFocus };
+    private static bool CgIsRight(int f) => f is CgDlFocus or CgDiceFocus or CgSortFocus or CgFilterFocus;
     private static bool CgIsBar(int f) => Array.IndexOf(CgOrder, f) >= 0;
 
     // 几何（1920×1200 设计单位）：贴在 PanelL / PanelR 下方，左右各对齐 38 / 1882，高 74 全圆角胶囊
@@ -36,8 +39,11 @@ public sealed partial class WallStage
 
     private sealed class CgState
     {
-        public SpriteVisual Search = null!, Add = null!, Set = null!, Sort = null!, Filter = null!, Drop = null!, Empty = null!;
-        public CompositionDrawingSurface? SearchSurf, AddSurf, SetSurf, SortSurf, FilterSurf, DropSurf, EmptySurf;
+        public SpriteVisual Search = null!, Add = null!, Set = null!, Sort = null!, Filter = null!, Drop = null!, Empty = null!, Dl = null!, Dice = null!;
+        public CompositionDrawingSurface? SearchSurf, AddSurf, SetSurf, SortSurf, FilterSurf, DropSurf, EmptySurf, DlSurf, DiceSurf;
+        public (float X, float W) DlBox, DiceBox;
+        /// <summary>从成就面板 ↑ 回到顶栏哪一颗（上次从哪颗 ↓ 下来的）。</summary>
+        public int AchUp = CgDlFocus;
         public CurSet Cur = null!;
         public (float X, float W) SearchBox, AddBox, SetBox, SortBox, FilterBox;
         /// <summary>当前展开的下拉类型：-1 = 未展开，0 = 排序，1 = 筛选。</summary>
@@ -87,11 +93,11 @@ public sealed partial class WallStage
         SpriteVisual Sp() => G.Sprite(G.C.CreateSurfaceBrush(), relative: false);
         var cg = new CgState
         {
-            Search = Sp(), Add = Sp(), Set = Sp(), Sort = Sp(), Filter = Sp(), Drop = Sp(), Empty = Sp(),
+            Search = Sp(), Add = Sp(), Set = Sp(), Sort = Sp(), Filter = Sp(), Drop = Sp(), Empty = Sp(), Dl = Sp(), Dice = Sp(),
         };
         _cg[page] = cg;
         // 放在 Content 顶层：既盖在封面卡片上方（下拉卡不被封面挡住），开菜单 / 侧栏时也会随 Content 整层模糊
-        foreach (var v in new Visual[] { cg.Empty, cg.Search, cg.Add, cg.Set, cg.Sort, cg.Filter, cg.Drop }) page.Content.Children.InsertAtTop(v);
+        foreach (var v in new Visual[] { cg.Empty, cg.Search, cg.Add, cg.Set, cg.Dl, cg.Dice, cg.Sort, cg.Filter, cg.Drop }) page.Content.Children.InsertAtTop(v);
         cg.Drop.Opacity = 0;
         cg.Empty.Opacity = 0;
         cg.Cur = CurNew(page.Content);
@@ -117,7 +123,7 @@ public sealed partial class WallStage
     {
         if (!_cg.Remove(page, out var cg)) return;
         if (_cgSearchOpen && _cs?.Page == page) CgSearchHideBox();
-        foreach (var s in new[] { cg.SearchSurf, cg.AddSurf, cg.SetSurf, cg.SortSurf, cg.FilterSurf, cg.DropSurf, cg.EmptySurf }) s?.Dispose();
+        foreach (var s in new[] { cg.SearchSurf, cg.AddSurf, cg.SetSurf, cg.SortSurf, cg.FilterSurf, cg.DropSurf, cg.EmptySurf, cg.DlSurf, cg.DiceSurf }) s?.Dispose();
     }
 
     // ---------------- 绘制：磨砂胶囊、图标与空态 ----------------
@@ -132,6 +138,8 @@ public sealed partial class WallStage
         cg.SetBox = (CgSearchX + 2 * (CgH + CgGap), CgH);
         cg.FilterBox = (RwPanelRRight - CgH, CgH);
         cg.SortBox = (cg.FilterBox.X - CgGap - CgH, CgH);
+        cg.DiceBox = (cg.SortBox.X - CgGap - CgH, CgH);
+        cg.DlBox = (cg.DiceBox.X - CgGap - CgH, CgH);
         bool sortActive = _prefs.GridSort > 0, filterActive = _prefs.GridFilter > 0;
         var accent = CocoonPalette.Current.SelectedOption;
 
@@ -139,6 +147,8 @@ public sealed partial class WallStage
         CgPaintFrostedPill(rw, ref cg.SearchSurf, cg.Search, cg.SearchBox.X, CgH, (ds, ink, shadow) => CgDrawSearchGlyph(ds, cg.SearchBox.X + CgH / 2, CgY + CgH / 2, ink, shadow));
         CgPaintFrostedPill(rw, ref cg.AddSurf, cg.Add, cg.AddBox.X, CgH, (ds, ink, shadow) => CgDrawPlusGlyph(ds, cg.AddBox.X + CgH / 2, CgY + CgH / 2, ink, shadow));
         CgPaintFrostedPill(rw, ref cg.SetSurf, cg.Set, cg.SetBox.X, CgH, (ds, ink, shadow) => CgDrawGearGlyph(ds, cg.SetBox.X + CgH / 2, CgY + CgH / 2, ink, shadow));
+        CgPaintFrostedPill(rw, ref cg.DlSurf, cg.Dl, cg.DlBox.X, CgH, (ds, ink, shadow) => CgDrawDownloadGlyph(ds, cg.DlBox.X + CgH / 2, CgY + CgH / 2, ink, shadow));
+        CgPaintFrostedPill(rw, ref cg.DiceSurf, cg.Dice, cg.DiceBox.X, CgH, (ds, ink, shadow) => CgDrawDiceGlyph(ds, cg.DiceBox.X + CgH / 2, CgY + CgH / 2, ink, shadow));
         CgPaintFrostedPill(rw, ref cg.SortSurf, cg.Sort, cg.SortBox.X, CgH, (ds, ink, shadow) => CgDrawSortBarsGlyph(ds, cg.SortBox.X + CgH / 2, CgY + CgH / 2, sortActive ? accent : ink, shadow));
         CgPaintFrostedPill(rw, ref cg.FilterSurf, cg.Filter, cg.FilterBox.X, CgH, (ds, ink, shadow) => CgDrawFunnelGlyph(ds, cg.FilterBox.X + CgH / 2, CgY + CgH / 2, filterActive ? accent : ink, shadow));
 
@@ -388,6 +398,49 @@ public sealed partial class WallStage
         Paint(0, ink);
     }
 
+    /// <summary>Steam 下载：向下箭头落进托盘。</summary>
+    private static void CgDrawDownloadGlyph(CanvasDrawingSession ds, float cx, float cy, Color ink, bool shadow)
+    {
+        void Paint(float dy, Color col)
+        {
+            float y = cy + dy;
+            ds.DrawLine(cx, y - 14, cx, y + 4, col, 4f, RwRoundStroke);
+            ds.DrawLine(cx - 8.5f, y - 4.5f, cx, y + 4, col, 4f, RwRoundStroke);
+            ds.DrawLine(cx + 8.5f, y - 4.5f, cx, y + 4, col, 4f, RwRoundStroke);
+            ds.DrawLine(cx - 13, y + 13, cx + 13, y + 13, col, 4f, RwRoundStroke);
+        }
+        if (shadow) Paint(1.4f, Color.FromArgb(72, 0x10, 0x12, 0x18));
+        Paint(0, ink);
+    }
+
+    /// <summary>随机一款：骰子（圆角方框 + 斜着三个点）。</summary>
+    private static void CgDrawDiceGlyph(CanvasDrawingSession ds, float cx, float cy, Color ink, bool shadow)
+    {
+        void Paint(float dy, Color col)
+        {
+            float y = cy + dy;
+            ds.DrawRoundedRectangle(cx - 13.5f, y - 13.5f, 27, 27, 7, 7, col, 3.6f);
+            for (int k = -1; k <= 1; k++) ds.FillCircle(cx + k * 6.5f, y - k * 6.5f, 2.7f, col);
+        }
+        if (shadow) Paint(1.4f, Color.FromArgb(72, 0x10, 0x12, 0x18));
+        Paint(0, ink);
+    }
+
+    /// <summary>随机一款：从当前列表里随便挑一张（不挑现在这张），焦点回到卡片上落在它身上。</summary>
+    private void CgRandom(CsPage p)
+    {
+        int n = p.Items.Count;
+        if (n < 2) { Cue(Sfx.Bump); return; }
+        int j = Random.Shared.Next(n - 1);
+        if (j >= p.Sel) j++;
+        p.Prev = p.Sel; p.Sel = j; p.Ai = j; p.InRecent = false;
+        RwPanelLeave(p);
+        CsNoteSpot();
+    }
+
+    /// <summary>首页成就面板能不能拿焦点：显示出来了就能（没有成就的「无成就」也能停，按 A 只提示）。</summary>
+    private bool CgAchShown(CsPage p) => p.Tab == 0 && _ri.TryGetValue(p, out var ri) && ri.AchRect != null && ri.AchItem != null && ri.Ach.Opacity > 0.5f;
+
     /// <summary>设置：八齿齿轮（外圈齿 + 中心镂空）。</summary>
     private static void CgDrawGearGlyph(CanvasDrawingSession ds, float cx, float cy, Color ink, bool shadow)
     {
@@ -443,6 +496,8 @@ public sealed partial class WallStage
         CgAddFocus => cg.AddBox,
         CgSetFocus => cg.SetBox,
         CgSortFocus => cg.SortBox,
+        CgDlFocus => cg.DlBox,
+        CgDiceFocus => cg.DiceBox,
         _ => cg.FilterBox,
     };
 
@@ -461,7 +516,12 @@ public sealed partial class WallStage
             return;
         }
         int f = rw.PanelFocus;
-        if (CgIsBar(f))
+        if (f == CgAchFocus && _ri.TryGetValue(page, out var ri) && ri.AchRect is { } ar)
+        {
+            CurToCocoon(cg.Cur, (float)ar.X, (float)ar.Y, (float)ar.Width, (float)ar.Height, 36, move);
+            if (!cg.Cur.Shown) CurShow(cg.Cur, true, 120);
+        }
+        else if (CgIsBar(f))
         {
             var box = CgBoxFor(cg, f);
             CurToCocoon(cg.Cur, box.X, CgY, box.W, CgH, CgR, move);
@@ -761,9 +821,11 @@ public sealed partial class WallStage
             ? RwSlotX(selIdx, RwScrollIndex(selIdx, Math.Max(1, p.Items.Count))) + RwW / 2
             : RgX0 + (Math.Clamp(p.Sel, 0, Math.Max(0, p.Items.Count - 1)) % RgCols) * (RgW + RgGapX) + RgW / 2;
         foreach (var v in new Visual[] { rw.Glow, rw.Line, rw.Rim }) v.Opacity = 0;
-        rw.PanelFocus = cardCx > CsW * 0.5f ? CgSortFocus : CgSearchFocus;
+        // 12-05 jinyu：首页卡片 ↑ 先到成就面板（卡片排正上方唯一能停的东西），再 ↑ 才到顶栏
+        rw.PanelFocus = CgAchShown(p) ? CgAchFocus : cardCx > CsW * 0.5f ? CgSortFocus : CgSearchFocus;
         if (p.Tab == 0) CsLayoutRow(p, animate: true); else RwLayoutGrid(p, animate: true);
         CuePan(rw.PanelFocus == CgSearchFocus ? -0.4f : 0.4f);
+        if (rw.PanelFocus == CgAchFocus) cg.AchUp = CgDlFocus;
         CgSyncCursor(p, cg, rw, move: false);
         return true;
     }
@@ -805,6 +867,21 @@ public sealed partial class WallStage
             return true;
         }
         int f = rw.PanelFocus;
+        if (f == CgAchFocus)
+        {
+            switch (dir)
+            {
+                case Direction.Up: rw.PanelFocus = CgIsRight(cg.AchUp) ? cg.AchUp : CgDlFocus; CuePan(0.4f); break;
+                case Direction.Left: rw.PanelFocus = CgSetFocus; CuePan(-0.4f); break;   // 左边没有别的，跳到顶栏左边那组最右一颗
+                case Direction.Down:
+                    if (p.Items.Count == 0) { Cue(Sfx.Bump); return true; }
+                    RwPanelLeave(p);
+                    return true;
+                default: Cue(Sfx.Bump, pan: 0.6f); return true;
+            }
+            CgSyncCursor(p, cg, rw, move: true);
+            return true;
+        }
         if (!CgIsBar(f)) return false;
         switch (dir)
         {
@@ -823,6 +900,7 @@ public sealed partial class WallStage
                 CuePan(-0.4f);
                 return true;
             case Direction.Down:
+                if (CgIsRight(f) && CgAchShown(p)) { cg.AchUp = f; rw.PanelFocus = CgAchFocus; CuePan(0.4f); break; }
                 if (p.Items.Count == 0) { Cue(Sfx.Bump); return true; }
                 RwPanelLeave(p);
                 return true;
@@ -845,6 +923,9 @@ public sealed partial class WallStage
             case CgSearchFocus: SrOpen(p); return true;
             case CgAddFocus: Cue(Sfx.ModalShow); CaOpenSheet(CaBrowsePage(null)); return true;
             case CgSetFocus: CgOpenSettings(); return true;
+            case CgDlFocus: Cue(Sfx.Launch); HdShell("steam://open/downloads"); return true;
+            case CgDiceFocus: CgRandom(p); return true;
+            case CgAchFocus: if (!RiAchOpen(p)) Cue(Sfx.Bump); return true;
             case CgSortFocus: CgDropOpen(p, 0, fromTouch: false); return true;
             case CgFilterFocus: CgDropOpen(p, 1, fromTouch: false); return true;
             default: return false;
@@ -920,6 +1001,8 @@ public sealed partial class WallStage
             if (CgHitBox(cg.SetBox, x, y)) { CgOpenSettings(); return true; }
             if (CgHitBox(cg.SortBox, x, y)) { CgDropOpen(p, 0, fromTouch: true); return true; }
             if (CgHitBox(cg.FilterBox, x, y)) { CgDropOpen(p, 1, fromTouch: true); return true; }
+            if (CgHitBox(cg.DlBox, x, y)) { CgDropClose(p, animate: true, restoreCursor: false); Cue(Sfx.Launch); HdShell("steam://open/downloads"); return true; }
+            if (CgHitBox(cg.DiceBox, x, y)) { CgDropClose(p, animate: true, restoreCursor: false); CgRandom(p); return true; }
             Cue(Sfx.Back);
             CgDropClose(p, animate: true, restoreCursor: false);
             if (p.Items.Count > 0)
@@ -957,6 +1040,8 @@ public sealed partial class WallStage
         }
         if (CgHitBox(cg.SortBox, x, y)) { CgDropOpen(p, 0, fromTouch: true); return true; }
         if (CgHitBox(cg.FilterBox, x, y)) { CgDropOpen(p, 1, fromTouch: true); return true; }
+        if (CgHitBox(cg.DlBox, x, y)) { Cue(Sfx.Launch); HdShell("steam://open/downloads"); return true; }
+        if (CgHitBox(cg.DiceBox, x, y)) { CgRandom(p); return true; }
 
         return false;
     }

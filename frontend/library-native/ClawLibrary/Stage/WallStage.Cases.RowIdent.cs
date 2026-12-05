@@ -336,7 +336,8 @@ public sealed partial class WallStage
     // 成就小面板（12-02 jinyu：成就放右侧，显示最近的成就；再调对齐和大小）：
     //   和右上角状态面板同一种磨砂（RwPanel），右边缘对齐 1882、宽 386、圆角 36，底边和左边游戏标志齐平；
     //   顶上「奖杯 + 已解锁 / 总数」，下面一条通栏进度，再下面最近解锁的几个（图标、名字、日期）。留白一律 26。
-    private const float RiAchR = 1882, RiAchW = 386, RiAchPad = 26, RiAchHead = 92, RiAchRowH = 80, RiAchIcon = 56;
+    private const float RiAchR = 1882, RiAchW = 4 * 74 + 3 * 14,   // 12-05：386 → 和上面四颗圆钮（下载 / 随机 / 排序 / 筛选）一样宽
+        RiAchPad = 26, RiAchHead = 92, RiAchRowH = 80, RiAchIcon = 56;
     private const int RiAchRows = 3;
     private static float RiAchPanelH(int rows) => RiAchPad + RiAchHead + (rows > 0 ? 8 + rows * RiAchRowH : 0) + (rows > 0 ? 10 : RiAchPad);
 
@@ -438,8 +439,15 @@ public sealed partial class WallStage
     /// <summary>点到首页的成就面板：打开这款游戏的成就页。</summary>
     private bool RiAchClick(CsPage page, float x, float y)
     {
-        if (!_ri.TryGetValue(page, out var ri) || ri.AchRect is not { } r || ri.AchItem is not { } g || ri.AchSet == null || ri.Ach.Opacity < 0.5f) return false;
+        if (!_ri.TryGetValue(page, out var ri) || ri.AchRect is not { } r) return false;
         if (x < r.X - 10 || x > r.X + r.Width + 10 || y < r.Y - 10 || y > r.Y + r.Height + 10) return false;
+        return RiAchOpen(page);
+    }
+
+    /// <summary>打开焦点游戏的成就页（没有成就数据就不开）。触屏点面板、手柄焦点在面板上按 A 都走这里。</summary>
+    private bool RiAchOpen(CsPage page)
+    {
+        if (!_ri.TryGetValue(page, out var ri) || ri.AchItem is not { } g || ri.AchSet == null || ri.Ach.Opacity < 0.5f) return false;
         Cue(Sfx.ModalShow);
         RsOpen(g, page, AcPage(g));
         return true;
