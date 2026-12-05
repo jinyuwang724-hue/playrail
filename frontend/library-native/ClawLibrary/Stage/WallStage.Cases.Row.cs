@@ -557,10 +557,12 @@ public sealed partial class WallStage
             ds.Antialiasing = CanvasAntialiasing.Antialiased;
             if (lgB > 0.02f)
             {
-                // 亮底上的白字 / 图标垫一层淡阴影（苹果在亮内容上的做法），先画进命令列表再取影子
-                using var cl = new CanvasCommandList(ds);
-                var t = ds.Transform;   // 内容里有按 ds.Transform 取缩放的（RwFocusCircle 等），命令列表里沿用同一个变换，画回来时用单位变换
-                using (var cds = cl.CreateDrawingSession()) { cds.Transform = t; cds.Antialiasing = CanvasAntialiasing.Antialiased; content(cds); }
+                // 亮底上的白字 / 图标垫一层淡阴影（苹果在亮内容上的做法），先画进一张离屏图再取影子。
+                // 12-05：原来画进命令列表、再画两遍（影子效果 + 原样）——内容里有 CreateLayer（速览卡的新闻题图、好友头像、成就图标的圆角裁剪）时，
+                // D2D 报「层资源在任何时间点仅可以使用一次」（0x88990013），没有托管栈、直接闪退（jinyu 屏保醒来后往下滑两次）。离屏图里的层画完就结束了。
+                using var cl = new CanvasRenderTarget(dev, w, h, 96);
+                var t = ds.Transform;   // 内容里有按 ds.Transform 取缩放的（RwFocusCircle 等），离屏图沿用同一个变换，画回来时用单位变换
+                using (var cds = cl.CreateDrawingSession()) { cds.Clear(Colors.Transparent); cds.Transform = t; cds.Antialiasing = CanvasAntialiasing.Antialiased; content(cds); }
                 ds.Transform = Matrix3x2.Identity;
                 using var shadow = new ShadowEffect { Source = cl, BlurAmount = 3f * R, ShadowColor = Color.FromArgb((byte)(170 * lgB), 0, 0, 0) };
                 ds.DrawImage(shadow, 0, R);
