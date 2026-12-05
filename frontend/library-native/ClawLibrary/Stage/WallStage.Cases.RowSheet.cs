@@ -292,8 +292,6 @@ public sealed partial class WallStage
         if (_rsOwnsGs) { _rsOwnsGs = false; _gsItem = null; _gsState = null; }
         void Drop()
         {
-            GlassDrop(rs.Sheet);
-            if (_rs == null) _pgSheetGlass = false;
             (rs.Root.Parent as ContainerVisual)?.Children.Remove(rs.Root);
             foreach (var s in new[] { rs.SheetSurf, rs.GlowSurf, rs.LineSurf, rs.RimSurf, rs.SkelSurf, rs.GroupsSurf, rs.TitleSurf, rs.CustomSurf, rs.ChevSurf }) s?.Dispose();
             foreach (var s in rs.RowSurf) s.Dispose();
@@ -327,15 +325,11 @@ public sealed partial class WallStage
     {
         var dev = G.Device;
         float R = CsRaster, w = RsW + RsPad * 2, h = RsH + RsPad * 2;
-        bool glass = _pgSheetGlass = !_rsOverCc && PgGlassOn(rs.Page);   // 12-05：液态玻璃开着，面板也是玻璃（WallStage.PanelGlass.cs）
         rs.SheetSurf = G.Surface((int)Math.Ceiling(w * R), (int)Math.Ceiling(h * R));
         using (var ds = CanvasComposition.CreateDrawingSession(rs.SheetSurf))
         {
             ds.Clear(Colors.Transparent);
             ds.Transform = Matrix3x2.CreateTranslation(RsPad - RsX, RsPad - RsY) * Matrix3x2.CreateScale(R);
-            if (glass) PgPaintBase(ds, RsX, RsY, RsW, RsH, RsR);
-            else
-            {
             using (var shadow = new CanvasCommandList(dev))
             {
                 using (var s = shadow.CreateDrawingSession()) { s.Transform = ds.Transform; s.FillRoundedRectangle(RsX, RsY + 12, RsW, RsH, RsR, RsR, Colors.Black); }
@@ -345,13 +339,11 @@ public sealed partial class WallStage
             }
             ds.FillRoundedRectangle(RsX, RsY, RsW, RsH, RsR, RsR, RsBg);
             if (CocoonPalette.Dark) DkEdge(ds, RsX, RsY, RsW, RsH, RsR);
-            }
         }
         ((CompositionSurfaceBrush)rs.Sheet.Brush).Surface = rs.SheetSurf;
         rs.Sheet.Size = new Vector2(w, h);
         rs.Sheet.Offset = new Vector3(RsX - RsPad, RsY - RsPad, 0);
         rs.Sheet.CenterPoint = new Vector3(RsPad + RsW / 2, RsPad + RsH / 2, 0);
-        if (glass) PgGlassUnder(rs.Page, rs.Sheet, RsX, RsY, RsW, RsH, RsR);
     }
 
     /// <summary>整张面板一个尺寸的画布（骨架、自绘内容共用这个坐标）。</summary>
@@ -550,7 +542,6 @@ public sealed partial class WallStage
     {
         var dev = ds.Device;
         float r = RsGroupR;
-        if (_pgSheetGlass) { PgPaintGroup(ds, x, w, y0, y1, seps, sepH, r); return; }
         if (CocoonPalette.Dark) { DkCard(ds, x, y0, w, y1 - y0, r, seps, sepH); return; }
         {
             float h = y1 - y0;

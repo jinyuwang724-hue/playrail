@@ -312,7 +312,6 @@ public sealed partial class WallStage
         {
             if (rm.Root.Comment == "dropped") return;
             rm.Root.Comment = "dropped";
-            GlassDrop(rm.Card);
             if (_cs != null) _cs.Root.Children.Remove(rm.Root);
             Images.Release(rm.CoverSurf);
             foreach (var s in new[] { rm.CardSurf, rm.TitleSurf, rm.GlowSurf, rm.LineSurf, rm.RimSurf }) s?.Dispose();
@@ -368,14 +367,10 @@ public sealed partial class WallStage
         var dev = G.Device;
         float R = CsRaster, pad = 40, w = RmCardW + pad * 2, h = RmCardH + pad * 2;
         rm.CardSurf ??= G.Surface((int)Math.Ceiling(w * R), (int)Math.Ceiling(h * R));
-        bool glass = PgGlassOn(rm.Page);   // 12-05：液态玻璃开着，菜单卡片也是玻璃（WallStage.PanelGlass.cs）
         using (var ds = CanvasComposition.CreateDrawingSession(rm.CardSurf))
         {
             ds.Clear(Colors.Transparent);
             ds.Transform = Matrix3x2.CreateScale(R);
-            if (glass) PgPaintBase(ds, pad, pad, RmCardW, RmCardH, RmCardR);
-            else
-            {
             using (var shadow = new CanvasCommandList(dev))
             {
                 using (var s = shadow.CreateDrawingSession()) s.FillRoundedRectangle(pad, pad + 10, RmCardW, RmCardH, RmCardR, RmCardR, Colors.Black);
@@ -387,12 +382,11 @@ public sealed partial class WallStage
             }
             if (CocoonPalette.Dark) DkPop(ds, pad, pad, RmCardW, RmCardH, RmCardR);
             else ds.FillRoundedRectangle(pad, pad, RmCardW, RmCardH, RmCardR, RmCardR, Color.FromArgb(255, 0xF7, 0xF8, 0xFA));
-            }
             for (int i = 0; i < rm.Acts.Length; i++)
             {
                 int act = rm.Acts[i];
                 float y = pad + i * (RmRowH + RmSep);
-                if (i > 0) ds.FillRectangle(pad, y - RmSep, RmCardW, RmSep, glass ? (CocoonPalette.Dark ? Color.FromArgb(60, 0, 0, 0) : Color.FromArgb(26, 0, 0, 0)) : Ck(Color.FromArgb(255, 0xE6, 0xE8, 0xEC)));
+                if (i > 0) ds.FillRectangle(pad, y - RmSep, RmCardW, RmSep, Ck(Color.FromArgb(255, 0xE6, 0xE8, 0xEC)));
                 bool danger = act == RmActRemove;
                 string label = danger && rm.Armed ? "再按一次确认移除" : RmLabels[act];
                 RmIcon(ds, act, pad + 62, y + RmRowH / 2);
@@ -409,7 +403,6 @@ public sealed partial class WallStage
         ((CompositionSurfaceBrush)rm.Card.Brush).Surface = rm.CardSurf;
         rm.Card.Size = new Vector2(w, h);
         rm.Card.Offset = new Vector3(RmCardX - pad, RmCardY - pad, 0);
-        if (glass) PgGlassUnder(rm.Page, rm.Card, RmCardX, RmCardY, RmCardW, RmCardH, RmCardR);
     }
 
     /// <summary>行尾的手柄键提示：灰色圆底白字（Cocoon 的 Y / R1 小圆章）。</summary>

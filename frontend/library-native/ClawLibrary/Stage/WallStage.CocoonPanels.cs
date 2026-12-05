@@ -37,7 +37,6 @@ public sealed partial class WallStage
     /// </summary>
     private void CpCard(CanvasDrawingSession ds, float x, float y, float w, float h, List<float>? seps, float r = 30)
     {
-        if (_pgSheetGlass) { PgPaintGroup(ds, x, w, y, y + h, seps ?? new List<float>(), 4, r); return; }   // 12-05：玻璃二级页里的卡片也半透明（WallStage.PanelGlass.cs）
         if (CocoonPalette.Dark) { DkCard(ds, x, y, w, h, r, seps); return; }
         var dev = ds.Device;
         RsSoftShadow(ds, x + 4, y + 12, w - 8, h, r, 14, 0.20f);
