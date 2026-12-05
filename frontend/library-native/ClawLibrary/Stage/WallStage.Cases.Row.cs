@@ -1002,9 +1002,9 @@ public sealed partial class WallStage
                 p.Row!.Children.InsertAtTop(c.Root);
             }
             c.Offset = off; c.Size = new Vector2(RwW, RwH);
-            bool big = i == s && (p.Rw?.PanelFocus ?? -1) < 0;   // 焦点在左上面板时卡片不放大
-            // 11-30 景深：没选中的卡缩到 0.94、压暗一点（焦点在左上面板时都不缩）
-            bool back = p.Tab == 0 && !big && (p.Rw?.PanelFocus ?? -1) < 0;
+            bool big = i == s && RwCardFocus(p);   // 焦点在左上面板 / 往下滑那部分时卡片不放大
+            // 11-30 景深：没选中的卡缩到 0.94、压暗一点（焦点不在卡片排时都不缩）
+            bool back = p.Tab == 0 && !big && RwCardFocus(p);
             float k = big ? RwFocus : back ? RwUnfocused : 1;
             var scale = new Vector3(k, k, 1);
             if (p.Tab == 0) { float dim = back ? RwUnfocusedDim : 0; if (move) c.Dim.StartAnimation("Opacity", CsS(dim, 220, CsQuart)); else { c.Dim.StopAnimation("Opacity"); c.Dim.Opacity = dim; } }
@@ -1078,6 +1078,21 @@ public sealed partial class WallStage
         Cue(Sfx.Back);
         if (p.Items.Count > 0) RwCursorShow(p, true);
         if (p.Tab == 0) CsLayoutRow(p, animate: true); else RwLayoutGrid(p, animate: true);
+    }
+
+    /// <summary>
+    /// 焦点在首页的游戏卡上（唯一焦点，12-05 jinyu）：不在左上面板，也不在往下滑那部分。
+    /// 不在的时候游戏卡不放大、不压暗别的卡，焦点框和卡下面的光台都收起来。
+    /// </summary>
+    private bool RwCardFocus(CsPage p) => (p.Rw?.PanelFocus ?? -1) < 0 && !(_hd is { Open: true } hd && hd.Page == p);
+
+    /// <summary>焦点进 / 出往下滑那部分：游戏卡排按现在的焦点重排（放大、压暗、光台），焦点框跟着显隐。</summary>
+    private void RwCardFocusChanged(CsPage p)
+    {
+        if (p.Rw is not { Disposed: false } rw || p.Tab != 0) return;
+        bool on = RwCardFocus(p) && p.Items.Count > 0 && !rw.XFocus;
+        RwCursorShow(p, on);
+        CsLayoutRow(p, animate: true);
     }
 
     private void RwCursorShow(CsPage p, bool on)

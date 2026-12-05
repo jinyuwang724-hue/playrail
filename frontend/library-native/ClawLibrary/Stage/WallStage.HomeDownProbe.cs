@@ -376,6 +376,84 @@ public sealed partial class WallStage
         Log.Info("reclgab done");
     }
 
+    /// <summary>
+    /// 12-05 一页 + 无极滑动 + 唯一焦点（--state=rec1p）：↓ 到控制中心 / 速览 / 媒体，↑ 回去，各录一段、截一张；
+    /// 记首页焦点卡的缩放、光台和焦点框的不透明度（焦点在下面时必须都收起来）。
+    /// </summary>
+    internal async Task RecOnePageAsync()
+    {
+        await Task.Delay(3500);
+        string dir = Path.Combine(App.CacheDir, "rec");
+        void Note(string at)
+        {
+            if (_cs?.Page is not { } p || p.Rw is not { } rw) return;
+            float scale = p.Cases.TryGetValue(p.Sel, out var c) ? c.Root.Scale.X : -1;
+            float pool = _ri.TryGetValue(p, out var ri) ? ri.Pool.Opacity : -1;
+            Log.Info($"rec1p {at}: zone {_hd?.Zone} scroll {_hd?.ScrollY:0} | card scale {scale:0.###} pool {pool:0.##} cursor {rw.Glow.Opacity:0.##}/{rw.Line.Opacity:0.##} | content {p.Content.Offset.Y:0}");
+        }
+        async Task Still(string name)
+        {
+            await Task.Delay(900);
+            Note(name);
+            var r = new FrameRecorder { Full = true };
+            if (!r.Start(HostWindow)) return;
+            await Task.Delay(250);
+            Log.Info($"rec1p {name}: {await r.StopAndSaveAsync(Path.Combine(dir, "op-" + name), System.Diagnostics.Stopwatch.GetTimestamp())} frames");
+        }
+        async Task Rec(string name, Func<Task> act, int tail)
+        {
+            var r = new FrameRecorder();
+            if (!r.Start(HostWindow)) { await act(); await Task.Delay(tail); return; }
+            long m = System.Diagnostics.Stopwatch.GetTimestamp();
+            await Task.Delay(120);
+            await act();
+            await Task.Delay(tail);
+            Log.Info($"rec1p {name}: {await r.StopAndSaveAsync(Path.Combine(dir, "op-" + name), m)} frames");
+        }
+        async Task Keys(params (Direction D, int Ms)[] steps) { foreach (var (d, ms) in steps) { Move(d); await Task.Delay(ms); } }
+        try
+        {
+            for (int k = 0; k < 4 && _cs?.Page is { Tab: not 0 }; k++) { CsSwitchTab(-1); await Task.Delay(1500); }
+            if (_cs?.Page is not { Style: HomeStyle.Row, Tab: 0 }) { Log.Info("rec1p: not row home"); return; }
+            await Keys((Direction.Right, 400));
+            await Still("home");
+            await Rec("open", () => Keys((Direction.Down, 50)), 800);
+            await Task.Delay(3000);
+            await Still("cc");
+            await Rec("toqv", () => Keys((Direction.Down, 50)), 700);
+            await Still("qv");
+            await Rec("tomd", () => Keys((Direction.Down, 50)), 700);
+            await Still("md");
+            await Rec("upqv", () => Keys((Direction.Up, 50)), 700);
+            await Still("upqv");
+            await Rec("upcc", () => Keys((Direction.Up, 50)), 700);
+            await Still("upcc");
+            await Rec("close", () => Keys((Direction.Up, 50)), 800);
+            await Still("closed");
+            // 连按：一路按到底再一路按回来
+            await Rec("hold", () => Keys((Direction.Down, 90), (Direction.Down, 90), (Direction.Down, 90), (Direction.Up, 90), (Direction.Up, 90), (Direction.Up, 90)), 900);
+            await Still("afterhold");
+            // 帧率：开 / 往下 / 回去
+            var fr = new FrameRecorder { CountOnly = true };
+            if (fr.Start(HostWindow))
+            {
+                long q0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                Move(Direction.Down); await Task.Delay(800);
+                long q1 = System.Diagnostics.Stopwatch.GetTimestamp();
+                Move(Direction.Down); await Task.Delay(700);
+                Move(Direction.Down); await Task.Delay(700);
+                long q2 = System.Diagnostics.Stopwatch.GetTimestamp();
+                Back(); await Task.Delay(900);
+                long q3 = System.Diagnostics.Stopwatch.GetTimestamp();
+                fr.StopCount();
+                var a = fr.Slice(q0, q1); var b = fr.Slice(q1, q2); var c = fr.Slice(q2, q3);
+                Log.Info($"rec1p fps open {a.Fps:0} {a.Gaps} | down {b.Fps:0} {b.Gaps} | close {c.Fps:0} {c.Gaps}");
+            }
+        }
+        catch (Exception ex) { Log.Error("rec1p", ex); }
+        Log.Info("rec1p done");
+    }
+
     internal async Task RecHdAsync()
     {
         await Task.Delay(3000);

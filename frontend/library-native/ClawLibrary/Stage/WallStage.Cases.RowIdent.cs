@@ -222,7 +222,7 @@ public sealed partial class WallStage
         var to = new Vector3(cx - RpW / 2 - pad, bottom - RpH * 0.35f - pad, 0);   // 光从卡片底边下面漫出来
         if (move && !Reduced) ri.Pool.StartAnimation("Offset", RwSpring(to, 900));
         else { ri.Pool.StopAnimation("Offset"); ri.Pool.Offset = to; }
-        bool show = page.Items.Count > 0 && (page.Rw?.PanelFocus ?? -1) < 0;
+        bool show = page.Items.Count > 0 && RwCardFocus(page);
         ri.Pool.StartAnimation("Opacity", CsS(show ? 0.95f : 0, 220, CsQuart));
         // 12-03 jinyu：焦点移到左上 / 搜索那排按钮时成就面板也留着（光台跟着焦点卡，没有焦点卡就收起）
         if (ri.AchRect != null) ri.Ach.StartAnimation("Opacity", CsS(page.Items.Count > 0 ? 1 : 0, 220, CsQuart));
@@ -307,7 +307,7 @@ public sealed partial class WallStage
             bool painted = false;
             try { painted = RiPaintAch(page, ri); } catch (Exception ex) { Log.Warn($"ach panel: {ex.Message}"); }
             // 光台换成这款封面的颜色：先压暗再亮回来，颜色不会硬切
-            if ((page.Rw?.PanelFocus ?? -1) < 0 && !Reduced)
+            if (RwCardFocus(page) && !Reduced)
             {
                 ri.Pool.Opacity = 0.25f;
                 RiPaintPool(ri, colors);
