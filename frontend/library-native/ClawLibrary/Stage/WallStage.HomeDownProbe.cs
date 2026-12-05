@@ -93,6 +93,61 @@ public sealed partial class WallStage
     }
 
     /// <summary>往下滑那部分的帧数（--state=reclgdfps）：每种玻璃做法各开 / 关三次，数滑动那 0.9 秒里的帧。</summary>
+    /// <summary>12-05 往下滑卡顿：各部分开 / 关各量三遍（帧率、最长帧间隔、超过 25 ms 的次数），找出开销在哪。</summary>
+    internal async Task LgProfAsync()
+    {
+        await Task.Delay(3500);
+        try
+        {
+            for (int k = 0; k < 4 && _cs?.Page is { Tab: not 0 }; k++) { CsSwitchTab(-1); await Task.Delay(1500); }
+            if (_cs?.Page is not { Style: HomeStyle.Row, Tab: 0 }) return;
+            await Task.Delay(2500);
+            Log.Info($"lgprof video={_ah != null} glass={RwGlass} rgb={LgRgbOn}");
+            async Task<(double fps, string gap, int lg)> Seg(Func<Task> act)
+            {
+                var c = new FrameRecorder { CountOnly = true };
+                if (!c.Start(HostWindow)) return (0, "", 0);
+                // UI 线程心跳：量这一段里 UI 线程最长被占住多久
+                bool on = true; double ui = 0, uiAt = 0; long u0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                async Task Beat() { long last = System.Diagnostics.Stopwatch.GetTimestamp(); while (on) { await Task.Delay(4); long now = System.Diagnostics.Stopwatch.GetTimestamp(); double g = FrameRecorder.QpcMs(now - last); if (g > ui) { ui = g; uiAt = FrameRecorder.QpcMs(now - u0); } last = now; } }
+                var gcP = GC.GetTotalPauseDuration(); int g2 = GC.CollectionCount(2);
+                var beat = Beat();
+                await act();
+                double dur = FrameRecorder.QpcMs(System.Diagnostics.Stopwatch.GetTimestamp() - u0) / 1000;
+                on = false; await beat;
+                int n = c.StopCount();
+                return (n / dur, $"[{string.Join(" ", c.Gaps)}] ui {ui:0}@{uiAt:0}", c.LongGaps);
+            }
+            string dir = Path.Combine(App.CacheDir, "rec");
+            async Task Run(string name)
+            {
+                // 先停在往下那部分录一张静帧（对比画面是否一样）
+                Move(Direction.Down); await Task.Delay(2500);
+                var r = new FrameRecorder { Full = true };
+                if (r.Start(HostWindow)) { await Task.Delay(250); await r.StopAndSaveAsync(Path.Combine(dir, "lgp-" + name), System.Diagnostics.Stopwatch.GetTimestamp()); }
+                Back(); await Task.Delay(1500);
+                for (int i = 0; i < 3; i++)
+                {
+                    Log.Info("lgprof seg open");
+                    var o = await Seg(async () => { Move(Direction.Down); await Task.Delay(900); });
+                    Log.Info("lgprof seg scroll");
+                    var s = await Seg(async () => { Move(Direction.Down); await Task.Delay(450); Move(Direction.Up); await Task.Delay(450); });
+                    Log.Info("lgprof seg close");
+                    var c = await Seg(async () => { Back(); await Task.Delay(900); });
+                    var idle = await Seg(async () => { await Task.Delay(900); });
+                    Log.Info($"lgprof {name} #{i}: open {o.fps:0} fps max {o.gap} ms long {o.lg} | scroll {s.fps:0}/{s.gap}/{s.lg} | close {c.fps:0}/{c.gap}/{c.lg} | idle {idle.fps:0}/{idle.gap}");
+                    await Task.Delay(400);
+                }
+            }
+
+            await Run("fused");
+            LgDbgNoRings = true; await Run("norings"); LgDbgNoRings = false;
+            LgLiveOn = false; await Run("baked"); LgLiveOn = true;
+        }
+        catch (Exception ex) { Log.Error("lgprof", ex); }
+        Log.Info("lgprof done");
+    }
+
     internal async Task RecLgDownFpsAsync()
     {
         await Task.Delay(3500);

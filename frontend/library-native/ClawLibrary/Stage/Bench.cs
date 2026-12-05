@@ -569,6 +569,7 @@ public static class Bench
                 case "reclg": await s.RecLgAsync(); break;
                 case "reclgd": await s.RecLgDownAsync(); break;
                 case "reclgdfps": await s.RecLgDownFpsAsync(); break;
+                case "lgprof": await s.LgProfAsync(); break;
                 case "reclgab": await s.RecLgAbAsync(); break;
                 case "reccur": await s.RecCurAsync(); break;
                 case "recleft": await s.RecLeftAsync(); break;

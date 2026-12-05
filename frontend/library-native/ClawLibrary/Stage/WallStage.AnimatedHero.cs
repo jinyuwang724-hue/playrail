@@ -198,6 +198,7 @@ public sealed partial class WallStage
             if (RwGlass) return;   // 液态玻璃有自己的动图层，底图里本来就有静态横幅，不用烤（烤完要整块重画面板，会顿）
             if (!ReferenceEquals(rw.Sharp, w.Sharp) || ReferenceEquals(_ahBakedInto, w.Sharp)) return;
             _ahBakedInto = w.Sharp;
+            _lumPx = null;   // 底图改了，亮度缓存作废
             var dev = G.Device;
             int pw = (int)w.Sharp.SizeInPixels.Width, ph = (int)w.Sharp.SizeInPixels.Height;
             var b = st.Frame.Bounds;

@@ -27,6 +27,11 @@ public sealed class FrameRecorder
     /// <summary>只数帧（量帧率用），不拷贝。</summary>
     public bool CountOnly;
     private int _count;
+    private long _lastQpc;
+    /// <summary>只数帧时顺带记下最长的帧间隔和超过 25 ms 的次数（量卡顿）。</summary>
+    public double MaxGapMs, MaxGapAtMs;
+    public int LongGaps;
+    public readonly List<string> Gaps = new();
     public int StopCount() { _on = false; _session?.Dispose(); _pool?.Dispose(); return _count; }
 
     public bool Start(Window window)
@@ -55,7 +60,13 @@ public sealed class FrameRecorder
     {
         using var frame = pool.TryGetNextFrame();
         if (frame == null || !_on) return;
-        if (CountOnly) { Interlocked.Increment(ref _count); return; }
+        if (CountOnly)
+        {
+            long q = (long)(frame.SystemRelativeTime.TotalSeconds * Stopwatch.Frequency);
+            if (_lastQpc != 0) { double g = QpcMs(q - _lastQpc); if (g > MaxGapMs) { MaxGapMs = g; MaxGapAtMs = QpcMs(q - StartQpc); } if (g > 25) { LongGaps++; lock (Gaps) Gaps.Add($"{g:0}@{QpcMs(q - StartQpc):0}"); } }
+            _lastQpc = q;
+            Interlocked.Increment(ref _count); return;
+        }
         try
         {
             long qpc = (long)(frame.SystemRelativeTime.TotalSeconds * Stopwatch.Frequency);

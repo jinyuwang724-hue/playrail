@@ -138,17 +138,23 @@ public sealed partial class WallStage
         CurShow(hd.Cur, true, 200, 220);
         After(650, () => { if (_hd == hd && hd.Open) HdHomeGlass(hd, false); });   // 首页那几块滑出屏幕以后停掉它们的实时玻璃
         long tBuild = swOpen.ElapsedMilliseconds;
-        _dq.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        // 12-05：分几轮画（每轮一帧提交一次）：一次把十几块实时玻璃都建出来，合成器那一帧要建一堆屏外图，滑到一半顿 70–90 ms。
+        // 按露出来的先后：页签 + 控制中心那排（最先露出来）→ 速览那排 → 媒体那排（还在屏幕下面）。
+        var swPaint = System.Diagnostics.Stopwatch.StartNew();
+        var steps = new Action[]
+        {
+            () => { HdPaintTabs(hd); HdPaintTitles(hd); for (int i = 0; i < hd.Cc.Count; i++) HdPaintCc(hd, i); },
+            () => { for (int i = 0; i < hd.Qv.Count; i++) HdPaintQv(hd, i); },
+            () => { HdPaintMd(hd); HdCull(hd); Log.Info($"home down paint done {swPaint.ElapsedMilliseconds} ms"); },
+        };
+        void Step(int k)
         {
             if (_hd != hd || !hd.Open) return;
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            LgSyncTicks = 0;
-            HdPaintTabs(hd);
-            HdPaintTitles(hd);
-            HdPaintAll(hd);
+            steps[k]();
             HdCull(hd);
-            Log.Info($"home down paint {sw.ElapsedMilliseconds} ms (glass sync {LgSyncTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:0} ms)");
-        });
+            if (k + 1 < steps.Length) After(16, () => Step(k + 1));
+        }
+        _dq.TryEnqueue(DispatcherQueuePriority.Low, () => Step(0));
 
         // 读数据（盘符、Steam 注册表、通知中心等有同步的部分，12-04 量到开负一屏整段 72 ms、推上去第一帧卡一下）挪到推上去之后
         After(320, () => { if (_hd == hd && hd.Open) HdLoad(hd); });
@@ -177,7 +183,7 @@ public sealed partial class WallStage
         CurShow(hd.Cur, false, 120);
         HdHomeGlass(hd, true);
         HdSlide(hd, false);
-        After(700, () => HdDispose(hd));
+        After(700, () => HdDisposeGradually(hd));
     }
 
     /// <summary>
@@ -198,12 +204,29 @@ public sealed partial class WallStage
     /// <summary>首页上面那部分（顶栏、成就面板）的实时玻璃：滑走以后藏起来不再每帧取画面，滑回来之前再显出来。</summary>
     private void HdHomeGlass(HdState hd, bool on)
     {
+        if (HdNoCull) return;
         foreach (var (panel, g) in _glass)
         {
             if (g.Live == null || !Under(panel, hd.Page.Root) || Under(panel, hd.Root)) continue;
             try { g.Live.Root.IsVisible = on; } catch (ObjectDisposedException) { }
         }
         static bool Under(Visual v, Visual r) { for (var p = v.Parent; p != null; p = p.Parent) if (p == r) return true; return false; }
+    }
+
+    /// <summary>
+    /// 12-05：滑回去以后整块一次拆掉，合成器那一帧要放掉十几块实时玻璃的屏外图，顿 120 ms（这时首页已经停稳，看得出来）。
+    /// 这时它已经在屏幕下面（合成器不画它），玻璃一块一块隔一帧拆，最后再拆剩下的（实测先整块藏起来本身就顿 100 ms，不藏）。
+    /// </summary>
+    private void HdDisposeGradually(HdState hd)
+    {
+        var panels = _glass.Keys.Where(p => { for (var q = p.Parent; q != null; q = q.Parent) if (q == hd.Root) return true; return false; }).ToList();
+        void Next(int i)
+        {
+            if (i >= panels.Count) { HdDispose(hd); return; }
+            GlassDrop(panels[i]);
+            After(24, () => Next(i + 1));
+        }
+        Next(0);
     }
 
     private void HdDispose(HdState hd)
@@ -318,9 +341,13 @@ public sealed partial class WallStage
 
     private void HdPaintAll(HdState hd)
     {
+        long t = System.Diagnostics.Stopwatch.GetTimestamp();
         for (int i = 0; i < hd.Cc.Count; i++) HdPaintCc(hd, i);
+        HdSlow("paint cc", t); t = System.Diagnostics.Stopwatch.GetTimestamp();
         for (int i = 0; i < hd.Qv.Count; i++) HdPaintQv(hd, i);
+        HdSlow("paint qv", t); t = System.Diagnostics.Stopwatch.GetTimestamp();
         HdPaintMd(hd);
+        HdSlow("paint md", t);
     }
 
     private void HdPaintCc(HdState hd, int i)
@@ -591,15 +618,22 @@ public sealed partial class WallStage
 
     // ---------------- 数据 ----------------
 
+    /// <summary>UI 线程上一段活超过 25 ms 就记一笔（12-05 查往下滑以后按键发钝）。</summary>
+    private static void HdSlow(string what, long t0)
+    {
+        double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        if (ms > 25) Log.Info($"home down slow: {what} {ms:0} ms");
+    }
+
     private void HdLoad(HdState hd)
     {
-        long now = Environment.TickCount64;
+        long now = Environment.TickCount64, t;
         _ = Task.Run(HomeFeeds.Drives).ContinueWith(t => _dq.TryEnqueue(() => { if (t.Status == TaskStatus.RanToCompletion) _hdDrives = t.Result; if (_hd == hd) HdPaintQvKind(hd, "disk"); }));
-        if (now - _hdNewsAt > 10 * 60_000 || _hdNews.Count == 0) _ = HdLoadNews(hd);
-        if (now - _hdFriendsAt > 60_000 || _hdFriends == null) _ = HdLoadFriends(hd);
-        if (now - _hdAchAt > 60_000) _ = HdLoadAch(hd);
-        _ = HdLoadNotices(hd, ask: !_hdNoticeAsked);
-        _ = HdLoadShots(hd);
+        t = System.Diagnostics.Stopwatch.GetTimestamp(); if (now - _hdNewsAt > 10 * 60_000 || _hdNews.Count == 0) _ = HdLoadNews(hd); HdSlow("news start", t);
+        t = System.Diagnostics.Stopwatch.GetTimestamp(); if (now - _hdFriendsAt > 60_000 || _hdFriends == null) _ = HdLoadFriends(hd); HdSlow("friends start", t);
+        t = System.Diagnostics.Stopwatch.GetTimestamp(); if (now - _hdAchAt > 60_000) _ = HdLoadAch(hd); HdSlow("ach start", t);
+        t = System.Diagnostics.Stopwatch.GetTimestamp(); _ = HdLoadNotices(hd, ask: !_hdNoticeAsked); HdSlow("notices start", t);
+        t = System.Diagnostics.Stopwatch.GetTimestamp(); _ = HdLoadShots(hd); HdSlow("shots start", t);
     }
 
     private async Task HdLoadNews(HdState hd)
@@ -655,7 +689,9 @@ public sealed partial class WallStage
             int i = Array.FindIndex(HdQvItems, q => q.Kind == "notice");
             hd.Top[i] = Math.Clamp(hd.Top[i], 0, Math.Max(0, (list?.Count ?? 0) - 1));
             HdClampInner(hd);
+            long t = System.Diagnostics.Stopwatch.GetTimestamp();
             HdPaintQv(hd, i);
+            HdSlow("paint notices", t);
             if (hd.Lock) HdFocus(hd, move: true);
         }
     }
@@ -670,13 +706,17 @@ public sealed partial class WallStage
         }
         catch (Exception ex) { Log.Warn($"home down shots: {ex.Message}"); }
         _hdShotsRead = true;
+        long t = System.Diagnostics.Stopwatch.GetTimestamp();
         if (_hd == hd) { HdPaintMd(hd); HdFocus(hd, move: false); }
+        HdSlow("paint shots", t);
     }
 
     private void HdPaintQvKind(HdState hd, string kind)
     {
         int i = Array.FindIndex(HdQvItems, q => q.Kind == kind);
+        long t = System.Diagnostics.Stopwatch.GetTimestamp();
         if (i >= 0 && i < hd.Qv.Count) HdPaintQv(hd, i);
+        HdSlow("paint " + kind, t);
     }
 
     // ---------------- 焦点 ----------------
@@ -734,8 +774,11 @@ public sealed partial class WallStage
     /// 屏幕外的卡片（一排里滚到右边外面的、没滚到的那一排）先把垫的实时玻璃藏起来：每块实时玻璃每帧都要对背景取三次画面，
     /// 十几块一起取，滑动时只剩 24 帧。按滚动的目标位置判断，留一张卡宽的余量，滚过去之前就显出来。
     /// </summary>
+    internal static bool HdNoCull;   // 自测用：不藏屏幕外的玻璃
+
     private void HdCull(HdState hd)
     {
+        if (HdNoCull) return;
         void Row(List<HdCard> cards, float rowY, float sx)
         {
             foreach (var c in cards)

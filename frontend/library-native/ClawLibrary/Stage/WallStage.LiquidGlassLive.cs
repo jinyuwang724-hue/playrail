@@ -12,8 +12,10 @@
 //   · 整页字色补对比的那层白 / 黑照旧盖在上面；高光和图标文字还是面板精灵自己画。
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Effects;
 using Microsoft.Graphics.Canvas.Geometry;
+using Microsoft.Graphics.Canvas.UI.Composition;
 using Microsoft.UI.Composition;
 using Windows.UI;
 
@@ -75,17 +77,29 @@ public sealed partial class WallStage
     }
 
     private readonly Dictionary<string, CompositionEffectFactory> _lgFx = new();
-    private CompositionEffectFactory? _lgRgbFx;
+    private CompositionEffectFactory? _lgRgbFx, _lgRingFx;
+
+    /// <summary>
+    /// 12-05 往下滑卡顿：三通道原来是三套环各画进一张屏外图、再拼回 RGB（一块面板 3 张屏外图 + 3 ×（1 + 5–12）个精灵）。
+    /// 合成器的开销主要按精灵 / 中间图的个数走（实测：拆成更多更小的精灵反而更慢）。改成每圈一个精灵：它的效果同时取红 / 绿 / 蓝三个位移的画面、
+    /// 各留一个通道相加，再乘这一圈的遮罩——每个像素算出来的值和原来先分通道画、再拼起来一样，精灵数少三倍、不要屏外图。
+    /// false = 回到三套屏外图（对比用）。
+    /// </summary>
+    internal static bool LgRingFusedOn = true;
     /// <summary>同心环按位移场拟合 + 红绿蓝三套（色散）；false = 旧的单套往中心缩。</summary>
     private static bool LgRgbOn = true;
     /// <summary>自测用：0 正常，1 不模糊，2 不加层效果。</summary>
     internal static int LgDbgFx;
+    /// <summary>自测用：只画中间那张、不画环带（量环带的开销）。</summary>
+    internal static bool LgDbgNoRings;
     /// <summary>短边至少这么大才做三套色散（顶栏 112、成就面板做；74 的小圆按钮不做）。</summary>
     internal static float LgRgbMinSide = 100;
 
+    internal static bool LgTraceSync;
     private void LgSyncLive(GlassLayer g, SpriteVisual panel, ContainerVisual host, RwChrome rw)
     {
         var p = g.P;
+        if (LgTraceSync) Log.Info($"lg sync {p.W:0}x{p.H:0} at {p.X:0},{p.Y:0} new={g.Live == null}");
         float mn = MathF.Min(p.W, p.H), lensH = LgLensHeightFrac * mn / 2, amount = LgLensAmountFrac * mn;
         float m = MathF.Ceiling(amount * (1 + 0.6f * LgDispersion) + 8);
         var lv = g.Live;
@@ -117,13 +131,13 @@ public sealed partial class WallStage
         clipGeo.CornerRadius = new Vector2(p.R);
         lv.Root.Clip = G.C.CreateGeometricClip(clipGeo);
 
-        string ringKey = $"{p.W:0.#}x{p.H:0.#}r{p.R:0.#}m{m}{(LgRgbOn ? "rgb" + LgRgbMinSide : "")}{(shared ? "s" + lv.Shared!.GetHashCode() : "")}";
+        string ringKey = $"{p.W:0.#}x{p.H:0.#}r{p.R:0.#}m{m}{(LgRgbOn ? "rgb" + LgRgbMinSide : "")}{(shared ? "s" + lv.Shared!.GetHashCode() : "")}{(LgDbgNoRings ? "nr" : "")}{(LgRingNestedOn ? "n" : LgRingMaskOn ? "k" : "c")}{(LgRingFusedOn ? "f" : "")}";
         if (lv.RingKey != ringKey)
         {
             lv.RingKey = ringKey;
             foreach (var old in lv.Layer.Children.ToList()) { lv.Layer.Children.Remove(old); LgDisposeTree(old); } foreach (var x in lv.Extra) x.Dispose(); lv.Extra.Clear();
             {
-                if (LgRgbOn) try { LgRingsRgb(lv, p, m, lensH, amount, MathF.Min(p.W, p.H) >= LgRgbMinSide); }
+                if (LgRgbOn) try { LgRingsRgb(lv, p, m, lensH, amount, MathF.Min(p.W, p.H) >= LgRgbMinSide, g.Raster > 0 ? g.Raster : 1); }
                     catch (Exception ex)
                     {
                         Log.Warn($"liquid glass rgb rings: {ex.Message}");
@@ -277,10 +291,30 @@ public sealed partial class WallStage
     /// 刷子的仿射变换 = 用这一圈上下沿和中线一圈取样点，对烘图版位移图（法线 + depthEffect 方向、(1 − √(1 − x²)) 偏移、色散 ∝ x·y）最小二乘拟合出来的；
     /// 红 / 绿 / 蓝各一套（色散：红 +、蓝 − 错位），三套各在屏幕外取画面，一张精灵的效果各留一个通道相加拼回 RGB。
     /// </summary>
-    private sealed class LgRingSet { public Matrix3x2?[,] M = null!; public CompositionPath[] Path = null!; }
+    private sealed class LgRingSet
+    {
+        public Matrix3x2?[,] M = null!; public CompositionPath[] Path = null!;
+        public CompositionDrawingSurface[] Mask = null!;
+        /// <summary>每圈外沿 / 内沿离面板边的距离（设计 px）。</summary>
+        public float[] T0 = null!, TI = null!;
+    }
+
+    /// <summary>
+    /// 12-05 往下滑卡顿：环带原来用路径裁剪（CompositionGeometricClip），合成器每圈都要先画进一张中间图再按路径裁，
+    /// 一块三通道面板就是 3 × 5–12 张中间图，滑动时每帧重来（实测关掉环带：滑上去 48 → 77 帧，最长一帧 83 → 25 ms）。
+    /// 改成遮罩刷子：同一个环形按屏幕像素画成一张遮罩图（抗锯齿和路径裁剪一样），环带精灵 = 取画面刷子 × 遮罩，一次画完，不要中间图。
+    /// 形状、位移、色散都不变。false = 回到路径裁剪（对比用）。
+    /// </summary>
+    internal static bool LgRingMaskOn = true;
+    /// <summary>
+    /// 12-05 实测：环带的开销主要在「每圈一个带效果 / 裁剪的精灵」——合成器每个都要单独起一张中间图（遮罩刷子、路径裁剪都一样；
+    /// 拆成四条小矩形精灵反而更慢：数量翻四倍）。改成从外往里一圈圈叠：每圈是整块、只用圆角矩形裁剪（RectangleClip，合成器直接在着色器里裁，不要中间图）
+    /// 裁在这一圈的外沿，里面一圈盖在上面；最后中间那张盖在最上面、裁在最里一圈的内沿。每个点最后露出来的正好是它所在那一圈，和环形裁剪的结果一样。
+    /// </summary>
+    internal static bool LgRingNestedOn = false;   // 实测比遮罩慢（55 vs 60 帧），留作对比
     private readonly Dictionary<string, LgRingSet> _lgRingSets = new();
 
-    private void LgRingsRgb(GlassLive lv, (float X, float Y, float W, float H, float R, int Kind) p, float m, float lensH, float amount, bool rgb)
+    private void LgRingsRgb(GlassLive lv, (float X, float Y, float W, float H, float R, int Kind) p, float m, float lensH, float amount, bool rgb, float R)
     {
         var hs = new Vector2(p.W / 2, p.H / 2);
         float r = MathF.Min(p.R, MathF.Min(hs.X, hs.Y)), grR = LgGradRadius(p.R, hs);
@@ -306,10 +340,11 @@ public sealed partial class WallStage
             return pts.ToArray();
         }
         // 环带的裁剪形状和每圈每通道拟合出的仿射只跟面板尺寸有关：同尺寸的面板（往下滑那部分的一排排卡片）共用一份，不再每块现算
-        string ck = $"{p.W:0.##}x{p.H:0.##}r{p.R:0.##}m{m:0.##}l{lensH:0.###}a{amount:0.###}n{n}";
+        string ck = $"{p.W:0.##}x{p.H:0.##}r{p.R:0.##}m{m:0.##}l{lensH:0.###}a{amount:0.###}n{n}R{R:0.###}";
         if (!_lgRingSets.TryGetValue(ck, out var set))
         {
-            set = new LgRingSet { M = new Matrix3x2?[3, n], Path = new CompositionPath[n] };
+            int mw = Math.Max(1, (int)MathF.Ceiling(p.W * R)), mh = Math.Max(1, (int)MathF.Ceiling(p.H * R));
+            set = new LgRingSet { M = new Matrix3x2?[3, n], Path = new CompositionPath[n], Mask = new CompositionDrawingSurface[n], T0 = new float[n], TI = new float[n] };
             for (int i = 0; i < n; i++)
             {
                 // 深度按平方分布：边上偏移变化陡（√ 曲线），切得密；往里变化平缓，切得疏
@@ -335,12 +370,33 @@ public sealed partial class WallStage
                 using var inner = CanvasGeometry.CreateRoundedRectangle(G.Device, ti, ti, p.W - 2 * ti, p.H - 2 * ti, MathF.Max(0, p.R - ti), MathF.Max(0, p.R - ti));
                 var ring = outer.CombineWith(inner, Matrix3x2.Identity, CanvasGeometryCombine.Exclude);
                 set.Path[i] = new CompositionPath(ring);
+                // 同一个环形画成遮罩图（按屏幕像素，抗锯齿和路径裁剪一样）；遮罩刷子拉满精灵（精灵就是面板大小）
+                var ms = G.Surface(mw, mh);
+                using (var ds = CanvasComposition.CreateDrawingSession(ms))
+                {
+                    ds.Clear(Color.FromArgb(0, 0, 0, 0));
+                    ds.Antialiasing = CanvasAntialiasing.Antialiased;
+                    ds.Transform = Matrix3x2.CreateScale(mw / p.W, mh / p.H);
+                    ds.FillGeometry(ring, Color.FromArgb(255, 255, 255, 255));
+                }
+                set.Mask[i] = ms;
+                set.T0[i] = i == 0 ? 0 : t0; set.TI[i] = ti;
             }
             _lgRingSets[ck] = set;
         }
         // 三套环各放在一个看不见的容器里（挂在屏幕外，只拿来取画面），再由一张精灵用一个效果把三张取到的画面各留一个通道、相加拼回 RGB。
         // （LayerVisual 的最小值混合、预乘 alpha 清零相加在合成器里都不生效，12-04 设备上试过）
         // 小面板（短边 < LgRgbMinSide）色散只有一两个像素，只画一套（绿通道那套位移，直接画在玻璃层里），省掉三次屏外取画面
+        if (rgb && LgRingFusedOn && LgRingMaskOn && !LgRingNestedOn)
+        {
+            try { LgRingsFused(lv, set, n, size, m); return; }
+            catch (Exception ex)
+            {
+                Log.Warn($"liquid glass fused rings: {ex.Message}");
+                LgRingFusedOn = false;
+                foreach (var old in lv.Layer.Children.ToList()) { lv.Layer.Children.Remove(old); LgDisposeTree(old); }
+            }
+        }
         var holder = G.Container(relative: false);
         holder.Offset = new Vector3(-40000, 0, 0);
         if (rgb) lv.Layer.Children.InsertAtBottom(holder);
@@ -365,15 +421,40 @@ public sealed partial class WallStage
             var center = G.Sprite(cb, relative: false);
             center.Size = size;
             box.Children.InsertAtTop(center);
-            for (int i = 0; i < n; i++)
+            // 叠圈画法：中间那张最后盖在最上面，裁在最里一圈的内沿
+            if (LgRingNestedOn && !LgDbgNoRings) { int last = n - 1; while (last > 0 && set.M[ch, last] == null) last--; center.Clip = LgRoundClip(p, set.TI[last]); }
+            for (int i = 0; i < n && !LgDbgNoRings; i++)
             {
                 if (set.M[ch, i] is not { } M) continue;
                 var b = LgSrcBrush(lv, M);
-                var s = G.Sprite(b, relative: false);
-                s.Size = size;
-                s.Clip = G.C.CreateGeometricClip(G.C.CreatePathGeometry(set.Path[i]));   // 12-05：几何对象每块各建一个（同一个 CompositionPathGeometry 挂在多个裁剪上，合成器报「层资源同一时刻只能用一次」闪退），路径照旧共用
+                SpriteVisual s;
+                if (LgRingNestedOn)
+                {
+                    s = G.Sprite(b, relative: false);
+                    s.Size = size;
+                    if (i > 0) s.Clip = LgRoundClip(p, set.T0[i]);
+                    box.Children.InsertAtTop(s);
+                    continue;
+                }
+                if (LgRingMaskOn)
+                {
+                    var mb = G.C.CreateSurfaceBrush(set.Mask[i]);
+                    mb.Stretch = CompositionStretch.Fill;
+                    var mk = G.C.CreateMaskBrush();
+                    mk.Source = b;
+                    mk.Mask = mb;
+                    s = G.Sprite(mk, relative: false);
+                    s.Size = size;
+                }
+                else
+                {
+                    s = G.Sprite(b, relative: false);
+                    s.Size = size;
+                    s.Clip = G.C.CreateGeometricClip(G.C.CreatePathGeometry(set.Path[i]));
+                }
                 box.Children.InsertAtTop(s);
             }
+            if (LgRingNestedOn && !LgDbgNoRings) { box.Children.Remove(center); box.Children.InsertAtTop(center); }
         }
         if (!rgb) { holder.Dispose(); return; }
         if (_lgRgbFx == null)
@@ -400,6 +481,49 @@ public sealed partial class WallStage
         lv.Layer.Children.InsertAtTop(show);
     }
 
+
+    /// <summary>一圈一个精灵：红 / 绿 / 蓝三个位移的取画面刷子各留一个通道相加，再乘这一圈的环形遮罩（见 LgRingFusedOn）。</summary>
+    private void LgRingsFused(GlassLive lv, LgRingSet set, int n, Vector2 size, float m)
+    {
+        if (_lgRingFx == null)
+        {
+            static ColorMatrixEffect Keep(int c, string src) => new()
+            {
+                ColorMatrix = new Matrix5x4 { M11 = c == 0 ? 1 : 0, M22 = c == 1 ? 1 : 0, M33 = c == 2 ? 1 : 0, M44 = 1 },
+                Source = new CompositionEffectSourceParameter(src),
+            };
+            var rg = new ArithmeticCompositeEffect { Source1 = Keep(0, "r"), Source2 = Keep(1, "g"), MultiplyAmount = 0, Source1Amount = 1, Source2Amount = 1, Offset = 0, ClampOutput = true };
+            var rgbFx = new ArithmeticCompositeEffect { Source1 = rg, Source2 = Keep(2, "b"), MultiplyAmount = 0, Source1Amount = 1, Source2Amount = 1, Offset = 0, ClampOutput = true };
+            var masked = new AlphaMaskEffect { Source = rgbFx, AlphaMask = new CompositionEffectSourceParameter("mask") };
+            _lgRingFx = G.C.CreateEffectFactory(masked);
+        }
+        // 中间不偏移：三个通道是同一个变换，直接一张
+        var center = G.Sprite(LgSrcBrush(lv, Matrix3x2.CreateTranslation(-m, -m)), relative: false);
+        center.Size = size;
+        lv.Layer.Children.InsertAtTop(center);
+        string[] names = { "r", "g", "b" };
+        for (int i = 0; i < n && !LgDbgNoRings; i++)
+        {
+            if (set.M[0, i] is not { } M0 || set.M[1, i] is not { } M1 || set.M[2, i] is not { } M2) continue;
+            var eb = _lgRingFx.CreateBrush();
+            var ms = new[] { M0, M1, M2 };
+            for (int ch = 0; ch < 3; ch++) eb.SetSourceParameter(names[ch], LgSrcBrush(lv, ms[ch]));
+            var mb = G.C.CreateSurfaceBrush(set.Mask[i]);
+            mb.Stretch = CompositionStretch.Fill;
+            eb.SetSourceParameter("mask", mb);
+            var s = G.Sprite(eb, relative: false);
+            s.Size = size;
+            lv.Layer.Children.InsertAtTop(s);
+        }
+    }
+
+    /// <summary>面板往里缩 t 的圆角矩形裁剪（圆角跟着缩）。RectangleClip 是合成器直接裁的，不像路径 / 几何裁剪要先画中间图。</summary>
+    private RectangleClip LgRoundClip((float X, float Y, float W, float H, float R, int Kind) p, float t)
+    {
+        float r = MathF.Max(0, p.R - t);
+        var rv = new Vector2(r);
+        return G.C.CreateRectangleClip(t, t, MathF.Max(t, p.W - t), MathF.Max(t, p.H - t), rv, rv, rv, rv);
+    }
 
     // ---------------- 同心环（退路） ----------------
 

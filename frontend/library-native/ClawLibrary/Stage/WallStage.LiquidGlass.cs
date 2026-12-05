@@ -564,7 +564,6 @@ public sealed partial class WallStage
 
     private static CanvasRenderTarget? _lumSrc;
     private static byte[]? _lumPx;
-    private static long _lumAt;
 
     private static float LgLum(RwChrome rw, float x, float y, float w, float h, float R, out float chroma)
     {
@@ -577,11 +576,16 @@ public sealed partial class WallStage
             int pw = Math.Min((int)rw.Sharp.SizeInPixels.Width - x0, (int)(w * R));
             int ph = Math.Min((int)rw.Sharp.SizeInPixels.Height - y0, (int)(h * R));
             if (pw <= 0 || ph <= 0) return light;
-            // 整张读回一次、短时间内复用（GPU 读回每次都要等一帧：往下滑那部分十几块卡片各读两次时，开页面要多卡 100 ms）
+            // 整张读回一次、一直复用到底图换掉（底图每换一次背景就是一张新的 CanvasRenderTarget，画好以后不再改；AhBake 往里烤动图帧时清掉缓存）。
+            // 12-05：原来 250 ms 过期——往下滑那部分每按一次方向键重画焦点卡片都要重新读回整张，GPU 正忙着画玻璃，读回要等 150 ms 以上，画面就顿一下。
             int fw = (int)rw.Sharp.SizeInPixels.Width;
-            long now = Environment.TickCount64;
-            if (!ReferenceEquals(_lumSrc, rw.Sharp) || _lumPx == null || now - _lumAt > 250) { _lumPx = rw.Sharp.GetPixelBytes(); _lumSrc = rw.Sharp; }
-            _lumAt = now;
+            if (!ReferenceEquals(_lumSrc, rw.Sharp) || _lumPx == null)
+            {
+                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                _lumPx = rw.Sharp.GetPixelBytes(); _lumSrc = rw.Sharp;
+                double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                if (ms > 8) Log.Info($"liquid glass lum readback {ms:0} ms");
+            }
             var px = _lumPx;
             double sum = 0, cs = 0; int n = 0;
             for (int yy = y0; yy < y0 + ph; yy += 3)

@@ -133,7 +133,9 @@ public static class HomeFeeds
                 st = await listener.RequestAccessAsync();
             _noticeAccess = st == Windows.UI.Notifications.Management.UserNotificationListenerAccessStatus.Allowed;
             if (_noticeAccess != true) return null;
-            var raw = await listener.GetNotificationsAsync(Windows.UI.Notifications.NotificationKinds.Toast);
+            // 12-05：读出来以后逐条取应用名（AppInfo.DisplayInfo 是跨进程调用）原来接着在 UI 线程上跑，每次约 0.7 秒——
+            // 往下滑以后、以及停在下面那部分每 5 秒一次，界面卡住、按键没反应。整段挪到后台线程。
+            var raw = await listener.GetNotificationsAsync(Windows.UI.Notifications.NotificationKinds.Toast).AsTask().ConfigureAwait(false);
             var list = new List<NoticeItem>();
             foreach (var n in raw)
             {
