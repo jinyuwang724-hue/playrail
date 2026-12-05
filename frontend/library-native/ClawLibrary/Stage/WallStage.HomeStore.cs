@@ -18,7 +18,8 @@ public sealed partial class WallStage
         ("event", ""), ("soon", "愿望单即将发售"), ("sale", "愿望单在打折"), ("free", "限时免费领取"),   // 12-05 jinyu：即将发售放在横幅下面
     };
     private const float HdStW = 448, HdStStep = 484, HdStR = 24, HdStText = 96;
-    private const float HdBnW = CsW - 2 * HdEdge, HdBnH = 200, HdBnR = 36;
+    // 12-05 jinyu：大促不用玻璃面板、不居中——当一排的大标题，左对齐直接写在暗背景上；焦点框只框住字（左右各留 HdBnPad）
+    private const float HdBnW = CsW - 2 * HdEdge, HdBnH = 150, HdBnR = 24, HdBnPad = 24;
     private const float HdTitleGap = 52, HdRowGap = 60;   // 标题顶到卡片顶；上一排卡片底到下一排标题顶（和上面三排一样）
 
     private sealed class HdRow
@@ -187,11 +188,20 @@ public sealed partial class WallStage
         var now = DateTimeOffset.Now;
         bool on = now >= e.Start;
         string sub = on ? $"进行中 · {HdLeft(e.End - now, "还剩")}" : $"{e.Start.ToLocalTime():M月d日 HH:mm} 开始 · {HdLeft(e.Start - now, "还有")}";
-        HdPanel(hd, ref c.S, c.V, c.X, 0, c.W, c.H, r.R, new Vector2(0, HdRestAt(r.H)), ds =>
+        float tw, sw;
+        using (var dev = new CanvasCommandList(CanvasDevice.GetSharedDevice()))
+        using (var m = dev.CreateDrawingSession())
         {
-            HdText(ds, e.Name, 56, 40, 56, 700, HdWhite, c.W - 112);
-            HdText(ds, sub, 56, 124, 28, 500, HdDim, c.W - 112);
-        });
+            using (var l = TextKit.Layout(m, e.Name, TextKit.Ui(700), 56, 2000, CanvasHorizontalAlignment.Left)) tw = (float)l.LayoutBounds.Width;
+            using (var l = TextKit.Layout(m, sub, TextKit.Ui(500), 26, 2000, CanvasHorizontalAlignment.Left)) sw = (float)l.LayoutBounds.Width;
+        }
+        GlassDrop(c.V);
+        c.X = HdEdge - HdBnPad;
+        c.W = r.W = MathF.Min(HdBnW, MathF.Ceiling(MathF.Max(tw, sw)) + 2 * HdBnPad);
+        c.V.Offset = new Vector3(c.X, 0, 0);
+        using var ds = HdDraw(ref c.S, c.V, c.W, c.H);
+        HdText(ds, e.Name, HdBnPad, 14, 56, 700, HdWhite, c.W - 2 * HdBnPad);
+        HdText(ds, sub, HdBnPad, 92, 26, 500, HdDim, c.W - 2 * HdBnPad);
     }
 
     private static string HdLeft(TimeSpan t, string word)
