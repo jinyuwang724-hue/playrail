@@ -125,7 +125,7 @@ public sealed partial class WallStage
         }
         br.ExtendMode = CompositionGradientExtendMode.Clamp;
         var v = G.Sprite(br, relative: false);
-        v.Size = new Vector2(CsW, CsH * 2 + 400);
+        v.Size = new Vector2(CsW, CsH * 6);   // 12-05：往下接了商店几排，整页能滚到 CsH + 1700 多；渐变 Clamp，底下一直是 HdFloorDim
         var e2 = G.C.CreateExpressionAnimation("Vector3(0, c.Offset.Y, 0)");
         e2.SetReferenceParameter("c", page.Content);
         v.StartAnimation("Offset", e2);

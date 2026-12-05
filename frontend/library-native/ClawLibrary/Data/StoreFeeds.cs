@@ -53,7 +53,7 @@ public static class StoreFeeds
         var all = wish.SelectMany(x => x).ToList();
         var sale = all.Where(i => i.Discount > 0).OrderBy(i => i.End ?? DateTimeOffset.MaxValue).ThenByDescending(i => i.Discount).Take(max).ToList();
         var soon = all.Where(i => i.Discount == 0 && i.Price == null && (i.Release == null || i.Release > now))
-            .OrderBy(i => i.Release ?? DateTimeOffset.MaxValue).Take(max).ToList();
+            .OrderBy(i => i.Release ?? DateTimeOffset.MaxValue).ToList();   // 12-05 jinyu：即将发售全部列出
         var gifts = free.SelectMany(x => x).OrderBy(i => i.Start > now ? 1 : 0).ThenBy(i => i.End ?? DateTimeOffset.MaxValue).Take(max).ToList();
         return new Snapshot(sale, gifts, soon, NextEvent(now));
     }

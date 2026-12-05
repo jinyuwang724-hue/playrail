@@ -15,7 +15,7 @@ public sealed partial class WallStage
 {
     private static readonly (string Kind, string Title)[] HdRowKinds =
     {
-        ("event", ""), ("sale", "愿望单在打折"), ("free", "限时免费领取"), ("soon", "愿望单即将发售"),
+        ("event", ""), ("soon", "愿望单即将发售"), ("sale", "愿望单在打折"), ("free", "限时免费领取"),   // 12-05 jinyu：即将发售放在横幅下面
     };
     private const float HdStW = 448, HdStStep = 484, HdStR = 24, HdStText = 96;
     private const float HdBnW = CsW - 2 * HdEdge, HdBnH = 200, HdBnR = 36;
