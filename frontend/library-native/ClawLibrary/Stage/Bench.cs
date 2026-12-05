@@ -568,6 +568,7 @@ public static class Bench
                 case "rechd": await s.RecHdAsync(); break;
                 case "rec1p": await s.RecOnePageAsync(); break;
                 case "recstore": await s.RecStoreAsync(); break;
+                case "recstoreart": ClawLibrary.Data.SteamStore.TestVanity = "nextfest"; await s.RecStoreAsync(); break;
                 case "reclg": await s.RecLgAsync(); break;
                 case "reclgd": await s.RecLgDownAsync(); break;
                 case "reclgdfps": await s.RecLgDownFpsAsync(); break;

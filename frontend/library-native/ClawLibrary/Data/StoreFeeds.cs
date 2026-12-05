@@ -15,7 +15,8 @@ public sealed record StoreItem(
     DateTimeOffset? Release, string? ReleaseNote, string Url);
 
 /// <summary>商店的大促 / 活动（横幅用）。</summary>
-public sealed record StoreEvent(string Store, string Name, DateTimeOffset Start, DateTimeOffset End, string Url);
+/// Vanity：官方活动页 store.steampowered.com/sale/<Vanity>（事先知道的才填）；Image：官方 16:9 宣传图（有活动页时才有，LoadAsync 里补）。
+public sealed record StoreEvent(string Store, string Name, DateTimeOffset Start, DateTimeOffset End, string Url, string? Vanity = null, string? Image = null);
 
 /// <summary>调用方给的身份：Steam 用 64 位 ID 读公开愿望单；以后 Epic 账号也放这里。</summary>
 public sealed record StoreContext(string? SteamId);
@@ -29,6 +30,8 @@ public interface IStoreSource
     Task<List<StoreItem>> FreeAsync(StoreContext ctx);
     /// <summary>这个商店的大促日程。</summary>
     IEnumerable<StoreEvent> Events { get; }
+    /// <summary>给大促补官方宣传图和活动页（找不到原样返回）。</summary>
+    Task<StoreEvent> DecorateAsync(StoreEvent e);
 }
 
 public static class StoreFeeds
@@ -55,7 +58,10 @@ public static class StoreFeeds
         var soon = all.Where(i => i.Discount == 0 && i.Price == null && (i.Release == null || i.Release > now))
             .OrderBy(i => i.Release ?? DateTimeOffset.MaxValue).ToList();   // 12-05 jinyu：即将发售全部列出
         var gifts = free.SelectMany(x => x).OrderBy(i => i.Start > now ? 1 : 0).ThenBy(i => i.End ?? DateTimeOffset.MaxValue).Take(max).ToList();
-        return new Snapshot(sale, gifts, soon, NextEvent(now));
+        var ev = NextEvent(now);
+        if (ev != null && Sources.FirstOrDefault(s => s.Store == ev.Store) is { } src)
+            try { ev = await src.DecorateAsync(ev); } catch (Exception ex) { Log.Warn($"store event art: {ex.Message}"); }
+        return new Snapshot(sale, gifts, soon, ev);
     }
 
     /// <summary>进行中的，或者 21 天内开始的那一场。</summary>
@@ -89,7 +95,7 @@ public sealed class SteamStore : IStoreSource
     {
         new StoreEvent("Steam", "Steam 冬季特卖", new DateTimeOffset(2026, 12, 17, 18, 0, 0, TimeSpan.Zero), new DateTimeOffset(2027, 1, 4, 18, 0, 0, TimeSpan.Zero), "steam://store"),
         new StoreEvent("Steam", "Steam 春季特卖", new DateTimeOffset(2027, 3, 18, 17, 0, 0, TimeSpan.Zero), new DateTimeOffset(2027, 3, 25, 17, 0, 0, TimeSpan.Zero), "steam://store"),
-        new StoreEvent("Steam", "Steam 新品节", new DateTimeOffset(2027, 6, 14, 17, 0, 0, TimeSpan.Zero), new DateTimeOffset(2027, 6, 21, 17, 0, 0, TimeSpan.Zero), "steam://store"),
+        new StoreEvent("Steam", "Steam 新品节", new DateTimeOffset(2027, 6, 14, 17, 0, 0, TimeSpan.Zero), new DateTimeOffset(2027, 6, 21, 17, 0, 0, TimeSpan.Zero), "steam://store", "nextfest"),
         new StoreEvent("Steam", "Steam 夏季特卖", new DateTimeOffset(2027, 6, 24, 17, 0, 0, TimeSpan.Zero), new DateTimeOffset(2027, 7, 8, 17, 0, 0, TimeSpan.Zero), "steam://store"),
     };
 
@@ -146,6 +152,76 @@ public sealed class SteamStore : IStoreSource
         return list;
     }
 
+    /// <summary>自测用：强制用这个活动页的图（不比对日期）。</summary>
+    internal static string? TestVanity;
+
+    /// <summary>
+    /// 12-05 jinyu：横幅显示这场大促官方的图。Steam 每场特卖 / 节都有活动页（store.steampowered.com/sale/<vanity>），
+    /// 页里 data-partnereventstore 带官方的 16:9 宣传图（localized_capsule_image，按语言排，6 = 简体中文）。
+    /// 季节大促的活动页要到开始那天才挂出来、地址也每年不同，所以按日期找：已知地址 → 首页「聚光灯」→ 商店首页里的 /sale/ 链接，
+    /// 哪一页的开始时间和这场差不到 3 天就是它。没找到就还是只有字。
+    /// </summary>
+    public async Task<StoreEvent> DecorateAsync(StoreEvent e)
+    {
+        var cands = new List<string>();
+        void Add(string? v) { if (!string.IsNullOrEmpty(v) && !cands.Contains(v, StringComparer.OrdinalIgnoreCase)) cands.Add(v); }
+        Add(TestVanity);
+        Add(e.Vanity);
+        if (TestVanity == null && e.Start - DateTimeOffset.UtcNow < TimeSpan.FromDays(1))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(await StoreFeeds.Http.GetStringAsync("https://store.steampowered.com/api/featuredcategories?cc=CN&l=schinese"));
+                foreach (var p in doc.RootElement.EnumerateObject())
+                    if (p.Value.ValueKind == JsonValueKind.Object && p.Value.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array)
+                        foreach (var it in items.EnumerateArray()) Add(SaleVanity(StoreFeeds.Str(it, "url")));
+            }
+            catch (Exception ex) { Log.Warn($"store event spotlights: {ex.Message}"); }
+            try
+            {
+                var home = await StoreFeeds.Http.GetStringAsync("https://store.steampowered.com/?cc=CN&l=schinese");
+                foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(home, @"store.steampowered.com/sale/([A-Za-z0-9_-]+)")) Add(m.Groups[1].Value);
+            }
+            catch (Exception ex) { Log.Warn($"store event home: {ex.Message}"); }
+        }
+        foreach (var v in cands.Take(12))
+        {
+            try
+            {
+                var page = await StoreFeeds.Http.GetStringAsync($"https://store.steampowered.com/sale/{v}?l=schinese");
+                var m = System.Text.RegularExpressions.Regex.Match(page, "data-partnereventstore=\"([^\"]+)\"");
+                if (!m.Success) continue;
+                using var doc = JsonDocument.Parse(System.Net.WebUtility.HtmlDecode(m.Groups[1].Value));
+                if (doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() == 0) continue;
+                var ev = doc.RootElement[0];
+                long start = StoreFeeds.Num(ev, "rtime32_start_time");
+                if (v != TestVanity && Math.Abs(start - e.Start.ToUnixTimeSeconds()) > 3 * 86400) continue;
+                string clan = ev.TryGetProperty("announcement_body", out var ab) ? StoreFeeds.Num(ab, "clanid").ToString() : "";
+                using var jd = JsonDocument.Parse(StoreFeeds.Str(ev, "jsondata") ?? "{}");
+                string? cap = null;
+                if (jd.RootElement.TryGetProperty("localized_capsule_image", out var caps) && caps.ValueKind == JsonValueKind.Array)
+                {
+                    string? At(int i) => i < caps.GetArrayLength() && caps[i].ValueKind == JsonValueKind.String ? caps[i].GetString() : null;
+                    cap = At(6) ?? At(0);
+                }
+                if (cap == null || clan is "" or "0") continue;
+                Log.Info($"store event art: {e.Name} ← sale/{v}");
+                return e with { Image = $"https://clan.akamai.steamstatic.com/images/{clan}/{cap}", Url = $"steam://openurl/https://store.steampowered.com/sale/{v}" };
+            }
+            catch (Exception ex) { Log.Warn($"store event sale/{v}: {ex.Message}"); }
+        }
+        return e;
+    }
+
+    private static string? SaleVanity(string? url)
+    {
+        if (url == null) return null;
+        int i = url.IndexOf("/sale/", StringComparison.OrdinalIgnoreCase);
+        if (i < 0) return null;
+        var v = url[(i + 6)..].Split('/', '?', '#')[0];
+        return v.Length > 0 ? v : null;
+    }
+
     /// <summary>Steam 偶尔的「限时免费领取」：首页特惠里 100 % 折扣的。</summary>
     public async Task<List<StoreItem>> FreeAsync(StoreContext ctx)
     {
@@ -168,6 +244,7 @@ public sealed class EpicStore : IStoreSource
 {
     public string Store => "Epic";
     public IEnumerable<StoreEvent> Events { get; } = Array.Empty<StoreEvent>();
+    public Task<StoreEvent> DecorateAsync(StoreEvent e) => Task.FromResult(e);
 
     public Task<List<StoreItem>> WishlistAsync(StoreContext ctx) => Task.FromResult(new List<StoreItem>());
 

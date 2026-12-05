@@ -119,6 +119,14 @@ public sealed partial class WallStage
         foreach (var r in hd.Rows)
         {
             r.Event = r.Kind == "event" ? snap.Event : null;
+            if (r.Kind == "event")
+            {
+                // 有官方宣传图：一张 16:9 的卡（和下面几排卡同宽），字写在卡右边；没有图：只有字
+                bool art = r.Event?.Image != null;
+                r.H = art ? MathF.Round(HdStW * 9 / 16) : HdBnH;
+                r.R = art ? HdStR : HdBnR;
+                foreach (var c0 in r.Cards) c0.H = r.H;
+            }
             r.Items = r.Kind switch { "sale" => snap.Sale, "free" => snap.Free, "soon" => snap.Soon, _ => new() };
             int n = r.Kind == "event" ? (r.Event != null ? 1 : 0) : r.Items.Count;
             r.Shown = n > 0;
@@ -153,7 +161,7 @@ public sealed partial class WallStage
     /// <summary>onlyWaiting：只重画上次图还没到的卡（图到了以后的重画）。</summary>
     private void HdPaintRow(HdState hd, HdRow r, bool onlyWaiting = false)
     {
-        if (!onlyWaiting)
+        if (!onlyWaiting && r.Kind != "event")
         {
             using var ds = HdDraw(ref r.TitleS, r.TitleV, CsW, 56);
             HdText(ds, r.Title, HdEdge, 0, 32, 600, HdWhite);
@@ -188,6 +196,8 @@ public sealed partial class WallStage
         var now = DateTimeOffset.Now;
         bool on = now >= e.Start;
         string sub = on ? $"进行中 · {HdLeft(e.End - now, "还剩")}" : $"{e.Start.ToLocalTime():M月d日 HH:mm} 开始 · {HdLeft(e.Start - now, "还有")}";
+        if (e.Image != null) { HdPaintEventArt(hd, r, c, e, sub); return; }
+        using (var t = HdDraw(ref r.TitleS, r.TitleV, 8, 8)) { }
         float tw, sw;
         using (var dev = new CanvasCommandList(CanvasDevice.GetSharedDevice()))
         using (var m = dev.CreateDrawingSession())
@@ -202,6 +212,29 @@ public sealed partial class WallStage
         using var ds = HdDraw(ref c.S, c.V, c.W, c.H);
         HdText(ds, e.Name, HdBnPad, 14, 56, 700, HdWhite, c.W - 2 * HdBnPad);
         HdText(ds, sub, HdBnPad, 92, 26, 500, HdDim, c.W - 2 * HdBnPad);
+    }
+
+    /// <summary>有官方图：卡里只有图（和下面几排一样的玻璃边、圆角），名字和时间写在卡右边的暗背景上，和卡竖直居中。</summary>
+    private void HdPaintEventArt(HdState hd, HdRow r, HdCard c, StoreEvent e, string sub)
+    {
+        var img = HdImage(e.Image!);
+        c.Wait = img == null;
+        c.X = HdEdge;
+        c.W = r.W = HdStW;
+        c.V.Offset = new Vector3(c.X, 0, 0);
+        HdPanel(hd, ref c.S, c.V, c.X, 0, c.W, c.H, r.R, new Vector2(0, HdRestAt(r.H)), ds =>
+        {
+            using var clip = CanvasGeometry.CreateRoundedRectangle(ds, 0, 0, c.W, c.H, r.R, r.R);
+            using (ds.CreateLayer(1, clip))
+            {
+                ds.FillRectangle(0, 0, c.W, c.H, Color.FromArgb(40, 255, 255, 255));
+                if (img != null) HdDrawFit(ds, img, 0, 0, c.W, c.H);
+            }
+        });
+        using var t = HdDraw(ref r.TitleS, r.TitleV, CsW, c.H);
+        float tx = HdEdge + c.W + 44, ty = c.H / 2 - 56;
+        HdText(t, e.Name, tx, ty, 56, 700, HdWhite, CsW - tx - HdEdge);
+        HdText(t, sub, tx, ty + 78, 26, 500, HdDim, CsW - tx - HdEdge);
     }
 
     private static string HdLeft(TimeSpan t, string word)
