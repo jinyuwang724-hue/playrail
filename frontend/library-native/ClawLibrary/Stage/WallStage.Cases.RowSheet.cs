@@ -645,7 +645,8 @@ public sealed partial class WallStage
     private void RsPaintPills(CanvasDrawingSession ds, bool play = false, bool noY = false)
     {
         var dev = ds.Device;
-        ds.FillRoundedRectangle(134, 104, 134, 74, 37, 37, Ck(Color.FromArgb(255, 0xE2, 0xE3, 0xE7)));
+        if (RwGlass) GfPill(ds, 134, 104, 134, 74, 37);   // 12-05：玻璃家族按钮（WallStage.GlassFamily.cs）
+        else ds.FillRoundedRectangle(134, 104, 134, 74, 37, 37, Ck(Color.FromArgb(255, 0xE2, 0xE3, 0xE7)));
         ds.FillCircle(170, 141, 21, Ck(Color.FromArgb(255, 0x9A, 0x9C, 0xA3)));
         using (var f = new CanvasTextFormat { FontFamily = RwPoppinsB, FontSize = 22, FontWeight = new Windows.UI.Text.FontWeight(700), HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center })
             ds.DrawText("B", new Windows.Foundation.Rect(149, 120, 42, 42), Color.FromArgb(255, 0xF2, 0xF2, 0xF4), f);
@@ -657,6 +658,9 @@ public sealed partial class WallStage
             ds.DrawGeometry(arrow, RmInk, 7, RwRoundStroke);
         }
         if (noY) return;
+        if (RwGlass) GfPill(ds, 1652, 104, 134, 74, 37, CpPillStart, CpPillEnd);   // 带主题色的玻璃
+        else
+        {
         using (var cl = new CanvasCommandList(dev))
         {
             using (var s = cl.CreateDrawingSession()) { s.Transform = ds.Transform; s.FillRoundedRectangle(1656, 112, 126, 70, 35, 35, CpPillEnd); }
@@ -666,6 +670,7 @@ public sealed partial class WallStage
         }
         using (var br = new CanvasLinearGradientBrush(dev, CpPillStart, CpPillEnd) { StartPoint = new Vector2(1652, 104), EndPoint = new Vector2(1786, 178) })
             ds.FillRoundedRectangle(1652, 104, 134, 74, 37, 37, br);
+        }
         ds.FillCircle(1689, 141, 21, CpPillBadge);
         using (var f = new CanvasTextFormat { FontFamily = RwPoppinsB, FontSize = 22, FontWeight = new Windows.UI.Text.FontWeight(700), HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center })
             ds.DrawText("Y", new Windows.Foundation.Rect(1668, 120, 42, 42), CpPillInk, f);

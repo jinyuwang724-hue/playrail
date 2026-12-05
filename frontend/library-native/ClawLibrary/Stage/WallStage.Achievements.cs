@@ -156,7 +156,8 @@ public sealed partial class WallStage
             bool sel = i == a.Filter;
             if (sel)
             {
-                if (CocoonPalette.Dark) DkRaised(ds, AcLeftX, y, AcLeftW, AcFilterH, AcFilterH / 2);
+                if (RwGlass) GfPill(ds, AcLeftX, y, AcLeftW, AcFilterH, AcFilterH / 2);   // 12-05：玻璃家族按钮
+                else if (CocoonPalette.Dark) DkRaised(ds, AcLeftX, y, AcLeftW, AcFilterH, AcFilterH / 2);
                 else
                 {
                     RsSoftShadow(ds, AcLeftX, y + 5, AcLeftW, AcFilterH, AcFilterH / 2, 9, 0.16f);
