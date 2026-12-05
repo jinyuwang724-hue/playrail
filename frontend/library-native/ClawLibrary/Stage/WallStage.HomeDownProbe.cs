@@ -454,6 +454,51 @@ public sealed partial class WallStage
         Log.Info("rec1p done");
     }
 
+    /// <summary>商店几排（--state=recstore）：↓ 一路到底，每排截一张；打折那排往右两张；滚动帧率。</summary>
+    internal async Task RecStoreAsync()
+    {
+        await Task.Delay(3500);
+        string dir = Path.Combine(App.CacheDir, "rec");
+        async Task Still(string name)
+        {
+            await Task.Delay(900);
+            Log.Info($"recstore {name}: zone {_hd?.Zone} idx {(_hd is { } h ? h.Idx[Math.Min(h.Zone, h.Idx.Length - 1)] : -1)} scroll {_hd?.ScrollY:0} end {_hd?.End:0}");
+            var r = new FrameRecorder { Full = true };
+            if (!r.Start(HostWindow)) return;
+            await Task.Delay(250);
+            await r.StopAndSaveAsync(Path.Combine(dir, "st-" + name), System.Diagnostics.Stopwatch.GetTimestamp());
+        }
+        try
+        {
+            for (int k = 0; k < 4 && _cs?.Page is { Tab: not 0 }; k++) { CsSwitchTab(-1); await Task.Delay(1500); }
+            if (_cs?.Page is not { Style: HomeStyle.Row, Tab: 0 }) { Log.Info("recstore: not row home"); return; }
+            Move(Direction.Down); await Task.Delay(8000);   // 商店数据第一次读
+            if (_hd is { } hd0) Log.Info($"recstore rows: {string.Join(", ", hd0.Rows.Select(r => $"{r.Kind}={(r.Shown ? r.Cards.Count : 0)}@{r.Y:0}"))} end {hd0.End:0}");
+            Move(Direction.Down); await Task.Delay(400); Move(Direction.Down); await Task.Delay(400);
+            await Still("md");
+            for (int i = 0; i < 4; i++) { Move(Direction.Down); await Still("row" + i); }
+            Move(Direction.Up); Move(Direction.Up); await Task.Delay(700);
+            Move(Direction.Right); await Task.Delay(300); Move(Direction.Right); await Still("right2");
+            Move(Direction.Down); await Task.Delay(300); Move(Direction.Down);
+            await Still("bump");
+            var fr = new FrameRecorder { CountOnly = true };
+            if (fr.Start(HostWindow))
+            {
+                long q0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                for (int i = 0; i < 6; i++) { Move(Direction.Up); await Task.Delay(500); }
+                long q1 = System.Diagnostics.Stopwatch.GetTimestamp();
+                for (int i = 0; i < 6; i++) { Move(Direction.Down); await Task.Delay(500); }
+                long q2 = System.Diagnostics.Stopwatch.GetTimestamp();
+                fr.StopCount();
+                var a = fr.Slice(q0, q1); var b = fr.Slice(q1, q2);
+                Log.Info($"recstore fps up {a.Fps:0} {a.Gaps} | down {b.Fps:0} {b.Gaps}");
+            }
+            Back(); await Task.Delay(900);
+        }
+        catch (Exception ex) { Log.Error("recstore", ex); }
+        Log.Info("recstore done");
+    }
+
     internal async Task RecHdAsync()
     {
         await Task.Delay(3000);

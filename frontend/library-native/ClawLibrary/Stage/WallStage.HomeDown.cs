@@ -54,6 +54,7 @@ public sealed partial class WallStage
         public required SpriteVisual V;
         public CompositionDrawingSurface? S;
         public float X, W, H;
+        public bool Wait;   // 图还没下好（下好了只重画这些）
     }
 
     private sealed class HdState
@@ -68,7 +69,11 @@ public sealed partial class WallStage
         public CurSet Cur = null!;
         public readonly List<HdCard> Cc = new(), Qv = new(), Md = new();
         public int Zone = 1;                    // 1 控制中心、2 速览、3 媒体
-        public readonly int[] Idx = new int[4];
+        public readonly int[] Idx = new int[4 + HdRowKinds.Length];
+        /// <summary>媒体那排下面接的几排（商店，WallStage.HomeStore.cs），zone 4 起。</summary>
+        public readonly List<HdRow> Rows = new();
+        /// <summary>整页滚到底时的 ScrollY（下面几排有没有内容会变）。</summary>
+        public float End = HdScrollEnd;
         public bool Lock;                       // 速览卡片里（二次确认）
         public int Inner;                        // 卡片里第几项
         public readonly int[] Top = new int[5]; // 每张速览卡片列表的第一行
@@ -138,6 +143,7 @@ public sealed partial class WallStage
         // 12-05 jinyu：从首页按住 ↓ 一路到底，焦点框没贴到相册上——媒体那排的卡片要等分几轮画到第三轮才建，
         // 按得快时换到这一排时它还是空的，换排那一步出错，框留在上一排。和上面两排一样，打开时先把第一张建出来（画还是按原来的顺序）。
         hd.Md.Add(HdNewCard(hd.RowMd, HdEdge, HdMdW, HdMdH));
+        HdRowsBuild(hd);
         hd.Zone = 1; hd.Idx[1] = 0;
         // 唯一焦点（12-05 jinyu）：焦点到下面这部分时，首页的游戏卡不再放大、不压暗别的卡，焦点框和卡下面的光台都收起来
         RwCardFocusChanged(p);
@@ -233,7 +239,7 @@ public sealed partial class WallStage
     /// <summary>整张页面滚到 y（ScrollY），返回动画时长（ms）。</summary>
     private double HdScroll(HdState hd, float y, bool animate, bool cull = true, double? msOverride = null)
     {
-        y = Math.Clamp(y, -CsH, HdScrollEnd);
+        y = Math.Clamp(y, -CsH, hd.End);
         float from = hd.ScrollY;
         hd.ScrollY = y;
         int gen = ++hd.ScrollGen;
@@ -319,7 +325,8 @@ public sealed partial class WallStage
         GlassDropUnder(hd.Root);
         foreach (var v in new Visual[] { hd.Root })
             try { (v.Parent as ContainerVisual)?.Children.Remove(v); } catch (ObjectDisposedException) { }
-        foreach (var c in hd.Cc.Concat(hd.Qv).Concat(hd.Md)) c.S?.Dispose();
+        foreach (var c in hd.Cc.Concat(hd.Qv).Concat(hd.Md).Concat(hd.Rows.SelectMany(r => r.Cards))) c.S?.Dispose();
+        foreach (var r in hd.Rows) r.TitleS?.Dispose();
         hd.TitlesSurf?.Dispose();
         try { hd.Root.Dispose(); } catch (ObjectDisposedException) { }
     }
@@ -420,7 +427,9 @@ public sealed partial class WallStage
         for (int i = 0; i < hd.Qv.Count; i++) HdPaintQv(hd, i);
         HdSlow("paint qv", t); t = System.Diagnostics.Stopwatch.GetTimestamp();
         HdPaintMd(hd);
-        HdSlow("paint md", t);
+        HdSlow("paint md", t); t = System.Diagnostics.Stopwatch.GetTimestamp();
+        foreach (var r in hd.Rows) if (r.Shown) HdPaintRow(hd, r, onlyWaiting: true);
+        HdSlow("paint store", t);
     }
 
     private void HdPaintCc(HdState hd, int i)
@@ -707,6 +716,7 @@ public sealed partial class WallStage
         t = System.Diagnostics.Stopwatch.GetTimestamp(); if (now - _hdAchAt > 60_000) _ = HdLoadAch(hd); HdSlow("ach start", t);
         t = System.Diagnostics.Stopwatch.GetTimestamp(); _ = HdLoadNotices(hd, ask: !_hdNoticeAsked); HdSlow("notices start", t);
         t = System.Diagnostics.Stopwatch.GetTimestamp(); _ = HdLoadShots(hd); HdSlow("shots start", t);
+        _ = HdLoadStore(hd);
     }
 
     private async Task HdLoadNews(HdState hd)
@@ -811,7 +821,13 @@ public sealed partial class WallStage
                 }
                 return (x, y, c.W, c.H, HdQvR);
             }
-            default: { var c = hd.Md[Math.Min(hd.Idx[3], hd.Md.Count - 1)]; return (c.X - hd.XMd, HdMdY, c.W, c.H, HdMdR); }
+            case 3: { var c = hd.Md[Math.Min(hd.Idx[3], hd.Md.Count - 1)]; return (c.X - hd.XMd, HdMdY, c.W, c.H, HdMdR); }
+            default:
+            {
+                var row = HdRowOf(hd, hd.Zone)!;
+                var c = row.Cards[Math.Clamp(hd.Idx[hd.Zone], 0, row.Cards.Count - 1)];
+                return (c.X - row.X, row.Y, c.W, c.H, row.R);
+            }
         }
     }
 
@@ -829,17 +845,23 @@ public sealed partial class WallStage
         float endCc = Math.Max(0, HdEdge + HdCcItems.Length * HdCcStep - (HdCcStep - HdCcW) + HdEdge - CsW);
         float endQv = Math.Max(0, HdEdge + HdQvItems.Length * HdQvStep - (HdQvStep - HdQvW) + HdEdge - CsW);
         float endMd = Math.Max(0, HdEdge + hd.Md.Count * HdMdStep - (HdMdStep - HdMdW) + HdEdge - CsW);
+        void To(Visual v, Vector3 at) { if (move && !Reduced) v.StartAnimation("Offset", RwSpring(at, 600)); else { v.StopAnimation("Offset"); v.Offset = at; } }
         if (hd.Zone == 1) hd.XCc = HdKeep(hd.XCc, hd.Cc[hd.Idx[1]].X, HdCcW, endCc);
         if (hd.Zone == 2) hd.XQv = HdKeep(hd.XQv, hd.Qv[hd.Idx[2]].X, HdQvW, endQv);
         if (hd.Zone == 3) { hd.Idx[3] = Math.Clamp(hd.Idx[3], 0, hd.Md.Count - 1); hd.XMd = HdKeep(hd.XMd, hd.Md[hd.Idx[3]].X, HdMdW, endMd); }
-        void To(Visual v, Vector3 at) { if (move && !Reduced) v.StartAnimation("Offset", RwSpring(at, 600)); else { v.StopAnimation("Offset"); v.Offset = at; } }
+        if (HdRowOf(hd, hd.Zone) is { } fr)
+        {
+            int k = hd.Idx[hd.Zone] = Math.Clamp(hd.Idx[hd.Zone], 0, fr.Cards.Count - 1);
+            fr.X = HdKeep(fr.X, fr.Cards[k].X, fr.W, HdRowEnd(fr));
+            To(fr.Box, new Vector3(-fr.X, fr.Y, 0));
+        }
         To(hd.RowCc, new Vector3(-hd.XCc, HdCcY, 0));
         To(hd.RowQv, new Vector3(-hd.XQv, HdQvY, 0));
         To(hd.RowMd, new Vector3(-hd.XMd, HdMdY, 0));
         var r = HdRect(hd);
         CurToCocoon(hd.Cur, r.X, r.Y, r.W, r.H, r.R, move && !Reduced);
         // 纵向：只滚到刚好把焦点那一排（连同标题）整个露出来，已经在屏幕里就不动（12-05 jinyu：无极滑动，不再按排 / 按屏吸附）
-        var (top, bottom) = HdZoneSpan(hd.Zone);
+        var (top, bottom) = HdZoneSpan(hd, hd.Zone);
         float y = hd.ScrollY;
         if (bottom - y > CsH - HdBottomGap) y = bottom - (CsH - HdBottomGap);
         if (top - y < HdTopGap) y = top - HdTopGap;
@@ -847,11 +869,12 @@ public sealed partial class WallStage
     }
 
     /// <summary>一排在这部分里的纵向范围：标题顶到卡片底。</summary>
-    private static (float Top, float Bottom) HdZoneSpan(int zone) => zone switch
+    private static (float Top, float Bottom) HdZoneSpan(HdState hd, int zone) => zone switch
     {
         1 => (HdT1, HdCcY + HdCcH),
         2 => (HdT2, HdQvY + HdQvW),
-        _ => (HdT3, HdMdY + HdMdH),
+        3 => (HdT3, HdMdY + HdMdH),
+        _ => HdRowOf(hd, zone) is { } r ? (r.TitleY, r.Y + r.H) : (HdT3, HdMdY + HdMdH),
     };
 
     /// <summary>
@@ -877,6 +900,7 @@ public sealed partial class WallStage
         Row(hd.Cc, HdCcY, hd.XCc);
         Row(hd.Qv, HdQvY, hd.XQv);
         Row(hd.Md, HdMdY, hd.XMd);
+        foreach (var r in hd.Rows) if (r.Shown) Row(r.Cards, r.Y, r.X);
     }
 
     private void HdClampInner(HdState hd)
@@ -913,11 +937,9 @@ public sealed partial class WallStage
         }
         switch (hd.Zone)
         {
-            case 1:
-            case 2:
-            case 3:
+            default:
             {
-                int z = hd.Zone, n = z == 1 ? hd.Cc.Count : z == 2 ? hd.Qv.Count : Math.Max(1, hd.Shots.Count);
+                int z = hd.Zone, n = z == 1 ? hd.Cc.Count : z == 2 ? hd.Qv.Count : z == 3 ? Math.Max(1, hd.Shots.Count) : HdRowOf(hd, z)?.Cards.Count ?? 1;
                 if (dir is Direction.Left or Direction.Right)
                 {
                     int j = hd.Idx[z] + (dir == Direction.Right ? 1 : -1);
@@ -926,8 +948,10 @@ public sealed partial class WallStage
                     break;
                 }
                 if (dir == Direction.Up && z == 1) { Cue(Sfx.Back); HdClose(); return; }   // 控制中心再往上 = 回首页的游戏卡
-                if (dir == Direction.Down && z == 3) { Cue(Sfx.Bump); return; }
-                int to = dir == Direction.Up ? z - 1 : z + 1;
+                var zones = HdZones(hd);
+                int at = zones.IndexOf(z) + (dir == Direction.Up ? -1 : 1);
+                if (at < 0 || at >= zones.Count) { Cue(Sfx.Bump); return; }
+                int to = zones[at];
                 var from = HdRect(hd);
                 hd.Zone = to;
                 hd.Idx[to] = HdNearest(hd, to, from.X + from.W / 2);
@@ -941,7 +965,7 @@ public sealed partial class WallStage
     /// <summary>换排时按屏幕上的横向位置挑最近的一张（按那一排现在的滚动位置算）。</summary>
     private int HdNearest(HdState hd, int zone, float cx)
     {
-        var (list, scroll) = zone switch { 1 => (hd.Cc, hd.XCc), 2 => (hd.Qv, hd.XQv), _ => (hd.Md, hd.XMd) };
+        var (list, scroll) = zone switch { 1 => (hd.Cc, hd.XCc), 2 => (hd.Qv, hd.XQv), 3 => (hd.Md, hd.XMd), _ => (HdRowOf(hd, zone)!.Cards, HdRowOf(hd, zone)!.X) };
         int n = zone == 3 ? Math.Min(list.Count, Math.Max(1, hd.Shots.Count)) : list.Count;
         int best = 0; float bd = float.MaxValue;
         for (int i = 0; i < n; i++) { float d = Math.Abs(list[i].X - scroll + list[i].W / 2 - cx); if (d < bd) { bd = d; best = i; } }
@@ -979,6 +1003,7 @@ public sealed partial class WallStage
                 HdGo("shot");
                 return;
             }
+            default: HdOpenStore(hd, hd.Zone, hd.Idx[hd.Zone]); return;
         }
     }
 
@@ -1096,7 +1121,8 @@ public sealed partial class WallStage
         hd.ScrollGen++;   // 正在滚（惯性 / 手柄）的那一段：从现在的目标接着拖
         _hdVy = 0; _hdLastY = y; _hdLastT = pt.Timestamp;
         int row = y + hd.ScrollY >= HdMdY && y + hd.ScrollY <= HdMdY + HdMdH ? 3 : y + hd.ScrollY >= HdQvY && y + hd.ScrollY <= HdQvY + HdQvW ? 2 : y + hd.ScrollY >= HdCcY && y + hd.ScrollY <= HdCcY + HdCcH ? 1 : 0;
-        float s0 = row == 1 ? hd.XCc : row == 2 ? hd.XQv : row == 3 ? hd.XMd : 0;
+        if (row == 0) foreach (var r in hd.Rows) if (r.Shown && y + hd.ScrollY >= r.Y && y + hd.ScrollY <= r.Y + r.H) row = r.Zone;
+        float s0 = row == 1 ? hd.XCc : row == 2 ? hd.XQv : row == 3 ? hd.XMd : HdRowOf(hd, row)?.X ?? 0;
         _hdTouch = (pt.PointerId, x, y, hd.ScrollY, 0, row, s0);
         _rootEl.CapturePointer(e.Pointer);
         e.Handled = true;
@@ -1135,18 +1161,19 @@ public sealed partial class WallStage
         _hdTouch = t with { Axis = axis };
         if (axis == 1 && t.Row >= 1)
         {
-            float end = t.Row switch
+            var sr = HdRowOf(hd, t.Row);
+            float end = sr != null ? HdRowEnd(sr) : t.Row switch
             {
                 1 => Math.Max(0, HdEdge + HdCcItems.Length * HdCcStep - (HdCcStep - HdCcW) + HdEdge - CsW),
                 2 => Math.Max(0, HdEdge + HdQvItems.Length * HdQvStep - (HdQvStep - HdQvW) + HdEdge - CsW),
                 _ => Math.Max(0, HdEdge + hd.Md.Count * HdMdStep - (HdMdStep - HdMdW) + HdEdge - CsW),
             };
             float v = Math.Clamp(t.X0Scroll - (float)dx, -60, end + 60);
-            var row = t.Row == 1 ? hd.RowCc : t.Row == 2 ? hd.RowQv : hd.RowMd;
-            float ry = t.Row == 1 ? HdCcY : t.Row == 2 ? HdQvY : HdMdY;
+            var row = sr?.Box ?? (t.Row == 1 ? hd.RowCc : t.Row == 2 ? hd.RowQv : hd.RowMd);
+            float ry = sr?.Y ?? (t.Row == 1 ? HdCcY : t.Row == 2 ? HdQvY : HdMdY);
             row.StopAnimation("Offset");
             row.Offset = new Vector3(-v, ry, 0);
-            if (t.Row == 1) hd.XCc = v; else if (t.Row == 2) hd.XQv = v; else hd.XMd = v;
+            if (sr != null) sr.X = v; else if (t.Row == 1) hd.XCc = v; else if (t.Row == 2) hd.XQv = v; else hd.XMd = v;
         }
         else if (axis == 2)
         {
@@ -1182,7 +1209,7 @@ public sealed partial class WallStage
             // 无极滑动（12-05 jinyu）：松手停在哪就是哪，不吸附到某一排；快速一甩带惯性（速度 × 0.3 s，按减速曲线停下）
             double vy = (pt.Timestamp - _hdLastT) / 1000.0 > 90 ? 0 : _hdVy;   // 停住一会儿再松手：没有惯性
             vy = Math.Clamp(vy, -5000, 5000);
-            float end = Math.Clamp(hd.ScrollY - (float)(vy * 0.3), -CsH, HdScrollEnd);
+            float end = Math.Clamp(hd.ScrollY - (float)(vy * 0.3), -CsH, hd.End);
             Log.Info($"home down drag end: at {hd.ScrollY:0} v {vy:0} → {end:0}");
             // 下面这部分几乎没露出来（控制中心那排还在屏幕下沿外）：回到首页，焦点回游戏卡
             if (end < HdCcY - CsH + 60) { WithCue(Sfx.Back, () => HdClose()); return true; }
@@ -1199,6 +1226,7 @@ public sealed partial class WallStage
             hd.RowCc.StartAnimation("Offset", RwSpring(new Vector3(-hd.XCc, HdCcY, 0), 300));
             hd.RowQv.StartAnimation("Offset", RwSpring(new Vector3(-hd.XQv, HdQvY, 0), 300));
             hd.RowMd.StartAnimation("Offset", RwSpring(new Vector3(-hd.XMd, HdMdY, 0), 300));
+            foreach (var r in hd.Rows) { r.X = Math.Clamp(r.X, 0, HdRowEnd(r)); r.Box.StartAnimation("Offset", RwSpring(new Vector3(-r.X, r.Y, 0), 300)); }
             return true;
         }
         // 点按
@@ -1209,7 +1237,7 @@ public sealed partial class WallStage
     /// <summary>手指拖动：滚动值直接跟手（停掉正在走的动画）。</summary>
     private void HdDragTo(HdState hd, float y)
     {
-        y = Math.Clamp(y, -CsH, HdScrollEnd);
+        y = Math.Clamp(y, -CsH, hd.End);
         float from = hd.ScrollY;
         hd.ScrollY = y;
         try { hd.Sc.StopAnimation("y"); hd.Sc.InsertScalar("y", y); } catch (ObjectDisposedException) { }
@@ -1224,6 +1252,8 @@ public sealed partial class WallStage
         int Hit(List<HdCard> list, float scroll) { for (int i = 0; i < list.Count; i++) if (x >= list[i].X - scroll && x <= list[i].X - scroll + list[i].W) return i; return -1; }
         if (cy >= HdCcY && cy <= HdCcY + HdCcH && Hit(hd.Cc, hd.XCc) is >= 0 and var a) { hd.Lock = false; hd.Zone = 1; hd.Idx[1] = a; HdFocus(hd, true); HdActivate(); return; }
         if (cy >= HdMdY && cy <= HdMdY + HdMdH && Hit(hd.Md, hd.XMd) is >= 0 and var m) { hd.Lock = false; hd.Zone = 3; hd.Idx[3] = m; HdFocus(hd, true); HdActivate(); return; }
+        foreach (var r in hd.Rows)
+            if (r.Shown && cy >= r.Y && cy <= r.Y + r.H && Hit(r.Cards, r.X) is >= 0 and var sk) { HdUnlock(hd); hd.Zone = r.Zone; hd.Idx[r.Zone] = sk; HdFocus(hd, true); HdActivate(); return; }
         if (cy >= HdQvY && cy <= HdQvY + HdQvW && Hit(hd.Qv, hd.XQv) is >= 0 and var q)
         {
             // 触屏直接点卡片里的那一项 = 跳转；点卡片空白处 = 选中卡片
