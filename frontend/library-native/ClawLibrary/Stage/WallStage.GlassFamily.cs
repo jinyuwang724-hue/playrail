@@ -3,11 +3,12 @@
 // 通透一点的底（上浅下深一点）、上亮下淡的细高光边、顶上一抹反光、轻投影。带颜色的（保存）是同样的高光叠在主题色上。
 // 只在「面板：液态玻璃」时用；选磨砂时还是原来的样子。
 using System.Numerics;
+using ClawLibrary.Data;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Brushes;
 using Microsoft.Graphics.Canvas.Geometry;
-using Microsoft.Graphics.Canvas.Effects;
 using Microsoft.UI.Composition;
+using Microsoft.UI.Xaml.Media;
 using Windows.UI;
 
 namespace ClawLibrary.Stage;
@@ -47,38 +48,49 @@ public sealed partial class WallStage
         // 亮色模式外面再描一圈极淡的灰，白按钮放在近白的面板上才分得出边
         if (!dark && tintA == null) ds.DrawRoundedRectangle(x + 0.25f, y + 0.25f, w - 0.5f, h - 0.5f, r, r, Color.FromArgb(26, 0, 0, 0), 0.75f);
     }
-    // ---------------- 12-06：配玻璃按钮的「材质」底 ----------------
-    // 苹果的做法：全屏内容不再浮一张卡，整屏是一层厚磨砂（背后的画面大半径模糊、提一点饱和，再盖一层系统底色），
-    // 内容分组只用很淡的平板（不投影、不描边），玻璃只留给按钮。暗色 ≈ 黑 72 %，亮色 ≈ 白 70 %。
+    // ---------------- 12-06：配玻璃按钮的页面底（照 iOS 26 / Apple Games 的做法） ----------------
+    // 苹果的全屏页：底是不透明的系统底色（暗色纯黑、亮色 #F2F2F7），游戏的横幅图铺满顶上、往下渐隐进底色；
+    // 内容分组是实心的次级底色卡（暗色 #1C1C1E、亮色白），没有投影、没有描边，靠底色差分层；
+    // 液态玻璃只给浮在上面的控件（返回、选中的筛选）。不在内容上再叠磨砂 / 玻璃。
 
-    /// <summary>厚磨砂上面那层底色。</summary>
-    private static Color RsMaterialTint => CocoonPalette.Dark ? Color.FromArgb(184, 0x14, 0x15, 0x18) : Color.FromArgb(178, 0xF6, 0xF6, 0xF8);
+    /// <summary>页面底色：暗色纯黑、亮色 systemGroupedBackground。</summary>
+    private static Color RsMaterialTint => CocoonPalette.Dark ? Color.FromArgb(255, 0, 0, 0) : Color.FromArgb(255, 0xF2, 0xF2, 0xF7);
 
-    /// <summary>整屏背景模糊（backdrop）+ 提饱和；底色由上面那层 RsMaterialTint 盖。</summary>
-    private CompositionBrush RsMaterialBrush()
+    /// <summary>顶上的横幅图：铺满宽度、不裁（等比），往下渐隐进底色；本身压到 55 % 让上面的标题和按钮读得清。</summary>
+    private SpriteVisual RsHeroSprite(LibraryItem g, out LoadedImageSurface? surf)
     {
-        try
-        {
-            var blur = new GaussianBlurEffect { Name = "b", BlurAmount = 48f, BorderMode = EffectBorderMode.Hard, Optimization = EffectOptimization.Balanced, Source = new CompositionEffectSourceParameter("src") };
-            var sat = new SaturationEffect { Saturation = 1.5f, Source = blur };
-            var brush = G.C.CreateEffectFactory(sat).CreateBrush();
-            brush.SetSourceParameter("src", G.C.CreateBackdropBrush());
-            return brush;
-        }
-        catch (Exception ex)
-        {
-            Log.Warn($"material backdrop fallback: {ex.Message}");
-            return G.Solid(CocoonPalette.Dark ? Color.FromArgb(255, 0x1A, 0x1B, 0x1F) : Color.FromArgb(255, 0xF2, 0xF2, 0xF4));
-        }
+        surf = null;
+        const float h = CsW * 620f / 1920f;
+        var sp = G.Sprite(G.Solid(Color.FromArgb(0, 0, 0, 0)), relative: false);
+        sp.Size = new Vector2(CsW, h);
+        string? path = g.Art is { } k ? (k.Has('h') ? k.File('h') : k.Has('g') ? k.File('g') : null) : null;
+        if (path == null) return sp;
+        float R = CsRaster;
+        surf = Images.AcquireReuse(path, (int)Math.Ceiling(CsW * R), (int)Math.Ceiling(h * R));
+        var src = G.C.CreateSurfaceBrush(surf);
+        src.Stretch = CompositionStretch.Uniform;
+        src.VerticalAlignmentRatio = 0;
+        var fade = G.C.CreateLinearGradientBrush();
+        fade.StartPoint = new Vector2(0, 0);
+        fade.EndPoint = new Vector2(0, 1);
+        float top = CocoonPalette.Dark ? 0.55f : 0.42f;
+        fade.ColorStops.Add(G.C.CreateColorGradientStop(0, Color.FromArgb((byte)(255 * top), 255, 255, 255)));
+        fade.ColorStops.Add(G.C.CreateColorGradientStop(0.4f, Color.FromArgb((byte)(255 * top * 0.85f), 255, 255, 255)));
+        fade.ColorStops.Add(G.C.CreateColorGradientStop(1, Color.FromArgb(0, 255, 255, 255)));
+        var mask = G.C.CreateMaskBrush();
+        mask.Source = src;
+        mask.Mask = fade;
+        sp.Brush = mask;
+        return sp;
     }
 
-    /// <summary>磨砂上的分组平板：一层很淡的填充，组内分隔线细一点，不投影不描边。</summary>
+    /// <summary>分组卡：实心次级底色，没有投影和描边；组内分隔线从内容起点画到右边。</summary>
     private void GfPlatter(CanvasDrawingSession ds, float x, float y, float w, float h, float r, List<float>? seps)
     {
         bool dark = CocoonPalette.Dark;
-        ds.FillRoundedRectangle(x, y, w, h, r, r, dark ? Color.FromArgb(20, 255, 255, 255) : Color.FromArgb(150, 255, 255, 255));
+        ds.FillRoundedRectangle(x, y, w, h, r, r, dark ? Color.FromArgb(255, 0x1C, 0x1C, 0x1E) : Color.FromArgb(255, 0xFF, 0xFF, 0xFF));
         if (seps == null) return;
-        var line = dark ? Color.FromArgb(26, 255, 255, 255) : Color.FromArgb(22, 0, 0, 0);
-        foreach (var sy in seps) ds.FillRectangle(x + 40, sy + 1, w - 80, 1.5f, line);
+        var line = dark ? Color.FromArgb(255, 0x38, 0x38, 0x3A) : Color.FromArgb(255, 0xE3, 0xE3, 0xE8);
+        foreach (var sy in seps) ds.FillRectangle(x + 40, sy + 1, w - 40, 1.5f, line);
     }
 }

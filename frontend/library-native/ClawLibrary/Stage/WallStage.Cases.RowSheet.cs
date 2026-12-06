@@ -95,6 +95,7 @@ public sealed partial class WallStage
         public required SpriteVisual Scrim, Sheet, Glow, Line, Rim;
         /// <summary>全屏厚磨砂（Bare 页）：底下整屏模糊，上面一层主题色调；从菜单进来时把菜单的灰遮罩藏掉。</summary>
         public SpriteVisual? Material;
+        public Microsoft.UI.Xaml.Media.LoadedImageSurface? HeroSurf;
         public bool Bare;
         public required LibraryItem Item;
         public required CsPage Page;
@@ -198,9 +199,7 @@ public sealed partial class WallStage
         rs.Bare = bare;
         if (bare)
         {
-            rs.Material = G.Sprite(RsMaterialBrush(), relative: false);
-            rs.Material.Size = new Vector2(CsW, CsH);
-            root.Children.InsertAtBottom(rs.Material);
+            rs.Material = RsHeroSprite(g, out rs.HeroSurf);
             if (fromMenu && _rm is { } rm0) { rm0.Scrim.StopAnimation("Opacity"); rm0.Scrim.Opacity = 0; }
             if (!Reduced)
                 foreach (var v in new Visual[] { rs.Material, scrim }) { v.Opacity = 0; v.StartAnimation("Opacity", CsS(1, 140, Bezier.EaseOut)); }
@@ -209,6 +208,7 @@ public sealed partial class WallStage
         scroll.Children.InsertAtTop(rows);
         foreach (var v in new Visual[] { scroll, rs.Skel, rs.Custom, rs.Title, rs.Chev }) body.Children.InsertAtTop(v);
         foreach (var v in new Visual[] { scrim, rs.Sheet, body, rs.Glow, rs.Line, rs.Line2, rs.Rim }) root.Children.InsertAtTop(v);
+        if (rs.Material != null) root.Children.InsertAbove(rs.Material, scrim);
         _rsOverCc = overCc;
         if (overCc)
         {
@@ -313,6 +313,7 @@ public sealed partial class WallStage
             foreach (var s in rs.RowSurf) s.Dispose();
             foreach (var s in rs.GroupSurf) s?.Dispose();
             rs.PillSurf?.Dispose();
+            if (rs.HeroSurf != null) Images.Release(rs.HeroSurf);
             _rsEdPanel = null;
             rs.Root.Dispose();
         }
