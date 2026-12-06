@@ -3,12 +3,10 @@
 // 通透一点的底（上浅下深一点）、上亮下淡的细高光边、顶上一抹反光、轻投影。带颜色的（保存）是同样的高光叠在主题色上。
 // 只在「面板：液态玻璃」时用；选磨砂时还是原来的样子。
 using System.Numerics;
-using ClawLibrary.Data;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Brushes;
 using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.UI.Composition;
-using Microsoft.UI.Xaml.Media;
 using Windows.UI;
 
 namespace ClawLibrary.Stage;
@@ -48,59 +46,45 @@ public sealed partial class WallStage
         // 亮色模式外面再描一圈极淡的灰，白按钮放在近白的面板上才分得出边
         if (!dark && tintA == null) ds.DrawRoundedRectangle(x + 0.25f, y + 0.25f, w - 0.5f, h - 0.5f, r, r, Color.FromArgb(26, 0, 0, 0), 0.75f);
     }
-    // ---------------- 12-06：配玻璃按钮的页面底（照 iOS 26 / Apple Games 的做法） ----------------
-    // 苹果的全屏页：底是不透明的系统底色（暗色纯黑、亮色 #F2F2F7），游戏的横幅图铺满顶上、往下渐隐进底色；
-    // 内容分组是实心的次级底色卡（暗色 #1C1C1E、亮色白），没有投影、没有描边，靠底色差分层；
-    // 液态玻璃只给浮在上面的控件（返回、选中的筛选）。不在内容上再叠磨砂 / 玻璃。
+    // ---------------- 12-06：配玻璃按钮的浮窗 ----------------
+    // 成就页本来就是浮窗，不改成整页。原来的面板（实心平底 + 一圈硬描边 + 立体凸起的卡）和玻璃按钮是两套语言，放一起不搭。
+    // 现在浮窗本身用和玻璃按钮同一套语言：上浅下深的细渐变、顶边最亮往下淡掉的高光边、顶上一抹很淡的反光、柔和的大投影；
+    // 里面的分组卡是比浮窗亮一级的平板（iOS 的 inset grouped），不再凸起、不投影，只留一道顶边细高光。
+    // 底下还是实心的（苹果：内容层不用玻璃），所以不跑实时折射。
 
-    /// <summary>页面底：不用纯黑（暗色原则：亮色组件的渐变镜像过来）。亮色 #F4F4F8 → #EBEBF0，暗色 #1B1C21 → #111215，都是上浅下深的细渐变。</summary>
-    private CompositionBrush RsBaseBrush()
+    /// <summary>玻璃家族浮窗：暗色 #2B2C32 → #212227，亮色 #FBFBFD → #F1F1F4。</summary>
+    private void GfSheet(CanvasDrawingSession ds, float x, float y, float w, float h, float r)
     {
+        var dev = ds.Device;
         bool dark = CocoonPalette.Dark;
-        return G.LinearGradient(180, CsW, CsH,
-            (0, dark ? Color.FromArgb(255, 0x1B, 0x1C, 0x21) : Color.FromArgb(255, 0xF4, 0xF4, 0xF8)),
-            (1, dark ? Color.FromArgb(255, 0x11, 0x12, 0x15) : Color.FromArgb(255, 0xEB, 0xEB, 0xF0)));
+        using var g = CanvasGeometry.CreateRoundedRectangle(dev, x, y, w, h, r, r);
+        using (var fill = new CanvasLinearGradientBrush(dev, dark ? Color.FromArgb(255, 0x2B, 0x2C, 0x32) : Color.FromArgb(255, 0xFB, 0xFB, 0xFD), dark ? Color.FromArgb(255, 0x21, 0x22, 0x27) : Color.FromArgb(255, 0xF1, 0xF1, 0xF4)) { StartPoint = new Vector2(0, y), EndPoint = new Vector2(0, y + h) })
+            ds.FillGeometry(g, fill);
+        using (ds.CreateLayer(1, g))
+        using (var sheen = new CanvasLinearGradientBrush(dev, Color.FromArgb(dark ? (byte)16 : (byte)90, 255, 255, 255), Color.FromArgb(0, 255, 255, 255)) { StartPoint = new Vector2(0, y), EndPoint = new Vector2(0, y + 220) })
+            ds.FillRectangle(x, y, w, 220, sheen);
+        var stops = new[]
+        {
+            new CanvasGradientStop { Position = 0, Color = Color.FromArgb(dark ? (byte)80 : (byte)255, 255, 255, 255) },
+            new CanvasGradientStop { Position = 0.25f, Color = Color.FromArgb(dark ? (byte)14 : (byte)70, 255, 255, 255) },
+            new CanvasGradientStop { Position = 1, Color = Color.FromArgb(dark ? (byte)24 : (byte)120, 255, 255, 255) },
+        };
+        using var edge = new CanvasLinearGradientBrush(dev, stops) { StartPoint = new Vector2(0, y), EndPoint = new Vector2(0, y + h) };
+        ds.DrawRoundedRectangle(x + 1, y + 1, w - 2, h - 2, r - 1, r - 1, edge, 2);
+        if (!dark) ds.DrawRoundedRectangle(x + 0.25f, y + 0.25f, w - 0.5f, h - 0.5f, r, r, Color.FromArgb(22, 0, 0, 0), 0.75f);
     }
 
-    /// <summary>顶上的横幅图：铺满宽度、不裁（等比），往下渐隐进底色；本身压到 55 % 让上面的标题和按钮读得清。</summary>
-    private SpriteVisual RsHeroSprite(LibraryItem g, out LoadedImageSurface? surf)
-    {
-        surf = null;
-        const float h = CsW * 620f / 1920f;
-        var sp = G.Sprite(G.Solid(Color.FromArgb(0, 0, 0, 0)), relative: false);
-        sp.Size = new Vector2(CsW, h);
-        string? path = g.Art is { } k ? (k.Has('h') ? k.File('h') : k.Has('g') ? k.File('g') : null) : null;
-        if (path == null) return sp;
-        float R = CsRaster;
-        surf = Images.AcquireReuse(path, (int)Math.Ceiling(CsW * R), (int)Math.Ceiling(h * R));
-        var src = G.C.CreateSurfaceBrush(surf);
-        src.Stretch = CompositionStretch.Uniform;
-        src.VerticalAlignmentRatio = 0;
-        var fade = G.C.CreateLinearGradientBrush();
-        fade.StartPoint = new Vector2(0, 0);
-        fade.EndPoint = new Vector2(0, 1);
-        float top = CocoonPalette.Dark ? 0.55f : 0.42f;
-        fade.ColorStops.Add(G.C.CreateColorGradientStop(0, Color.FromArgb((byte)(255 * top), 255, 255, 255)));
-        fade.ColorStops.Add(G.C.CreateColorGradientStop(0.4f, Color.FromArgb((byte)(255 * top * 0.85f), 255, 255, 255)));
-        fade.ColorStops.Add(G.C.CreateColorGradientStop(1, Color.FromArgb(0, 255, 255, 255)));
-        var mask = G.C.CreateMaskBrush();
-        mask.Source = src;
-        mask.Mask = fade;
-        sp.Brush = mask;
-        return sp;
-    }
-
-    /// <summary>分组卡：实心次级底色，没有投影和描边；组内分隔线从内容起点画到右边。</summary>
+    /// <summary>浮窗里的分组卡：比浮窗亮一级的平板，不投影；暗色 #35363C → #303137 + 顶边细高光，亮色白 + 极淡灰边。</summary>
     private void GfPlatter(CanvasDrawingSession ds, float x, float y, float w, float h, float r, List<float>? seps)
     {
+        var dev = ds.Device;
         bool dark = CocoonPalette.Dark;
-        // 亮色：白 → #FAFAFC 的细渐变 + 很淡的投影；暗色镜像同一套：#2A2B31 → #232429，投影深一点，顶边一道淡高光
-        RsSoftShadow(ds, x + 6, y + 10, w - 12, h, r, 18, dark ? 0.35f : 0.08f);
-        using (var fill = new CanvasLinearGradientBrush(ds.Device, dark ? Color.FromArgb(255, 0x2A, 0x2B, 0x31) : Color.FromArgb(255, 0xFF, 0xFF, 0xFF), dark ? Color.FromArgb(255, 0x23, 0x24, 0x29) : Color.FromArgb(255, 0xFA, 0xFA, 0xFC)) { StartPoint = new Vector2(0, y), EndPoint = new Vector2(0, y + h) })
+        using (var fill = new CanvasLinearGradientBrush(dev, dark ? Color.FromArgb(255, 0x35, 0x36, 0x3C) : Color.FromArgb(255, 0xFF, 0xFF, 0xFF), dark ? Color.FromArgb(255, 0x30, 0x31, 0x37) : Color.FromArgb(255, 0xFD, 0xFD, 0xFE)) { StartPoint = new Vector2(0, y), EndPoint = new Vector2(0, y + h) })
             ds.FillRoundedRectangle(x, y, w, h, r, r, fill);
-        if (dark) ds.DrawLine(x + r, y + 1, x + w - r, y + 1, Color.FromArgb(22, 255, 255, 255), 1.5f);
+        if (dark) ds.DrawLine(x + r, y + 1, x + w - r, y + 1, Color.FromArgb(26, 255, 255, 255), 1.5f);
+        else ds.DrawRoundedRectangle(x + 0.25f, y + 0.25f, w - 0.5f, h - 0.5f, r, r, Color.FromArgb(16, 0, 0, 0), 0.75f);
         if (seps == null) return;
-        var line = dark ? Color.FromArgb(255, 0x36, 0x37, 0x3D) : Color.FromArgb(255, 0xE6, 0xE6, 0xEB);
+        var line = dark ? Color.FromArgb(255, 0x40, 0x41, 0x47) : Color.FromArgb(255, 0xEA, 0xEA, 0xEE);
         foreach (var sy in seps) ds.FillRectangle(x + 40, sy + 1, w - 40, 1.5f, line);
     }
 }

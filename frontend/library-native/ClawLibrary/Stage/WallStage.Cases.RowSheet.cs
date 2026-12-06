@@ -83,7 +83,7 @@ public sealed partial class WallStage
         /// <summary>进行中锁住：B 不退（刮削进度页）；NoY = 右上不画 Y 胶囊。</summary>
         public Func<bool>? Lock;
         public bool NoY;
-        /// <summary>12-06：液态玻璃时不画浮起来的面板，内容直接放在全屏厚磨砂上（成就页）。</summary>
+        /// <summary>12-06：液态玻璃时浮窗和分组卡换成玻璃家族的样子（成就页先试）。</summary>
         public bool Bare;
         /// <summary>展开着的下拉是第几行（-1 = 没有），焦点在它的第几个选项。</summary>
         public int Open = -1, OptSel;
@@ -93,9 +93,6 @@ public sealed partial class WallStage
     {
         public required ContainerVisual Root;
         public required SpriteVisual Scrim, Sheet, Glow, Line, Rim;
-        /// <summary>全屏厚磨砂（Bare 页）：底下整屏模糊，上面一层主题色调；从菜单进来时把菜单的灰遮罩藏掉。</summary>
-        public SpriteVisual? Material;
-        public Microsoft.UI.Xaml.Media.LoadedImageSurface? HeroSurf;
         public bool Bare;
         public required LibraryItem Item;
         public required CsPage Page;
@@ -173,7 +170,7 @@ public sealed partial class WallStage
         // 从游戏菜单进来：背景沿用菜单那层（组件层模糊 + 深灰遮罩），这里不再叠；单独打开时自己盖一层同样的遮罩
         bool fromMenu = _rm is { Closing: false };
         bool bare = first.Bare;
-        var scrim = G.Sprite(bare ? RsBaseBrush() : G.Solid(fromMenu ? Color.FromArgb(0, 0, 0, 0) : RmScrim), relative: false);
+        var scrim = G.Sprite(G.Solid(fromMenu ? Color.FromArgb(0, 0, 0, 0) : RmScrim), relative: false);
         scrim.Size = new Vector2(CsW, CsH);
         SpriteVisual Sp() => G.Sprite(G.C.CreateSurfaceBrush(), relative: false);
         var body = G.Container(relative: false);
@@ -197,18 +194,10 @@ public sealed partial class WallStage
         _rs = rs;
         rs.Line2 = Sp();
         rs.Bare = bare;
-        if (bare)
-        {
-            rs.Material = RsHeroSprite(g, out rs.HeroSurf);
-            if (fromMenu && _rm is { } rm0) { rm0.Scrim.StopAnimation("Opacity"); rm0.Scrim.Opacity = 0; }
-            if (!Reduced)
-                foreach (var v in new Visual[] { rs.Material, scrim }) { v.Opacity = 0; v.StartAnimation("Opacity", CsS(1, 140, Bezier.EaseOut)); }
-        }
         rows.Children.InsertAtBottom(rs.Groups);
         scroll.Children.InsertAtTop(rows);
         foreach (var v in new Visual[] { scroll, rs.Skel, rs.Custom, rs.Title, rs.Chev }) body.Children.InsertAtTop(v);
         foreach (var v in new Visual[] { scrim, rs.Sheet, body, rs.Glow, rs.Line, rs.Line2, rs.Rim }) root.Children.InsertAtTop(v);
-        if (rs.Material != null) root.Children.InsertAbove(rs.Material, scrim);
         _rsOverCc = overCc;
         if (overCc)
         {
@@ -313,12 +302,10 @@ public sealed partial class WallStage
             foreach (var s in rs.RowSurf) s.Dispose();
             foreach (var s in rs.GroupSurf) s?.Dispose();
             rs.PillSurf?.Dispose();
-            if (rs.HeroSurf != null) Images.Release(rs.HeroSurf);
             _rsEdPanel = null;
             rs.Root.Dispose();
         }
         bool toMenu = rs.FromMenu && _rm is { Closing: false };
-        if (rs.Bare && toMenu && _rm is { } rm1) { rm1.Scrim.StopAnimation("Opacity"); rm1.Scrim.Opacity = 1; }
         if (instant || Reduced) { if (toMenu) RmBackFromSheet(instant: true); Drop(); return; }
         if (toMenu)
         {
@@ -326,7 +313,6 @@ public sealed partial class WallStage
             rs.Body.Opacity = 0;
             foreach (var v in new Visual[] { rs.Glow, rs.Line, rs.Line2, rs.Rim }) v.Opacity = 0;
             var easeIn = new Bezier(0.4f, 0f, 1f, 1f);
-            if (rs.Bare) { rs.Material?.StartAnimation("Opacity", CsS(0, 90, easeIn)); rs.Scrim.StartAnimation("Opacity", CsS(0, 90, easeIn)); }
             rs.Sheet.StartAnimation("Scale", CsV3(new Vector3(0.3f, 0.3f, 1), 70, easeIn));
             rs.Sheet.StartAnimation("Opacity", CsS(0, 70, easeIn));
             After(60, () => RmBackFromSheet(instant: false));
@@ -356,7 +342,7 @@ public sealed partial class WallStage
                 using var op = new OpacityEffect { Source = blur, Opacity = 0.35f };
                 var t = ds.Transform; ds.Transform = Matrix3x2.Identity; ds.DrawImage(op); ds.Transform = t;
             }
-            if (rs.Bare) { }   // 全屏磨砂就是底，不再浮一块面板
+            if (rs.Bare) GfSheet(ds, RsX, RsY, RsW, RsH, RsR);   // 12-06：和玻璃按钮同一套语言的浮窗
             else
             {
             ds.FillRoundedRectangle(RsX, RsY, RsW, RsH, RsR, RsR, RsBg);
