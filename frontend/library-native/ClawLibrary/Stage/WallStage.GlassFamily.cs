@@ -6,6 +6,8 @@ using System.Numerics;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Brushes;
 using Microsoft.Graphics.Canvas.Geometry;
+using Microsoft.Graphics.Canvas.Effects;
+using Microsoft.UI.Composition;
 using Windows.UI;
 
 namespace ClawLibrary.Stage;
@@ -44,5 +46,39 @@ public sealed partial class WallStage
         ds.DrawRoundedRectangle(x + 0.9f, y + 0.9f, w - 1.8f, h - 1.8f, MathF.Max(0, r - 0.9f), MathF.Max(0, r - 0.9f), edge, 1.8f);
         // 亮色模式外面再描一圈极淡的灰，白按钮放在近白的面板上才分得出边
         if (!dark && tintA == null) ds.DrawRoundedRectangle(x + 0.25f, y + 0.25f, w - 0.5f, h - 0.5f, r, r, Color.FromArgb(26, 0, 0, 0), 0.75f);
+    }
+    // ---------------- 12-06：配玻璃按钮的「材质」底 ----------------
+    // 苹果的做法：全屏内容不再浮一张卡，整屏是一层厚磨砂（背后的画面大半径模糊、提一点饱和，再盖一层系统底色），
+    // 内容分组只用很淡的平板（不投影、不描边），玻璃只留给按钮。暗色 ≈ 黑 72 %，亮色 ≈ 白 70 %。
+
+    /// <summary>厚磨砂上面那层底色。</summary>
+    private static Color RsMaterialTint => CocoonPalette.Dark ? Color.FromArgb(184, 0x14, 0x15, 0x18) : Color.FromArgb(178, 0xF6, 0xF6, 0xF8);
+
+    /// <summary>整屏背景模糊（backdrop）+ 提饱和；底色由上面那层 RsMaterialTint 盖。</summary>
+    private CompositionBrush RsMaterialBrush()
+    {
+        try
+        {
+            var blur = new GaussianBlurEffect { Name = "b", BlurAmount = 48f, BorderMode = EffectBorderMode.Hard, Optimization = EffectOptimization.Balanced, Source = new CompositionEffectSourceParameter("src") };
+            var sat = new SaturationEffect { Saturation = 1.5f, Source = blur };
+            var brush = G.C.CreateEffectFactory(sat).CreateBrush();
+            brush.SetSourceParameter("src", G.C.CreateBackdropBrush());
+            return brush;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"material backdrop fallback: {ex.Message}");
+            return G.Solid(CocoonPalette.Dark ? Color.FromArgb(255, 0x1A, 0x1B, 0x1F) : Color.FromArgb(255, 0xF2, 0xF2, 0xF4));
+        }
+    }
+
+    /// <summary>磨砂上的分组平板：一层很淡的填充，组内分隔线细一点，不投影不描边。</summary>
+    private void GfPlatter(CanvasDrawingSession ds, float x, float y, float w, float h, float r, List<float>? seps)
+    {
+        bool dark = CocoonPalette.Dark;
+        ds.FillRoundedRectangle(x, y, w, h, r, r, dark ? Color.FromArgb(20, 255, 255, 255) : Color.FromArgb(150, 255, 255, 255));
+        if (seps == null) return;
+        var line = dark ? Color.FromArgb(26, 255, 255, 255) : Color.FromArgb(22, 0, 0, 0);
+        foreach (var sy in seps) ds.FillRectangle(x + 40, sy + 1, w - 80, 1.5f, line);
     }
 }

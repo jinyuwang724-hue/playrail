@@ -59,6 +59,7 @@ public sealed partial class WallStage
             Title = "成就",
             Build = () => new(),
             NoY = true,
+            Bare = RwGlass,
             Paint = ds => AcPaint(ds, a, g),
             Move = dir => AcMove(a, dir),
             Activate = () => Cue(Sfx.Bump),
