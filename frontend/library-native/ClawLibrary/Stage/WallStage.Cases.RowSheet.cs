@@ -173,7 +173,7 @@ public sealed partial class WallStage
         // 从游戏菜单进来：背景沿用菜单那层（组件层模糊 + 深灰遮罩），这里不再叠；单独打开时自己盖一层同样的遮罩
         bool fromMenu = _rm is { Closing: false };
         bool bare = first.Bare;
-        var scrim = G.Sprite(G.Solid(bare ? RsMaterialTint : fromMenu ? Color.FromArgb(0, 0, 0, 0) : RmScrim), relative: false);
+        var scrim = G.Sprite(bare ? RsBaseBrush() : G.Solid(fromMenu ? Color.FromArgb(0, 0, 0, 0) : RmScrim), relative: false);
         scrim.Size = new Vector2(CsW, CsH);
         SpriteVisual Sp() => G.Sprite(G.C.CreateSurfaceBrush(), relative: false);
         var body = G.Container(relative: false);

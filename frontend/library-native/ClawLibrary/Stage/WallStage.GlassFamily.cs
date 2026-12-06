@@ -53,8 +53,14 @@ public sealed partial class WallStage
     // 内容分组是实心的次级底色卡（暗色 #1C1C1E、亮色白），没有投影、没有描边，靠底色差分层；
     // 液态玻璃只给浮在上面的控件（返回、选中的筛选）。不在内容上再叠磨砂 / 玻璃。
 
-    /// <summary>页面底色：暗色纯黑、亮色 systemGroupedBackground。</summary>
-    private static Color RsMaterialTint => CocoonPalette.Dark ? Color.FromArgb(255, 0, 0, 0) : Color.FromArgb(255, 0xF2, 0xF2, 0xF7);
+    /// <summary>页面底：不用纯黑（暗色原则：亮色组件的渐变镜像过来）。亮色 #F4F4F8 → #EBEBF0，暗色 #1B1C21 → #111215，都是上浅下深的细渐变。</summary>
+    private CompositionBrush RsBaseBrush()
+    {
+        bool dark = CocoonPalette.Dark;
+        return G.LinearGradient(180, CsW, CsH,
+            (0, dark ? Color.FromArgb(255, 0x1B, 0x1C, 0x21) : Color.FromArgb(255, 0xF4, 0xF4, 0xF8)),
+            (1, dark ? Color.FromArgb(255, 0x11, 0x12, 0x15) : Color.FromArgb(255, 0xEB, 0xEB, 0xF0)));
+    }
 
     /// <summary>顶上的横幅图：铺满宽度、不裁（等比），往下渐隐进底色；本身压到 55 % 让上面的标题和按钮读得清。</summary>
     private SpriteVisual RsHeroSprite(LibraryItem g, out LoadedImageSurface? surf)
@@ -88,9 +94,13 @@ public sealed partial class WallStage
     private void GfPlatter(CanvasDrawingSession ds, float x, float y, float w, float h, float r, List<float>? seps)
     {
         bool dark = CocoonPalette.Dark;
-        ds.FillRoundedRectangle(x, y, w, h, r, r, dark ? Color.FromArgb(255, 0x1C, 0x1C, 0x1E) : Color.FromArgb(255, 0xFF, 0xFF, 0xFF));
+        // 亮色：白 → #FAFAFC 的细渐变 + 很淡的投影；暗色镜像同一套：#2A2B31 → #232429，投影深一点，顶边一道淡高光
+        RsSoftShadow(ds, x + 6, y + 10, w - 12, h, r, 18, dark ? 0.35f : 0.08f);
+        using (var fill = new CanvasLinearGradientBrush(ds.Device, dark ? Color.FromArgb(255, 0x2A, 0x2B, 0x31) : Color.FromArgb(255, 0xFF, 0xFF, 0xFF), dark ? Color.FromArgb(255, 0x23, 0x24, 0x29) : Color.FromArgb(255, 0xFA, 0xFA, 0xFC)) { StartPoint = new Vector2(0, y), EndPoint = new Vector2(0, y + h) })
+            ds.FillRoundedRectangle(x, y, w, h, r, r, fill);
+        if (dark) ds.DrawLine(x + r, y + 1, x + w - r, y + 1, Color.FromArgb(22, 255, 255, 255), 1.5f);
         if (seps == null) return;
-        var line = dark ? Color.FromArgb(255, 0x38, 0x38, 0x3A) : Color.FromArgb(255, 0xE3, 0xE3, 0xE8);
+        var line = dark ? Color.FromArgb(255, 0x36, 0x37, 0x3D) : Color.FromArgb(255, 0xE6, 0xE6, 0xEB);
         foreach (var sy in seps) ds.FillRectangle(x + 40, sy + 1, w - 40, 1.5f, line);
     }
 }
