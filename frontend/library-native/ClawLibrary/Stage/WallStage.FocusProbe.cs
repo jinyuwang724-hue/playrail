@@ -1,0 +1,40 @@
+// 焦点移动自测（--state=recfocus，只读）：开搜索页（自绘页），塞一组结果，↓ 走两步，录下焦点框弹过去的过程。不启动、不改任何东西。
+using ClawLibrary.Data;
+using ClawLibrary.Engine;
+
+namespace ClawLibrary.Stage;
+
+public sealed partial class WallStage
+{
+    internal async Task RecFocusAsync()
+    {
+        await Task.Delay(2500);
+        string dir = Path.Combine(App.CacheDir, "rec");
+        async Task Clip(string name, Action act, int ms)
+        {
+            var r = new FrameRecorder { Full = true };
+            if (!r.Start(HostWindow)) return;
+            await Task.Delay(80);
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            act();
+            await Task.Delay(ms);
+            Log.Info($"recfocus {name}: {await r.StopAndSaveAsync(Path.Combine(dir, "focus-" + name), t0)} frames");
+        }
+        try
+        {
+            if (_cs?.Page is not { } p) throw new InvalidOperationException("no page");
+            var s = new SrState { Query = "a", Searched = true };
+            s.Results = SearchItems("a").Where(g => g.Kind == ItemKind.Game).Take(60).ToList();
+            s.Sel = s.Results.Count > 0 ? 0 : -1;
+            RsOpen(new LibraryItem { Id = "__search", Title = "搜索", Kind = ItemKind.Game }, p, SrPage(s));
+            await Task.Delay(1500);
+            await Clip("down1", () => Move(Direction.Down), 450);
+            await Task.Delay(400);
+            await Clip("up-field", () => { Move(Direction.Up); Move(Direction.Up); }, 450);
+            await Task.Delay(400);
+            Back(); await Task.Delay(700);
+        }
+        catch (Exception ex) { Log.Error("recfocus", ex); }
+        Log.Info("recfocus done");
+    }
+}

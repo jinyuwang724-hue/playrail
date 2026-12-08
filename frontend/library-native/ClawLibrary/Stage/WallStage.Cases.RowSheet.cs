@@ -103,6 +103,8 @@ public sealed partial class WallStage
         public SpriteVisual? BackFill;
         /// <summary>自绘页焦点框当前用的矩形尺寸（宽、高、圆角），变了要重画框。</summary>
         public (float W, float H, float R)? CurBox;
+        /// <summary>自绘页：这次画的时候登记的焦点位置（RaFocusRect）；Applied = 焦点框现在停在的位置。</summary>
+        public (float X, float Y, float W, float H, float R)? PaintFocus, AppliedFocus;
         public required LibraryItem Item;
         public required CsPage Page;
         public readonly List<RsPage> Stack = new();
@@ -291,7 +293,7 @@ public sealed partial class WallStage
             v.StartAnimation("Scale", CsV3(Vector3.One, 120, outQuint, d));
         }
         // 焦点框和下箭头：面板放大到位时直接出现（最晚 260 ms）
-        bool Cursor() => page.Paint == null ? page.Rows.Count > 0 : page.FocusRect?.Invoke() != null;
+        bool Cursor() => page.Paint == null ? page.Rows.Count > 0 : RsFocusOf(rs, page) != null;
         foreach (var v in new Visual[] { rs.Glow, rs.Line, rs.Line2, rs.Rim, rs.Chev }) v.Opacity = 0;
         After(Math.Min(260, Math.Max(durBody, tRows + stagger * Math.Max(0, items.Count - 1) + 90)), () =>
         {
@@ -437,12 +439,17 @@ public sealed partial class WallStage
             using var ds = CanvasComposition.CreateDrawingSession(RsFullSurf(ref rs.CustomSurf, rs.Custom));
             ds.Clear(Colors.Transparent);
             ds.Transform = RsFullXf;
+            _raPaintFocus = null;
             page.Paint(ds);
+            rs.PaintFocus = _raPaintFocus;
             rs.Custom.IsVisible = true;
         }
         else rs.Custom.IsVisible = false;
         RsPaintRows(rs, page);
         RsPaintChevron(rs, page);
+        // 12-08 jinyu「所有焦点切换都要有移动动画」：自绘页每次重画后，焦点位置变了就让浮窗的焦点框弹簧移过去
+        // （以前封面管理 / 添加游戏 / 搜索的焦点是画在内容里的静态框，换焦点就是一跳）
+        if (page.Paint != null && !Nullable.Equals(RsFocusOf(rs, page), rs.AppliedFocus)) RsCursorTo(rs, move: rs.AppliedFocus != null);
         if (oldRows != null && oldGroups != null) RsAnimateRelayout(rs, page, oldRows, oldGroups);
         RsUpdatePill(rs, page, animate);
     }
@@ -1165,11 +1172,15 @@ public sealed partial class WallStage
     /// 焦点框到当前行；下拉展开时到当前选项。尺寸变了（整行 ↔ 选项）就按新尺寸重画，
     /// 从旧的大小和位置弹簧缩 / 放过去（Cocoon：按 A 展开时括号从整行收到选项上）。
     /// </summary>
+    /// <summary>自绘页的焦点位置：页面自己给（FocusRect），没给就用画的时候登记的。</summary>
+    private static (float X, float Y, float W, float H, float R)? RsFocusOf(RsState rs, RsPage page) => page.FocusRect?.Invoke() ?? rs.PaintFocus;
+
     private void RsCursorTo(RsState rs, bool move)
     {
         var page = rs.Stack[^1];
         bool option = page.Open >= 0;
-        var fr = page.Paint != null ? page.FocusRect?.Invoke() : null;
+        var fr = page.Paint != null ? RsFocusOf(rs, page) : null;
+        rs.AppliedFocus = fr;
         (float W, float H, float R)? box = fr is { } f0 ? (f0.W, f0.H, f0.R) : null;
         bool boxChanged = !Nullable.Equals(box, rs.CurBox);
         rs.CurBox = box;
@@ -1236,7 +1247,7 @@ public sealed partial class WallStage
     {
         if (_rs is not { } rs || _rsEditing != null) return;
         var page = rs.Stack[^1];
-        if (page.Move != null) { if (page.Move(dir)) { RsPaint(rs); CuePan(0); if (page.FocusRect != null) RsCursorTo(rs, move: true); } else Cue(Sfx.Bump); return; }
+        if (page.Move != null) { if (page.Move(dir)) { RsPaint(rs); CuePan(0); } else Cue(Sfx.Bump); return; }
         if (page.Open >= 0)
         {
             // 下拉展开着：上下在选项里走，左右不动
@@ -1379,7 +1390,6 @@ public sealed partial class WallStage
         Cue(Sfx.Tab);
         page.Tab(delta);
         RsPaint(rs);
-        if (page.FocusRect != null) RsCursorTo(rs, move: true);
     }
 
     /// <summary>图片异步解码好了：封面管理页开着就重画。</summary>
@@ -1392,10 +1402,7 @@ public sealed partial class WallStage
         {
             _rsPaintQueued = false;
             if (_rs is not { } r2 || r2.Stack.Count == 0) return;
-            RsPaint(r2);
-            // 数据异步到了（成就列表）：焦点位置 / 有无可能变了，焦点框跟上（只在变了的时候动，不打断正在走的弹簧）
-            if (r2.Stack[^1].FocusRect?.Invoke() is { } fr && (r2.CurBox is not { } cb || cb.W != fr.W || cb.H != fr.H || cb.R != fr.R || r2.Glow.Opacity == 0))
-                RsCursorTo(r2, move: false);
+            RsPaint(r2);   // 数据异步到了（成就列表）：焦点位置变了 RsPaint 会让焦点框跟上
         });
     }
 

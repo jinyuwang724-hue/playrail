@@ -226,29 +226,12 @@ public sealed partial class WallStage
     }
 
     /// <summary>
-    /// 焦点：和其他地方同一种四角括号（圆角、短腿、四边中间断开），主题两色斜向渐变 + 第二色光晕 + 40 % 白边光。
-    /// 这一页的焦点画在面板里（静态），不单独做会动的精灵。
+    /// 自绘页的焦点：这里只登记位置（设计坐标，和内容同一套），由浮窗自己的焦点框（流光 + 弹簧移动，和首页一样）套上去。
+    /// 12-08 以前是在内容里画一个静态括号，换焦点就是一跳。
     /// </summary>
+    private static (float X, float Y, float W, float H, float R)? _raPaintFocus;
     private static void RaFocusRect(CanvasDrawingSession ds, float x, float y, float w, float h, float r)
-    {
-        var dev = ds.Device;
-        float o = CurOutsetFor(w, h);
-        float W = w + o * 2f, H = h + o * 2f;
-        float rr = Math.Clamp(r, 0f, MathF.Min(w, h) / 2f) + o;
-        using var path = CocoonBracketPath(dev, W, H, rr, x - o, y - o);
-        using (var glow = new CanvasCommandList(dev))
-        {
-            using (var g = glow.CreateDrawingSession()) { g.Transform = ds.Transform; g.DrawGeometry(path, CurGlowColor, RwSw * 2, RwRoundStroke); }
-            using var blur = new Microsoft.Graphics.Canvas.Effects.GaussianBlurEffect { Source = glow, BlurAmount = CurGlowBlurDp * RwDp / 2 * ds.Transform.M11 };
-            var t = ds.Transform; ds.Transform = Matrix3x2.Identity; ds.DrawImage(blur); ds.Transform = t;
-        }
-        using var br = new CanvasLinearGradientBrush(dev, RwC1, RwC2) { StartPoint = new Vector2(x, y), EndPoint = new Vector2(x + w, y + h) };
-        ds.DrawGeometry(path, br, RwSw, RwRoundStroke);
-        using var outer = path.Stroke(RwSw + 2 * RwDp, RwRoundStroke);
-        using var inner = path.Stroke(MathF.Max(0.1f, RwSw - 2 * RwDp), RwRoundStroke);
-        using var ring = outer.CombineWith(inner, Matrix3x2.Identity, CanvasGeometryCombine.Exclude);
-        ds.FillGeometry(ring, Color.FromArgb(102, 0xfa, 0xfa, 0xfa));
-    }
+        => _raPaintFocus = (x, y, w, h, Math.Clamp(r, 0f, MathF.Min(w, h) / 2f));
 
     private static void RaCheck(CanvasDrawingSession ds, float cx, float cy)
     {
