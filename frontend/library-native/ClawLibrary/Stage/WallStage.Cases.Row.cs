@@ -1117,14 +1117,15 @@ public sealed partial class WallStage
     private void RwHandCard(RwChrome rw)
     {
         if (rw.CurBoxSize.X <= 0) return;
-        HandOff(new Vector2(rw.CurAt.X + RwCurPad + rw.CurBoxSize.X / 2, rw.CurAt.Y + RwCurPad + rw.CurBoxSize.Y / 2), rw.CurBoxSize);
+        HandOff(new Vector2(rw.CurAt.X + RwCurPad + rw.CurBoxSize.X / 2, rw.CurAt.Y + RwCurPad + rw.CurBoxSize.Y / 2), rw.CurBoxSize, new[] { rw.Glow, rw.Line, rw.Rim });
     }
 
     /// <summary>页签圆环交出去。</summary>
     private void RwHandRing(int i)
     {
         var o = RwRingOffset(Math.Max(0, i));
-        HandOff(new Vector2(o.X + RwRingSize / 2, o.Y + RwRingSize / 2), new Vector2(2 * RwRingR, 2 * RwRingR));
+        if (_cs?.Page?.Rw is not { } rw) return;
+        HandOff(new Vector2(o.X + RwRingSize / 2, o.Y + RwRingSize / 2), new Vector2(2 * RwRingR, 2 * RwRingR), new[] { rw.RGlow, rw.RLine, rw.RRim });
     }
 
     /// <summary>卡片焦点框接手：从交出的框飞到 CurAt（排版算好以后调）。</summary>
@@ -1132,9 +1133,9 @@ public sealed partial class WallStage
     {
         if (!rw.FlyPending) return;
         rw.FlyPending = false;
-        if (!HandTake(out var c, out var s) || rw.CurBoxSize.X <= 0) return;
+        if (!HandTake(out var c, out var s, out var src) || rw.CurBoxSize.X <= 0) return;
         var box = rw.CurBoxSize;
-        FlyFrom(new Visual[] { rw.Glow, rw.Line, rw.Rim }, c, s, rw.CurAt, new Vector2(box.X + RwCurPad * 2, box.Y + RwCurPad * 2), box);
+        FlyFrom(new Visual[] { rw.Glow, rw.Line, rw.Rim }, c, s, rw.CurAt, new Vector2(box.X + RwCurPad * 2, box.Y + RwCurPad * 2), box, src);
     }
 
     private void RwMove(CsPage p, Direction dir)
@@ -1392,7 +1393,7 @@ public sealed partial class WallStage
             v.StartAnimation("Opacity", CsS(show ? 1 : 0, CsMs(160), CsQuart));
         }
         if (move && show && wasShown) FocusHoop(all, fade: true);
-        else if (show && !move && HandTake(out var hc, out var hs))
-            FlyFrom(all, hc, hs, to, new Vector2(RwRingSize, RwRingSize), new Vector2(2 * RwRingR, 2 * RwRingR));
+        else if (show && !move && HandTake(out var hc, out var hs, out var hsrc))
+            FlyFrom(all, hc, hs, to, new Vector2(RwRingSize, RwRingSize), new Vector2(2 * RwRingR, 2 * RwRingR), hsrc);
     }
 }

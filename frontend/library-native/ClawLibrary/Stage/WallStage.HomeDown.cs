@@ -148,7 +148,7 @@ public sealed partial class WallStage
         // 12-09 jinyu：从游戏卡按 ↓ 焦点框没有动画。卡片的框交出来（首页内容坐标 → 这部分的坐标差一整屏 CsH，两边一起滚，差值不变），
         // 下面落第一张时从卡片那里飞过去，不再原地淡入
         bool fly = !touch && !Reduced && rw.PanelFocus < 0 && !rw.XFocus && rw.CurBoxSize.X > 0;
-        if (fly) HandOff(new Vector2(rw.CurAt.X + RwCurPad + rw.CurBoxSize.X / 2, rw.CurAt.Y + RwCurPad + rw.CurBoxSize.Y / 2 - CsH), rw.CurBoxSize);
+        if (fly) HandOff(new Vector2(rw.CurAt.X + RwCurPad + rw.CurBoxSize.X / 2, rw.CurAt.Y + RwCurPad + rw.CurBoxSize.Y / 2 - CsH), rw.CurBoxSize, new[] { rw.Glow, rw.Line, rw.Rim });
         // 唯一焦点（12-05 jinyu）：焦点到下面这部分时，首页的游戏卡不再放大、不压暗别的卡，焦点框和卡下面的光台都收起来
         RwCardFocusChanged(p);
 
@@ -303,7 +303,7 @@ public sealed partial class WallStage
             if (now && !Shown(y) && ms > 0)
             {
                 int gen = hd.ScrollGen;
-                After(ms + 30, () => { if (hd.ScrollGen != gen || _hd != hd) return; try { g.Live.Root.IsVisible = false; } catch (ObjectDisposedException) { } });
+                After(ms + 30, () => { if (hd.ScrollGen != gen || _hd != hd || g.Live is not { } live) return; try { live.Root.IsVisible = false; } catch (ObjectDisposedException) { } });   // 玻璃这期间可能已经拆掉（12-09 日志里的空引用）
             }
         }
         static bool Under(Visual v, Visual r) { for (var p = v.Parent; p != null; p = p.Parent) if (p == r) return true; return false; }

@@ -21,6 +21,9 @@ public sealed partial class WallStage
         public Vector3 To;
         public bool HasTo;
         public bool Shown;
+        /// <summary>最近一次「飞过来 / 换形」的时刻：之后 250 ms 内透明度归换形的淡入管，CurShow(true) 不再重起淡入。</summary>
+        public long FlyAt;
+        public SpriteVisual[] Sprites => new[] { Glow, Line, Line2, Rim };
         public Visual[] All => new Visual[] { Glow, Line, Line2, Rim };
     }
 
@@ -40,8 +43,10 @@ public sealed partial class WallStage
         if (Reduced || vs.Count == 0) return;
         try
         {
-            var eo = G.Ease(new Bezier(0.33f, 1f, 0.68f, 1f));
-            var eio = G.Ease(new Bezier(0.65f, 0f, 0.35f, 1f));
+            // 12-09 jinyu「切换的时候有掉帧的感觉」：原来每段用 ease-out，到了 0.94 / 0.55 这些拐点速度先降到 0、下一段又一下子很快，
+            // 缩放和透明度在 120 ms、240 ms 处各「顿」一下，看着像掉帧。拐点就是极值点，每段改成两头都缓的正弦曲线，速度连续。
+            var eo = G.Ease(new Bezier(0.37f, 0f, 0.63f, 1f));
+            var eio = eo;
             foreach (var v in vs)
             {
                 if (scale)
@@ -77,28 +82,89 @@ public sealed partial class WallStage
     // 首页上卡片、左上页签圆环、搜索 / 排序 / 成就那排、✕ 各有自己的一套焦点框；以前焦点从一套换到另一套时，
     // 旧的淡出、新的在目标上原地淡入，看起来就是一跳。现在交出去的一方先记下自己的框（中心 + 大小，页面设计坐标），
     // 接手的一方在 300 ms 内出现的话，就从这个框的位置和大小弹到自己的目标（位置 + 大小两个弹簧，和同一套框换尺寸一样）。
-    private (Vector2 C, Vector2 S, long At)? _hand;
+    // 12-09 jinyu「从顶栏图标切到成就很奇怪，突然就变成方框」：形状差很多时（小圆 ↔ 大圆角框）只拿缩放把新框从旧大小弹过去，
+    // 大框的括号被压到圆那么小时圆角也跟着压没了，一出来就是个小方框。现在换形是交叉淡化：
+    // 旧框的一份拷贝（同一批画刷，不重画）从旧位置一路伸缩到新框、前 140 ms 淡出；新框照旧从旧大小弹过去，但 60–200 ms 才淡入，
+    // 看到的是「旧形状长过去，到了换成新形状」，不会出现被压扁的括号。
+    private (Vector2 C, Vector2 S, long At, SpriteVisual[]? Src)? _hand;
     private const int CurHandMs = 300;
 
-    private void HandOff(Vector2 center, Vector2 box) => _hand = (center, box, Environment.TickCount64);
+    private void HandOff(Vector2 center, Vector2 box, SpriteVisual[]? src = null) => _hand = (center, box, Environment.TickCount64, src);
     private void HandOff(CurSet? c, float dy = 0)
     {
-        if (c is { HasTo: true, Shown: true } && c.W > 0) HandOff(new Vector2(c.To.X + RmCurPad + c.W / 2, c.To.Y + RmCurPad + c.H / 2 + dy), new Vector2(c.W, c.H));
+        if (c is { HasTo: true, Shown: true } && c.W > 0) HandOff(new Vector2(c.To.X + RmCurPad + c.W / 2, c.To.Y + RmCurPad + c.H / 2 + dy), new Vector2(c.W, c.H), c.Sprites);
     }
 
-    private bool HandTake(out Vector2 center, out Vector2 box)
+    private bool HandTake(out Vector2 center, out Vector2 box) => HandTake(out center, out box, out _);
+    private bool HandTake(out Vector2 center, out Vector2 box, out SpriteVisual[]? src)
     {
-        center = box = default;
+        center = box = default; src = null;
         if (_hand is not { } h) return false;
         _hand = null;
         if (Environment.TickCount64 - h.At > CurHandMs || Reduced) return false;
-        center = h.C; box = h.S;
+        center = h.C; box = h.S; src = h.Src;
         return true;
     }
 
-    /// <summary>接手的焦点框从交出的框（fromC / fromS）弹到自己的位置 to（精灵左上角）；sprite = 精灵尺寸，box = 框尺寸。</summary>
-    private void FlyFrom(IReadOnlyList<Visual> vs, Vector2 fromC, Vector2 fromS, Vector3 to, Vector2 sprite, Vector2 box)
+    /// <summary>
+    /// 旧框的拷贝：同样的画刷（表面画刷另起一个指着同一张图，原来那套之后重画也不影响它），放在 parent 里旧框的位置（中心 fromC、框 fromS），
+    /// 弹到新框（toC、toS）的同时淡出，跑完拿掉。
+    /// </summary>
+    private void CurGhost(ContainerVisual parent, IEnumerable<SpriteVisual> src, Vector2 fromC, Vector2 fromS, Vector2 toC, Vector2 toS)
     {
+        var scale = new Vector3(Math.Clamp(toS.X / MathF.Max(1, fromS.X), 0.2f, 5f), Math.Clamp(toS.Y / MathF.Max(1, fromS.Y), 0.2f, 5f), 1);
+        var made = new List<SpriteVisual>();
+        try
+        {
+            foreach (var s in src)
+            {
+                if (s.Brush is not { } b || s.Size.X <= 0) continue;
+                if (b is CompositionSurfaceBrush sb) { var nb = G.C.CreateSurfaceBrush(sb.Surface); nb.Stretch = sb.Stretch; b = nb; }
+                var g = G.Sprite(b, relative: false);
+                g.Size = s.Size;
+                if (s.Clip is InsetClip ic) g.Clip = G.C.CreateInsetClip(ic.LeftInset, ic.TopInset, ic.RightInset, ic.BottomInset);
+                g.CenterPoint = new Vector3(s.Size / 2, 0);
+                g.Offset = new Vector3(fromC - s.Size / 2, 0);
+                parent.Children.InsertAtTop(g);
+                g.StartAnimation("Offset", RwSpring(new Vector3(toC - s.Size / 2, 0), CurMoveK));
+                g.StartAnimation("Scale", RwSpring(scale, CurMoveK));
+                var o = G.C.CreateScalarKeyFrameAnimation();
+                o.InsertKeyFrame(0f, 1f, G.Linear);
+                o.InsertKeyFrame(1f, 0f, G.Ease(new Bezier(0.4f, 0f, 1f, 1f)));
+                o.Duration = TimeSpan.FromMilliseconds(140);
+                g.StartAnimation("Opacity", o);
+                made.Add(g);
+            }
+        }
+        catch (Exception ex) { Log.Warn($"cursor ghost: {ex.Message}"); }
+        if (made.Count > 0)
+            After(360, () => { foreach (var g in made) { try { parent.Children.Remove(g); g.Dispose(); } catch (ObjectDisposedException) { } } });
+    }
+
+    /// <summary>换形时新框的淡入：前 60 ms 不出现（让旧形状先长过去），到 200 ms 亮满。</summary>
+    private void CurMorphFadeIn(IEnumerable<Visual> vs)
+    {
+        foreach (var v in vs)
+        {
+            v.StopAnimation("Opacity");
+            var o = G.C.CreateScalarKeyFrameAnimation();
+            o.InsertKeyFrame(0f, 0f, G.Linear);
+            o.InsertKeyFrame(0.3f, 0f, G.Linear);
+            o.InsertKeyFrame(1f, 1f, G.Ease(new Bezier(0.33f, 1f, 0.68f, 1f)));
+            o.Duration = TimeSpan.FromMilliseconds(200);
+            v.StartAnimation("Opacity", o);
+        }
+    }
+
+    /// <summary>接手的焦点框从交出的框（fromC / fromS）弹到自己的位置 to（精灵左上角）；sprite = 精灵尺寸，box = 框尺寸。</summary>
+    private void FlyFrom(IReadOnlyList<Visual> vs, Vector2 fromC, Vector2 fromS, Vector3 to, Vector2 sprite, Vector2 box, SpriteVisual[]? src = null)
+    {
+        if (src != null && vs.Count > 0 && vs[0].Parent is ContainerVisual par)
+        {
+            CurGhost(par, src, fromC, fromS, new Vector2(to.X, to.Y) + sprite / 2, box);
+            foreach (var s in src) { try { s.StopAnimation("Opacity"); s.Opacity = 0; } catch (ObjectDisposedException) { } }   // 原来那套就地藏起来，由拷贝飞过去
+            CurMorphFadeIn(vs);
+        }
         var scale = new Vector3(Math.Clamp(fromS.X / MathF.Max(1, box.X), 0.2f, 5f), Math.Clamp(fromS.Y / MathF.Max(1, box.Y), 0.2f, 5f), 1);
         foreach (var v in vs)
         {
@@ -126,6 +192,7 @@ public sealed partial class WallStage
     private void CurShow(CurSet c, bool on, double ms, double delay = 0)
     {
         c.Shown = on;
+        if (on && Environment.TickCount64 - c.FlyAt < 250) return;   // 正在换形淡入
         foreach (var v in c.All) { v.StopAnimation("Opacity"); v.StartAnimation("Opacity", CsS(on ? 1 : 0, Math.Max(1, ms), Bezier.EaseOut, delay)); }
     }
 
@@ -222,12 +289,17 @@ public sealed partial class WallStage
         float W = w + pad * 2, H = h + pad * 2;
         float sw = W + RmCurPad * 2, sh = H + RmCurPad * 2;
         var to = new Vector3(x + w / 2 - sw / 2, y + h / 2 - sh / 2, 0);
-        bool resize = MathF.Abs(c.W - W) > 0.5f || MathF.Abs(c.H - H) > 0.5f || MathF.Abs(c.R - r) > 0.5f;
+        bool resize = MathF.Abs(c.W - W) > 0.5f || MathF.Abs(c.H - H) > 0.5f || MathF.Abs(c.R - r) > 0.5f, morph = false;
         if (resize)
         {
             float ow = c.W, oh = c.H;
             var from = c.HasTo ? c.To : c.Glow.Offset;
             var oldCenter = new Vector3(from.X + (ow + RmCurPad * 2) / 2, from.Y + (oh + RmCurPad * 2) / 2, 0);
+            if (move && !Reduced && ow > 0 && c.Shown && c.Glow.Parent is ContainerVisual gp)
+            {
+                CurGhost(gp, c.Sprites, new Vector2(oldCenter.X, oldCenter.Y), new Vector2(ow, oh), new Vector2(to.X + sw / 2, to.Y + sh / 2), new Vector2(W, H));
+                morph = true;
+            }
             CurPaint(c, W, H, r);
             foreach (var v in c.All)
             {
@@ -244,11 +316,12 @@ public sealed partial class WallStage
         // 11-26 jinyu：上下移动 / 连按时焦点框偶尔「往外一扩」像抽搐 —— 原因是这里的橡皮筋拉伸：
         // 距离拿 Visual.Offset 算，动画跑着时那是很久以前的静态值，原地重画（读数刷新、内容刷新）也会算出一大段距离，
         // 框就突然拉长 45 %；连按时每次又从 1 重新开始拉。现在不拉伸，只用位置弹簧；目标没变就不重启动画。
-        if (!move && HandTake(out var hc, out var hs))
+        if (!move && HandTake(out var hc, out var hs, out var hsrc))
         {
             if (resize || c.W != W) CurPaint(c, W, H, r);
             c.To = to; c.HasTo = true;
-            FlyFrom(c.All, hc, hs, to, new Vector2(sw, sh), new Vector2(W, H));
+            if (hsrc != null) c.FlyAt = Environment.TickCount64;
+            FlyFrom(c.All, hc, hs, to, new Vector2(sw, sh), new Vector2(W, H), hsrc);
             return;
         }
         bool same = c.HasTo && Vector3.Distance(c.To, to) < 0.25f && !resize;
@@ -258,7 +331,8 @@ public sealed partial class WallStage
         {
             if (move && !Reduced) v.StartAnimation("Offset", RwSpring(to, CurMoveK)); else RwJump(v, to);
         }
-        if (move) FocusHoop(c.All, fade: c.Shown, scale: !resize);
+        if (morph) { c.FlyAt = Environment.TickCount64; CurMorphFadeIn(c.All); }
+        if (move) FocusHoop(c.All, fade: c.Shown && !morph, scale: !resize);
     }
 
     private void CurPaint(CurSet cs, float W, float H, float r)
