@@ -151,11 +151,13 @@ public sealed partial class WallStage
         }
 
         // 筛选
+        bool seg = RsBareNow;   // 12-08：玻璃分段控件
+        if (seg) GfSegments(ds, AcLeftX, AcFilterY, AcLeftW, AcFilterH, AcFilterPitch, AcFilters.Length, a.Filter, a.Zone == 0);
         for (int i = 0; i < AcFilters.Length; i++)
         {
             float y = AcFilterY + i * AcFilterPitch;
             bool sel = i == a.Filter;
-            if (sel)
+            if (sel && !seg)
             {
                 if (RwGlass) GfPill(ds, AcLeftX, y, AcLeftW, AcFilterH, AcFilterH / 2);   // 12-05：玻璃家族按钮
                 else if (CocoonPalette.Dark) DkRaised(ds, AcLeftX, y, AcLeftW, AcFilterH, AcFilterH / 2);
@@ -197,6 +199,12 @@ public sealed partial class WallStage
         var seps = new List<float>();
         for (int k = 1; k < shown; k++) seps.Add(AcListY + k * (AcRowH + AcSep) - AcSep);
         CpCard(ds, AcListX, AcListY, AcListW, cardH, seps);
+        bool rowSel = RsBareNow && a.Zone == 1;
+        if (rowSel)
+        {
+            float fy = AcListY + (a.Idx - a.Top) * (AcRowH + AcSep);
+            ds.FillRoundedRectangle(AcListX + 10, fy + 8, AcListW - 20, AcRowH - 16, 22, 22, GfRowSel);
+        }
         for (int k = 0; k < shown; k++)
         {
             int i = a.Top + k;
@@ -204,7 +212,7 @@ public sealed partial class WallStage
         }
         // 上下还有：卡片边上一个小箭头
         if (a.Top + shown < list.Count) AcChevron(ds, AcListX + AcListW / 2, AcListY + cardH + 22, down: true);
-        if (a.Zone == 1)
+        if (a.Zone == 1 && !rowSel)
         {
             float fy = AcListY + (a.Idx - a.Top) * (AcRowH + AcSep);
             RaFocusRect(ds, AcListX, fy, AcListW, AcRowH, 30);

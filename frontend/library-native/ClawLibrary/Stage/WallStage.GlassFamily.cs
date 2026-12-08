@@ -18,18 +18,19 @@ public sealed partial class WallStage
     {
         var dev = ds.Device;
         bool dark = CocoonPalette.Dark;
-        RsSoftShadow(ds, x, y + 6, w, h, r, 12, tintA != null ? 0.38f : dark ? 0.45f : 0.13f);
+        // 12-08 iOS 27：靠更清楚的边（外圈一道压暗的细边）分层，投影收小；暗色玻璃更亮，顶上的高光更亮
+        RsSoftShadow(ds, x, y + 4, w, h, r, 8, tintA != null ? 0.26f : dark ? 0.22f : 0.06f);
         using var g = CanvasGeometry.CreateRoundedRectangle(dev, x, y, w, h, r, r);
         Color a, b;
         if (tintA is { } ta) { a = ta; b = tintB ?? ta; }
-        else if (dark) { a = Color.FromArgb(255, 0x45, 0x46, 0x4D); b = Color.FromArgb(255, 0x34, 0x35, 0x3B); }
+        else if (dark) { a = Color.FromArgb(255, 0x5A, 0x5B, 0x62); b = Color.FromArgb(255, 0x48, 0x49, 0x50); }
         else { a = Color.FromArgb(255, 0xFF, 0xFF, 0xFF); b = Color.FromArgb(255, 0xF1, 0xF2, 0xF5); }
         using (var fill = new CanvasLinearGradientBrush(dev, a, b) { StartPoint = new Vector2(0, y), EndPoint = new Vector2(0, y + h) })
             ds.FillGeometry(g, fill);
         using (ds.CreateLayer(1, g))
         {
             // 顶上一抹反光：上半截从淡白到透明
-            byte top = tintA != null ? (byte)70 : dark ? (byte)34 : (byte)0;
+            byte top = tintA != null ? (byte)70 : dark ? (byte)40 : (byte)0;
             if (top > 0)
                 using (var sheen = new CanvasLinearGradientBrush(dev, Color.FromArgb(top, 255, 255, 255), Color.FromArgb(0, 255, 255, 255)) { StartPoint = new Vector2(0, y), EndPoint = new Vector2(0, y + h * 0.55f) })
                     ds.FillRectangle(x, y, w, h * 0.55f, sheen);
@@ -37,54 +38,50 @@ public sealed partial class WallStage
         // 高光边：顶边最亮，两侧淡下去，底边再亮一点（光从上面打下来、玻璃底边折回一点）
         var stops = new[]
         {
-            new CanvasGradientStop { Position = 0, Color = Color.FromArgb(tintA != null ? (byte)190 : dark ? (byte)120 : (byte)255, 255, 255, 255) },
+            new CanvasGradientStop { Position = 0, Color = Color.FromArgb(tintA != null ? (byte)220 : dark ? (byte)175 : (byte)255, 255, 255, 255) },
             new CanvasGradientStop { Position = 0.45f, Color = Color.FromArgb(tintA != null ? (byte)30 : dark ? (byte)18 : (byte)60, 255, 255, 255) },
             new CanvasGradientStop { Position = 1, Color = Color.FromArgb(tintA != null ? (byte)90 : dark ? (byte)46 : (byte)140, 255, 255, 255) },
         };
         using var edge = new CanvasLinearGradientBrush(dev, stops) { StartPoint = new Vector2(0, y), EndPoint = new Vector2(0, y + h) };
         ds.DrawRoundedRectangle(x + 0.9f, y + 0.9f, w - 1.8f, h - 1.8f, MathF.Max(0, r - 0.9f), MathF.Max(0, r - 0.9f), edge, 1.8f);
-        // 亮色模式外面再描一圈极淡的灰，白按钮放在近白的面板上才分得出边
-        if (!dark && tintA == null) ds.DrawRoundedRectangle(x + 0.25f, y + 0.25f, w - 0.5f, h - 0.5f, r, r, Color.FromArgb(26, 0, 0, 0), 0.75f);
+        // 外圈压暗的细边（iOS 27）：暗色更深，亮色淡灰
+        ds.DrawRoundedRectangle(x - 0.5f, y - 0.5f, w + 1, h + 1, r + 0.5f, r + 0.5f, Color.FromArgb(dark ? (byte)150 : (byte)40, 0, 0, 0), 1.2f);
     }
-    // ---------------- 12-06：配玻璃按钮的浮窗 ----------------
-    // 成就页本来就是浮窗，不改成整页。原来的面板（实心平底 + 一圈硬描边 + 立体凸起的卡）和玻璃按钮是两套语言，放一起不搭。
-    // 现在浮窗本身用和玻璃按钮同一套语言：上浅下深的细渐变、顶边最亮往下淡掉的高光边、顶上一抹很淡的反光、柔和的大投影；
-    // 里面的分组卡是比浮窗亮一级的平板（iOS 的 inset grouped），不再凸起、不投影，只留一道顶边细高光。
-    // 底下还是实心的（苹果：内容层不用玻璃），所以不跑实时折射。
+    // ---------------- 12-08：纯色实体底 + 玻璃控件（jinyu：背景全用纯色实体，按钮、开关用液态玻璃；选中态照 iOS 27） ----------------
+    /// <summary>浮窗：纯色，不画渐变和高光边。暗色 #1E1F23（不是纯黑），亮色 #F2F2F7。</summary>
+    private static Color GfSheetColor => CocoonPalette.Dark ? Color.FromArgb(255, 0x1E, 0x1F, 0x23) : Color.FromArgb(255, 0xF2, 0xF2, 0xF7);
+    private static Color GfCardColor => CocoonPalette.Dark ? Color.FromArgb(255, 0x2B, 0x2C, 0x31) : Color.FromArgb(255, 0xFF, 0xFF, 0xFF);
+    /// <summary>列表行被选中 / 手柄焦点：卡片里一块圆角高亮（iOS 列表选中），不再用括号框。</summary>
+    private static Color GfRowSel => CocoonPalette.Dark ? Color.FromArgb(255, 0x3D, 0x3E, 0x45) : Color.FromArgb(255, 0xE4, 0xE4, 0xEA);
 
-    /// <summary>玻璃家族浮窗：暗色 #2B2C32 → #212227，亮色 #FBFBFD → #F1F1F4。</summary>
+    private bool RsBareNow => _rs is { Bare: true } r && r.Stack.Count > 0 && r.Stack[^1].Bare;
+
     private void GfSheet(CanvasDrawingSession ds, float x, float y, float w, float h, float r)
-    {
-        var dev = ds.Device;
-        bool dark = CocoonPalette.Dark;
-        using var g = CanvasGeometry.CreateRoundedRectangle(dev, x, y, w, h, r, r);
-        using (var fill = new CanvasLinearGradientBrush(dev, dark ? Color.FromArgb(255, 0x2B, 0x2C, 0x32) : Color.FromArgb(255, 0xFB, 0xFB, 0xFD), dark ? Color.FromArgb(255, 0x21, 0x22, 0x27) : Color.FromArgb(255, 0xF1, 0xF1, 0xF4)) { StartPoint = new Vector2(0, y), EndPoint = new Vector2(0, y + h) })
-            ds.FillGeometry(g, fill);
-        using (ds.CreateLayer(1, g))
-        using (var sheen = new CanvasLinearGradientBrush(dev, Color.FromArgb(dark ? (byte)16 : (byte)90, 255, 255, 255), Color.FromArgb(0, 255, 255, 255)) { StartPoint = new Vector2(0, y), EndPoint = new Vector2(0, y + 220) })
-            ds.FillRectangle(x, y, w, 220, sheen);
-        var stops = new[]
-        {
-            new CanvasGradientStop { Position = 0, Color = Color.FromArgb(dark ? (byte)80 : (byte)255, 255, 255, 255) },
-            new CanvasGradientStop { Position = 0.25f, Color = Color.FromArgb(dark ? (byte)14 : (byte)70, 255, 255, 255) },
-            new CanvasGradientStop { Position = 1, Color = Color.FromArgb(dark ? (byte)24 : (byte)120, 255, 255, 255) },
-        };
-        using var edge = new CanvasLinearGradientBrush(dev, stops) { StartPoint = new Vector2(0, y), EndPoint = new Vector2(0, y + h) };
-        ds.DrawRoundedRectangle(x + 1, y + 1, w - 2, h - 2, r - 1, r - 1, edge, 2);
-        if (!dark) ds.DrawRoundedRectangle(x + 0.25f, y + 0.25f, w - 0.5f, h - 0.5f, r, r, Color.FromArgb(22, 0, 0, 0), 0.75f);
-    }
+        => ds.FillRoundedRectangle(x, y, w, h, r, r, GfSheetColor);
 
-    /// <summary>浮窗里的分组卡：比浮窗亮一级的平板，不投影；暗色 #35363C → #303137 + 顶边细高光，亮色白 + 极淡灰边。</summary>
+    /// <summary>分组卡：纯色，比浮窗亮一级，没有投影、描边、高光。</summary>
     private void GfPlatter(CanvasDrawingSession ds, float x, float y, float w, float h, float r, List<float>? seps)
     {
-        var dev = ds.Device;
         bool dark = CocoonPalette.Dark;
-        using (var fill = new CanvasLinearGradientBrush(dev, dark ? Color.FromArgb(255, 0x35, 0x36, 0x3C) : Color.FromArgb(255, 0xFF, 0xFF, 0xFF), dark ? Color.FromArgb(255, 0x30, 0x31, 0x37) : Color.FromArgb(255, 0xFD, 0xFD, 0xFE)) { StartPoint = new Vector2(0, y), EndPoint = new Vector2(0, y + h) })
-            ds.FillRoundedRectangle(x, y, w, h, r, r, fill);
-        if (dark) ds.DrawLine(x + r, y + 1, x + w - r, y + 1, Color.FromArgb(26, 255, 255, 255), 1.5f);
-        else ds.DrawRoundedRectangle(x + 0.25f, y + 0.25f, w - 0.5f, h - 0.5f, r, r, Color.FromArgb(16, 0, 0, 0), 0.75f);
+        ds.FillRoundedRectangle(x, y, w, h, r, r, GfCardColor);
         if (seps == null) return;
-        var line = dark ? Color.FromArgb(255, 0x40, 0x41, 0x47) : Color.FromArgb(255, 0xEA, 0xEA, 0xEE);
+        var line = dark ? Color.FromArgb(255, 0x3A, 0x3B, 0x41) : Color.FromArgb(255, 0xE5, 0xE5, 0xEA);
         foreach (var sy in seps) ds.FillRectangle(x + 40, sy + 1, w - 40, 1.5f, line);
+    }
+
+    /// <summary>
+    /// 分段筛选（iOS 27 标签栏 / 分段控件）：几项装在一个玻璃胶囊里，选中那项是玻璃里压深的一块（iOS 27 选中变深）；
+    /// 手柄焦点在这一组上时，选中那块再描一圈亮的高光边。
+    /// </summary>
+    private void GfSegments(CanvasDrawingSession ds, float x, float y0, float w, float itemH, float pitch, int count, int sel, bool focused)
+    {
+        const float pad = 6;
+        float h = (count - 1) * pitch + itemH + pad * 2;
+        GfPill(ds, x - pad, y0 - pad, w + pad * 2, h, itemH / 2 + pad);
+        float sy = y0 + sel * pitch;
+        bool dark = CocoonPalette.Dark;
+        ds.FillRoundedRectangle(x, sy, w, itemH, itemH / 2, itemH / 2, dark ? Color.FromArgb(120, 0, 0, 0) : Color.FromArgb(26, 0, 0, 0));
+        if (focused)
+            ds.DrawRoundedRectangle(x + 1.5f, sy + 1.5f, w - 3, itemH - 3, itemH / 2 - 1.5f, itemH / 2 - 1.5f, Color.FromArgb(dark ? (byte)200 : (byte)255, 255, 255, 255), 3);
     }
 }
