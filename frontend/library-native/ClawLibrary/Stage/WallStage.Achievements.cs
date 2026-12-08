@@ -110,7 +110,7 @@ public sealed partial class WallStage
     // 12-08：液态玻璃浮窗（RsBareNow）用苹果系统色的文字灰阶和强调色
     private Color AcInk => RsBareNow ? GfLabel : RmInk;
     private Color AcSub => RsBareNow ? GfLabel2 : RsSub;
-    private Color AcAccent => RsBareNow ? GfTint : CpAccentInk;
+    private Color AcAccent => CpAccentInk;   // 主题色不变（jinyu 12-08）
 
     private void AcPaint(CanvasDrawingSession ds, AcState a, LibraryItem g)
     {
@@ -151,8 +151,6 @@ public sealed partial class WallStage
             if (frac > 0)
             {
                 float fw = MathF.Max(14, bwid * frac);
-                if (RsBareNow) ds.FillRoundedRectangle(bx, by, fw, 14, 7, 7, GfTint);
-                else
                 using (var br = new CanvasLinearGradientBrush(dev, RwC1, RwC2) { StartPoint = new Vector2(bx, 0), EndPoint = new Vector2(bx + fw, 0) })
                     ds.FillRoundedRectangle(bx, by, fw, 14, 7, 7, br);
             }
@@ -178,7 +176,7 @@ public sealed partial class WallStage
                 if (a.Zone == 0) RaFocusRect(ds, AcLeftX, y, AcLeftW, AcFilterH, AcFilterH / 2);
             }
             bool hot = seg && sel && a.Zone == 0;
-            if (seg && sel) ds.FillRoundedRectangle(AcLeftX, y, AcLeftW, AcFilterH, 22, 22, hot ? GfTint : GfRowSel);
+            if (seg && sel) ds.FillRoundedRectangle(AcLeftX, y, AcLeftW, AcFilterH, 22, 22, hot ? RwC1 : GfRowSel);
             var ink = seg ? (hot ? Color.FromArgb(255, 255, 255, 255) : AcInk) : sel ? AcAccent : AcInk;
             using var f = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 34, VerticalAlignment = CanvasVerticalAlignment.Center };
             ds.DrawText(AcFilters[i], new Windows.Foundation.Rect(AcLeftX + 40, y, AcLeftW - 160, AcFilterH), ink, f);
@@ -214,7 +212,9 @@ public sealed partial class WallStage
         if (rowSel)
         {
             float fy = AcListY + (a.Idx - a.Top) * (AcRowH + AcSep);
-            ds.FillRoundedRectangle(AcListX + 10, fy + 8, AcListW - 20, AcRowH - 16, 22, 22, GfRowSel);
+            // 12-08（jinyu 质疑内缩圆角块）：iOS 列表的选中是整行铺满，贴卡片左右边，首末行跟卡片圆角；盖住上下分隔线
+            using var card = CanvasGeometry.CreateRoundedRectangle(dev, AcListX, AcListY, AcListW, cardH, 30, 30);
+            using (ds.CreateLayer(1, card)) ds.FillRectangle(AcListX, fy - AcSep - 2, AcListW, AcRowH + AcSep * 2 + 4, GfRowSel);
         }
         for (int k = 0; k < shown; k++)
         {
