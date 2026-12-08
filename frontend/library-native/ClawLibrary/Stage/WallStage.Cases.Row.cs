@@ -1032,12 +1032,15 @@ public sealed partial class WallStage
         {
             var (W, H, _, _, _) = RwBracketGeom(RwW, RwH, RwFocus);
             var to = new Vector3(RwSlotX(s, scroll) + RwW / 2 - W / 2 - RwCurPad, RwY + RwH / 2 - H / 2 - RwCurPad, 0);
-            foreach (var v in new Visual[] { rw.Glow, rw.Line, rw.Rim })
+            var all = new Visual[] { rw.Glow, rw.Line, rw.Rim };
+            foreach (var v in all)
             {
-                if (move) v.StartAnimation("Offset", RwSpring(to));
+                if (move) v.StartAnimation("Offset", RwSpring(to, CurMoveK));
                 else { v.StopAnimation("Offset"); v.Offset = to; }
                 if (entry && !Reduced && !move && rw.PanelFocus < 0) { v.Opacity = 0; v.StartAnimation("Opacity", CsS(1, 420, CsQuart, 300)); }
             }
+            // 换了焦点卡：套圈（全局焦点切换动画）；框停在原地、卡片滑过来时也照样套一下
+            if (move && s != p.Prev && rw.PanelFocus < 0 && !rw.XFocus) FocusHoop(all, fade: rw.Line.Opacity > 0.5f);
         }
         RiPoolTo(p, move);
         p.Prev = s;
@@ -1269,12 +1272,14 @@ public sealed partial class WallStage
             var (W, H, _, _, _) = RwBracketGeom(RgW, RgH, RgFocus);
             var o = Slot(s, sr);
             var to = new Vector3(o.X + RgW / 2 - W / 2 - RwCurPad, o.Y + RgH / 2 - H / 2 - RwCurPad, 0);
-            foreach (var v in new Visual[] { rw.Glow, rw.Line, rw.Rim })
+            var all = new Visual[] { rw.Glow, rw.Line, rw.Rim };
+            foreach (var v in all)
             {
-                if (move) v.StartAnimation("Offset", RwSpring(to));
+                if (move) v.StartAnimation("Offset", RwSpring(to, CurMoveK));
                 else { v.StopAnimation("Offset"); v.Offset = to; }
                 if (entry && !Reduced && !move && rw.PanelFocus < 0) { v.Opacity = 0; v.StartAnimation("Opacity", CsS(1, 420, CsQuart, 300)); }
             }
+            if (move && s != p.Prev && rw.PanelFocus < 0 && !rw.XFocus) FocusHoop(all, fade: rw.Line.Opacity > 0.5f);
         }
         p.Prev = s;
     }
@@ -1343,11 +1348,14 @@ public sealed partial class WallStage
     private void RwRingTo(RwChrome rw, int i, bool show, bool move)
     {
         var to = RwRingOffset(Math.Max(0, i));
-        foreach (var v in new Visual[] { rw.RGlow, rw.RLine, rw.RRim })
+        var all = new Visual[] { rw.RGlow, rw.RLine, rw.RRim };
+        bool wasShown = rw.RLine.Opacity > 0.5f;
+        foreach (var v in all)
         {
-            if (move && !Reduced) v.StartAnimation("Offset", RwSpring(to)); else RwJump(v, to);
+            if (move && !Reduced) v.StartAnimation("Offset", RwSpring(to, CurMoveK)); else RwJump(v, to);
             v.StopAnimation("Opacity");
             v.StartAnimation("Opacity", CsS(show ? 1 : 0, CsMs(160), CsQuart));
         }
+        if (move && show && wasShown) FocusHoop(all, fade: true);
     }
 }

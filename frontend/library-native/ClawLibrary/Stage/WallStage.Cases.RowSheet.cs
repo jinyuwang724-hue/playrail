@@ -251,6 +251,7 @@ public sealed partial class WallStage
         page.Sel = Math.Clamp(page.Sel, 0, Math.Max(0, page.Rows.Count - 1));
         rs.Stack.Add(page);
         rs.DiscardArmed = false;
+        rs.AppliedFocus = null;
         RsPaint(rs);
         RsCursorTo(rs, move: false);
         if (animate && !Reduced) RsEnter(rs, open: false);
@@ -294,7 +295,7 @@ public sealed partial class WallStage
         }
         // 焦点框和下箭头：面板放大到位时直接出现（最晚 260 ms）
         bool Cursor() => page.Paint == null ? page.Rows.Count > 0 : RsFocusOf(rs, page) != null;
-        foreach (var v in new Visual[] { rs.Glow, rs.Line, rs.Line2, rs.Rim, rs.Chev }) v.Opacity = 0;
+        foreach (var v in new Visual[] { rs.Glow, rs.Line, rs.Line2, rs.Rim, rs.Chev }) { v.StopAnimation("Opacity"); v.Opacity = 0; }
         After(Math.Min(260, Math.Max(durBody, tRows + stagger * Math.Max(0, items.Count - 1) + 90)), () =>
         {
             if (_rs != rs || rs.EnterSeq != seq || rs.Stack.Count == 0 || rs.Stack[^1] != page) return;
@@ -1208,35 +1209,20 @@ public sealed partial class WallStage
                 if (move && !Reduced && ow > 0)
                 {
                     v.Scale = new Vector3((ow + RmCurPad * 2) / sw, (oh + RmCurPad * 2) / sh, 1);
-                    v.StartAnimation("Scale", RwSpring(Vector3.One));
+                    v.StartAnimation("Scale", RwSpring(Vector3.One, CurMoveK));
                 }
                 else v.Scale = Vector3.One;
             }
         }
-        bool morphing = MathF.Abs(rs.Glow.Scale.X - 1) > 0.001f;
-        float dy = to.Y - rs.Glow.Offset.Y;
-        foreach (var v in new Visual[] { rs.Glow, rs.Line, rs.Line2, rs.Rim })
+        bool wasShown = rs.Glow.Opacity > 0.5f, morph = MathF.Abs(rs.Glow.Scale.X - 1) > 0.001f || MathF.Abs(rs.Glow.Scale.Y - 1) > 0.001f;
+        var all = new Visual[] { rs.Glow, rs.Line, rs.Line2, rs.Rim };
+        foreach (var v in all)
         {
-            if (move && !Reduced) v.StartAnimation("Offset", RwSpring(to)); else RwJump(v, to);
-            if (move && !Reduced && !morphing) RsStretch(v, dy, H);
+            if (move && !Reduced) v.StartAnimation("Offset", RwSpring(to, CurMoveK)); else RwJump(v, to);
+            v.StopAnimation("Opacity");
             v.Opacity = show ? 1 : 0;
         }
-    }
-
-    /// <summary>
-    /// 行间移动时焦点框先拉长再缩回（Cocoon：括号像橡皮筋一样被拽过去）：竖向放大到 1 + 行程 / 高度 × 0.35（最多 1.45），
-    /// 约 70 ms 到最长、220 ms 回到原样；锚点在中心，和位置弹簧一起走。
-    /// </summary>
-    private void RsStretch(Visual v, float dy, float h)
-    {
-        if (MathF.Abs(dy) < 1 || h <= 0) return;
-        float k = 1 + MathF.Min(0.45f, MathF.Abs(dy) / h * 0.35f);
-        var a = G.C.CreateVector3KeyFrameAnimation();
-        a.InsertKeyFrame(0, Vector3.One, G.Linear);
-        a.InsertKeyFrame(0.3f, new Vector3(1, k, 1), G.Ease(new Bezier(0.3f, 0f, 0.4f, 1f)));
-        a.InsertKeyFrame(1, Vector3.One, G.Ease(new Bezier(0.22f, 1f, 0.36f, 1f)));
-        a.Duration = TimeSpan.FromMilliseconds(230);
-        v.StartAnimation("Scale", a);
+        if (move && show) FocusHoop(all, fade: wasShown, scale: !morph);   // 套圈（全局焦点切换动画）
     }
 
     // ---------------- 输入 ----------------

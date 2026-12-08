@@ -24,6 +24,55 @@ public sealed partial class WallStage
         public Visual[] All => new Visual[] { Glow, Line, Line2, Rim };
     }
 
+    // ---------------- 焦点切换动画：套圈（12-09 jinyu 从 demo 里选的 C） ----------------
+    // 全局所有焦点框换目标时都走这一套：位置 / 大小用临界阻尼弹簧（刚度 420）移过去；同时整框
+    //   0–120 ms 缩到 0.94、变淡到 55 %（离开），120–240 ms 放大到 1.07、亮回来（落下），240–400 ms 收到 0.988，400–540 ms 回到 1（收紧）。
+    // 缩放用图层自己的 Scale（锚点在中心），四边移动同样的距离（短边 × 比例），宽框不会被甩出去；尺寸也在变（行 ↔ 选项、卡片 ↔ 按钮）时 Scale 已经被「从旧大小弹到新大小」占着，那次只做变淡，不套圈缩放。
+    // demo：https://claude.ai/artifact/LHHzCaK5uGd3BE6jxUpbz2
+    private const float CurMoveK = 420;
+
+    /// <summary>
+    /// 对一组焦点框图层播一次「套圈」。fade = 框现在是显示着的（隐藏中的框不碰透明度，免得把它带出来）；
+    /// scale = false：Scale 正被尺寸变化的弹簧占着，只做变淡。
+    /// </summary>
+    private void FocusHoop(IReadOnlyList<Visual> vs, bool fade, bool scale = true)
+    {
+        if (Reduced || vs.Count == 0) return;
+        try
+        {
+            var eo = G.Ease(new Bezier(0.33f, 1f, 0.68f, 1f));
+            var eio = G.Ease(new Bezier(0.65f, 0f, 0.35f, 1f));
+            foreach (var v in vs)
+            {
+                if (scale)
+                {
+                    // 四边往里 / 往外走同样的距离（按短边算），不是整框等比缩放：整行宽的框等比放大 7 % 两头会各甩出去一百多像素
+                    float w = MathF.Max(1, v.Size.X), h = MathF.Max(1, v.Size.Y), half = MathF.Min(w, h) / 2;
+                    Vector3 S(float s) => new(1 + 2 * (s - 1) * half / w, 1 + 2 * (s - 1) * half / h, 1);
+                    v.CenterPoint = new Vector3(w / 2, h / 2, 0);
+                    var k = G.C.CreateVector3KeyFrameAnimation();
+                    k.InsertKeyFrame(0f, Vector3.One, G.Linear);
+                    k.InsertKeyFrame(120f / 540, S(0.94f), eo);
+                    k.InsertKeyFrame(240f / 540, S(1.07f), eo);
+                    k.InsertKeyFrame(400f / 540, S(0.988f), eio);
+                    k.InsertKeyFrame(1f, Vector3.One, eio);
+                    k.Duration = TimeSpan.FromMilliseconds(540);
+                    v.StartAnimation("Scale", k);
+                }
+                if (fade)
+                {
+                    var o = G.C.CreateScalarKeyFrameAnimation();
+                    o.InsertKeyFrame(0f, 1f, G.Linear);
+                    o.InsertKeyFrame(0.5f, 0.55f, eo);
+                    o.InsertKeyFrame(1f, 1f, eo);
+                    o.Duration = TimeSpan.FromMilliseconds(240);
+                    v.StartAnimation("Opacity", o);
+                }
+            }
+        }
+        catch (Exception ex) { Log.Warn($"focus hoop: {ex.Message}"); }
+    }
+
     /// <summary>新建一套焦点框精灵（放在 parent 最上面），一开始全透明。</summary>
     private CurSet CurNew(ContainerVisual parent)
     {
@@ -148,7 +197,7 @@ public sealed partial class WallStage
                 if (move && !Reduced && ow > 0)
                 {
                     v.Scale = new Vector3((ow + RmCurPad * 2) / sw, (oh + RmCurPad * 2) / sh, 1);
-                    v.StartAnimation("Scale", RwSpring(Vector3.One));
+                    v.StartAnimation("Scale", RwSpring(Vector3.One, CurMoveK));
                 }
                 else { v.StopAnimation("Scale"); v.Scale = Vector3.One; }
             }
@@ -161,8 +210,9 @@ public sealed partial class WallStage
         if (same) return;
         foreach (var v in c.All)
         {
-            if (move && !Reduced) v.StartAnimation("Offset", RwSpring(to)); else RwJump(v, to);
+            if (move && !Reduced) v.StartAnimation("Offset", RwSpring(to, CurMoveK)); else RwJump(v, to);
         }
+        if (move) FocusHoop(c.All, fade: c.Shown, scale: !resize);
     }
 
     private void CurPaint(CurSet cs, float W, float H, float r)

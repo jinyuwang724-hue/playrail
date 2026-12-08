@@ -881,22 +881,6 @@ public sealed partial class WallStage
 
     private CurSet SpCur(SpState sp) => sp.CurS ??= new CurSet { Glow = sp.Glow, Line = sp.Line, Line2 = sp.Line2, Rim = sp.Rim };
 
-    /// <summary>橡皮筋：沿移动方向先拉长再缩回（同二级页 RsStretch，横向移动拉宽）。</summary>
-    private void SpStretch(Visual v, float dx, float dy, float w, float h)
-    {
-        bool horiz = MathF.Abs(dx) > MathF.Abs(dy);
-        float d = horiz ? MathF.Abs(dx) : MathF.Abs(dy), size = horiz ? w : h;
-        if (d < 1 || size <= 0) return;
-        float k = 1 + MathF.Min(0.45f, d / size * 0.35f);
-        var peak = horiz ? new Vector3(k, 1, 1) : new Vector3(1, k, 1);
-        var a = G.C.CreateVector3KeyFrameAnimation();
-        a.InsertKeyFrame(0, Vector3.One, G.Linear);
-        a.InsertKeyFrame(0.3f, peak, G.Ease(new Bezier(0.3f, 0f, 0.4f, 1f)));
-        a.InsertKeyFrame(1, Vector3.One, G.Ease(new Bezier(0.22f, 1f, 0.36f, 1f)));
-        a.Duration = TimeSpan.FromMilliseconds(230);
-        v.StartAnimation("Scale", a);
-    }
-
     // ---------------- 输入 ----------------
 
     private void SpMove(Direction dir)

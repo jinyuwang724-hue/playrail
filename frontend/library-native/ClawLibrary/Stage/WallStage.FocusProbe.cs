@@ -23,6 +23,18 @@ public sealed partial class WallStage
         try
         {
             if (_cs?.Page is not { } p) throw new InvalidOperationException("no page");
+            // 首页卡片排 → 游戏菜单 → 右侧栏，各录一次换焦点
+            if (p.Style == HomeStyle.Row && p.Tab == 0)
+            {
+                await Clip("home-right", () => Move(Direction.Right), 600);
+                await Task.Delay(500);
+                RmShow(p); await Task.Delay(1000);
+                await Clip("menu-down", () => Move(Direction.Down), 600);
+                Back(); await Task.Delay(900);
+                SpOpen(p); await Task.Delay(1500);
+                await Clip("side-down", () => Move(Direction.Down), 600);
+                Back(); await Task.Delay(1000);
+            }
             var s = new SrState { Query = "a", Searched = true };
             s.Results = SearchItems("a").Where(g => g.Kind == ItemKind.Game).Take(60).ToList();
             s.Sel = s.Results.Count > 0 ? 0 : -1;
