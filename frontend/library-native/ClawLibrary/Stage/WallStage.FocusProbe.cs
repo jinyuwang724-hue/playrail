@@ -28,6 +28,13 @@ public sealed partial class WallStage
             {
                 await Clip("home-right", () => Move(Direction.Right), 600);
                 await Task.Delay(500);
+                // 卡片 ↑ 到成就 / 顶栏 / 页签，再 ↓ 回来：各套焦点框之间的交接
+                for (int i = 1; i <= 3; i++) { await Clip("h-u" + i, () => Move(Direction.Up), 600); await Task.Delay(300); }
+                for (int i = 1; i <= 3; i++) { await Clip("h-d" + i, () => Move(Direction.Down), 600); await Task.Delay(300); }
+                // h-d3 是卡片 ↓ 到下面那部分；再 ↑ 回卡片
+                await Task.Delay(600);
+                await Clip("h-back", () => Move(Direction.Up), 700);
+                await Task.Delay(600);
                 RmShow(p); await Task.Delay(1000);
                 await Clip("menu-down", () => Move(Direction.Down), 600);
                 Back(); await Task.Delay(900);

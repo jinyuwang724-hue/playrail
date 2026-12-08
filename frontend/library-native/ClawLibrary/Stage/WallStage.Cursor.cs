@@ -73,6 +73,45 @@ public sealed partial class WallStage
         catch (Exception ex) { Log.Warn($"focus hoop: {ex.Message}"); }
     }
 
+    // ---------------- 焦点框之间交接（12-09 jinyu「从游戏卡片切换就没有动画」） ----------------
+    // 首页上卡片、左上页签圆环、搜索 / 排序 / 成就那排、✕ 各有自己的一套焦点框；以前焦点从一套换到另一套时，
+    // 旧的淡出、新的在目标上原地淡入，看起来就是一跳。现在交出去的一方先记下自己的框（中心 + 大小，页面设计坐标），
+    // 接手的一方在 300 ms 内出现的话，就从这个框的位置和大小弹到自己的目标（位置 + 大小两个弹簧，和同一套框换尺寸一样）。
+    private (Vector2 C, Vector2 S, long At)? _hand;
+    private const int CurHandMs = 300;
+
+    private void HandOff(Vector2 center, Vector2 box) => _hand = (center, box, Environment.TickCount64);
+    private void HandOff(CurSet? c, float dy = 0)
+    {
+        if (c is { HasTo: true, Shown: true } && c.W > 0) HandOff(new Vector2(c.To.X + RmCurPad + c.W / 2, c.To.Y + RmCurPad + c.H / 2 + dy), new Vector2(c.W, c.H));
+    }
+
+    private bool HandTake(out Vector2 center, out Vector2 box)
+    {
+        center = box = default;
+        if (_hand is not { } h) return false;
+        _hand = null;
+        if (Environment.TickCount64 - h.At > CurHandMs || Reduced) return false;
+        center = h.C; box = h.S;
+        return true;
+    }
+
+    /// <summary>接手的焦点框从交出的框（fromC / fromS）弹到自己的位置 to（精灵左上角）；sprite = 精灵尺寸，box = 框尺寸。</summary>
+    private void FlyFrom(IReadOnlyList<Visual> vs, Vector2 fromC, Vector2 fromS, Vector3 to, Vector2 sprite, Vector2 box)
+    {
+        var scale = new Vector3(Math.Clamp(fromS.X / MathF.Max(1, box.X), 0.2f, 5f), Math.Clamp(fromS.Y / MathF.Max(1, box.Y), 0.2f, 5f), 1);
+        foreach (var v in vs)
+        {
+            v.StopAnimation("Offset");
+            v.StopAnimation("Scale");
+            v.CenterPoint = new Vector3(sprite.X / 2, sprite.Y / 2, 0);
+            v.Offset = new Vector3(fromC.X - sprite.X / 2, fromC.Y - sprite.Y / 2, 0);
+            v.Scale = scale;
+            v.StartAnimation("Offset", RwSpring(to, CurMoveK));
+            v.StartAnimation("Scale", RwSpring(Vector3.One, CurMoveK));
+        }
+    }
+
     /// <summary>新建一套焦点框精灵（放在 parent 最上面），一开始全透明。</summary>
     private CurSet CurNew(ContainerVisual parent)
     {
@@ -205,6 +244,13 @@ public sealed partial class WallStage
         // 11-26 jinyu：上下移动 / 连按时焦点框偶尔「往外一扩」像抽搐 —— 原因是这里的橡皮筋拉伸：
         // 距离拿 Visual.Offset 算，动画跑着时那是很久以前的静态值，原地重画（读数刷新、内容刷新）也会算出一大段距离，
         // 框就突然拉长 45 %；连按时每次又从 1 重新开始拉。现在不拉伸，只用位置弹簧；目标没变就不重启动画。
+        if (!move && HandTake(out var hc, out var hs))
+        {
+            if (resize || c.W != W) CurPaint(c, W, H, r);
+            c.To = to; c.HasTo = true;
+            FlyFrom(c.All, hc, hs, to, new Vector2(sw, sh), new Vector2(W, H));
+            return;
+        }
         bool same = c.HasTo && Vector3.Distance(c.To, to) < 0.25f && !resize;
         c.To = to; c.HasTo = true;
         if (same) return;

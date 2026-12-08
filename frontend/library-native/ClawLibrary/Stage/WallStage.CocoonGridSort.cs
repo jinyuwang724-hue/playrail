@@ -815,7 +815,8 @@ public sealed partial class WallStage
     private bool CgEnterFromCards(CsPage p, RwChrome rw)
     {
         if (!_cg.TryGetValue(p, out var cg)) return false;
-        if (rw.XFocus) RwXFocus(p, false, quiet: true);
+        if (rw.XFocus) { HandOff(rw.XCur); RwXFocus(p, false, quiet: true); }
+        else RwHandCard(rw);
         int selIdx = Math.Clamp(p.Sel, 0, Math.Max(0, p.Items.Count - 1));
         float cardCx = p.Tab == 0
             ? RwSlotX(selIdx, RwScrollIndex(selIdx, Math.Max(1, p.Items.Count))) + RwW / 2
@@ -834,6 +835,7 @@ public sealed partial class WallStage
     private bool CgEnterFromTabs(CsPage p, RwChrome rw)
     {
         if (!_cg.TryGetValue(p, out var cg)) return false;
+        RwHandRing(rw.PanelFocus);
         RwRingTo(rw, rw.PanelFocus, show: false, move: false);
         rw.PanelFocus = CgSearchFocus;
         CuePan(-0.4f);
@@ -894,6 +896,7 @@ public sealed partial class WallStage
                 break;
             }
             case Direction.Up:
+                HandOff(cg.Cur);
                 if (cg.Cur.Shown) CurShow(cg.Cur, false, 120);
                 rw.PanelFocus = Math.Max(0, Array.IndexOf(RwTabs, p.Tab));
                 RwRingTo(rw, rw.PanelFocus, show: true, move: false);

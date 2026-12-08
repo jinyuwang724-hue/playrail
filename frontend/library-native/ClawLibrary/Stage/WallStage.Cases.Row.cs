@@ -82,6 +82,10 @@ public sealed partial class WallStage
         public CompositionPropertySet? FlowProps;
         /// <summary>焦点框平时住的容器：在组件层（Content，LayerVisual）正上方、位置和透明度跟着 Content 走（见 RwAttach）。</summary>
         public ContainerVisual? CurBox;
+        /// <summary>卡片焦点框现在的目标（精灵左上角）和框尺寸；FlyPending = 下次排版时从交接来的框飞过来。</summary>
+        public Vector3 CurAt;
+        public Vector2 CurBoxSize;
+        public bool FlyPending;
         public string Drawn = "";
         public float Raster;
         public bool Live;   // 在播动态横幅、面板用实时磨砂（WallStage.LiveFrost.cs）：亮色主题下字色固定深色
@@ -1032,6 +1036,7 @@ public sealed partial class WallStage
         {
             var (W, H, _, _, _) = RwBracketGeom(RwW, RwH, RwFocus);
             var to = new Vector3(RwSlotX(s, scroll) + RwW / 2 - W / 2 - RwCurPad, RwY + RwH / 2 - H / 2 - RwCurPad, 0);
+            rw.CurAt = to; rw.CurBoxSize = new Vector2(W, H);
             var all = new Visual[] { rw.Glow, rw.Line, rw.Rim };
             foreach (var v in all)
             {
@@ -1041,6 +1046,7 @@ public sealed partial class WallStage
             }
             // 换了焦点卡：套圈（全局焦点切换动画）；框停在原地、卡片滑过来时也照样套一下
             if (move && s != p.Prev && rw.PanelFocus < 0 && !rw.XFocus) FocusHoop(all, fade: rw.Line.Opacity > 0.5f);
+            RwCursorFly(rw);
         }
         RiPoolTo(p, move);
         p.Prev = s;
@@ -1063,7 +1069,8 @@ public sealed partial class WallStage
     private void RwPanelEnter(CsPage p)
     {
         if (p.Rw is not { } rw) return;
-        if (rw.XFocus) RwXFocus(p, false, quiet: true);
+        if (rw.XFocus) { HandOff(rw.XCur); RwXFocus(p, false, quiet: true); }
+        else if (rw.PanelFocus < 0) RwHandCard(rw);
         CgHideCursor(p);
         rw.PanelFocus = Math.Max(0, Array.IndexOf(RwTabs, p.Tab));
         CuePan(-0.6f);
@@ -1075,6 +1082,7 @@ public sealed partial class WallStage
     private void RwPanelLeave(CsPage p)
     {
         if (p.Rw is not { } rw || rw.PanelFocus < 0) return;
+        if (_cg.TryGetValue(p, out var cgl) && cgl.Cur.Shown) HandOff(cgl.Cur); else if (rw.PanelFocus < RwTabs.Length) RwHandRing(rw.PanelFocus);
         RwRingTo(rw, rw.PanelFocus, show: false, move: false);
         CgHideCursor(p);
         rw.PanelFocus = -1;
@@ -1101,7 +1109,32 @@ public sealed partial class WallStage
     private void RwCursorShow(CsPage p, bool on)
     {
         if (p.Rw is not { } rw) return;
+        rw.FlyPending = on && _hand != null;
         foreach (var v in new Visual[] { rw.Glow, rw.Line, rw.Rim }) { v.StopAnimation("Opacity"); v.StartAnimation("Opacity", CsS(on ? 1 : 0, CsMs(160), CsQuart)); }
+    }
+
+    /// <summary>卡片焦点框交出去：记下它现在的框。</summary>
+    private void RwHandCard(RwChrome rw)
+    {
+        if (rw.CurBoxSize.X <= 0) return;
+        HandOff(new Vector2(rw.CurAt.X + RwCurPad + rw.CurBoxSize.X / 2, rw.CurAt.Y + RwCurPad + rw.CurBoxSize.Y / 2), rw.CurBoxSize);
+    }
+
+    /// <summary>页签圆环交出去。</summary>
+    private void RwHandRing(int i)
+    {
+        var o = RwRingOffset(Math.Max(0, i));
+        HandOff(new Vector2(o.X + RwRingSize / 2, o.Y + RwRingSize / 2), new Vector2(2 * RwRingR, 2 * RwRingR));
+    }
+
+    /// <summary>卡片焦点框接手：从交出的框飞到 CurAt（排版算好以后调）。</summary>
+    private void RwCursorFly(RwChrome rw)
+    {
+        if (!rw.FlyPending) return;
+        rw.FlyPending = false;
+        if (!HandTake(out var c, out var s) || rw.CurBoxSize.X <= 0) return;
+        var box = rw.CurBoxSize;
+        FlyFrom(new Visual[] { rw.Glow, rw.Line, rw.Rim }, c, s, rw.CurAt, new Vector2(box.X + RwCurPad * 2, box.Y + RwCurPad * 2), box);
     }
 
     private void RwMove(CsPage p, Direction dir)
@@ -1272,6 +1305,7 @@ public sealed partial class WallStage
             var (W, H, _, _, _) = RwBracketGeom(RgW, RgH, RgFocus);
             var o = Slot(s, sr);
             var to = new Vector3(o.X + RgW / 2 - W / 2 - RwCurPad, o.Y + RgH / 2 - H / 2 - RwCurPad, 0);
+            rw.CurAt = to; rw.CurBoxSize = new Vector2(W, H);
             var all = new Visual[] { rw.Glow, rw.Line, rw.Rim };
             foreach (var v in all)
             {
@@ -1280,6 +1314,7 @@ public sealed partial class WallStage
                 if (entry && !Reduced && !move && rw.PanelFocus < 0) { v.Opacity = 0; v.StartAnimation("Opacity", CsS(1, 420, CsQuart, 300)); }
             }
             if (move && s != p.Prev && rw.PanelFocus < 0 && !rw.XFocus) FocusHoop(all, fade: rw.Line.Opacity > 0.5f);
+            RwCursorFly(rw);
         }
         p.Prev = s;
     }
@@ -1357,5 +1392,7 @@ public sealed partial class WallStage
             v.StartAnimation("Opacity", CsS(show ? 1 : 0, CsMs(160), CsQuart));
         }
         if (move && show && wasShown) FocusHoop(all, fade: true);
+        else if (show && !move && HandTake(out var hc, out var hs))
+            FlyFrom(all, hc, hs, to, new Vector2(RwRingSize, RwRingSize), new Vector2(2 * RwRingR, 2 * RwRingR));
     }
 }

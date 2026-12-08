@@ -209,7 +209,9 @@ public sealed partial class WallStage
         rw.XFocus = on;
         if (on && !p.Cases.ContainsKey(p.Sel)) { rw.XFocus = false; return; }
         if (rw.XCur == null && rw.Glow.Parent is ContainerVisual host) rw.XCur = CurNew(host);
+        if (on) RwHandCard(rw); else if (!quiet) HandOff(rw.XCur);
         RwCursorShow(p, !on);
+        if (!on && !quiet) RwCursorFly(rw);
         if (rw.XCur is not { } xc) return;
         if (on && p.Cases.TryGetValue(p.Sel, out var c))
         {

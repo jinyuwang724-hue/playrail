@@ -145,6 +145,10 @@ public sealed partial class WallStage
         hd.Md.Add(HdNewCard(hd.RowMd, HdEdge, HdMdW, HdMdH));
         HdRowsBuild(hd);
         hd.Zone = 1; hd.Idx[1] = 0;
+        // 12-09 jinyu：从游戏卡按 ↓ 焦点框没有动画。卡片的框交出来（首页内容坐标 → 这部分的坐标差一整屏 CsH，两边一起滚，差值不变），
+        // 下面落第一张时从卡片那里飞过去，不再原地淡入
+        bool fly = !touch && !Reduced && rw.PanelFocus < 0 && !rw.XFocus && rw.CurBoxSize.X > 0;
+        if (fly) HandOff(new Vector2(rw.CurAt.X + RwCurPad + rw.CurBoxSize.X / 2, rw.CurAt.Y + RwCurPad + rw.CurBoxSize.Y / 2 - CsH), rw.CurBoxSize);
         // 唯一焦点（12-05 jinyu）：焦点到下面这部分时，首页的游戏卡不再放大、不压暗别的卡，焦点框和卡下面的光台都收起来
         RwCardFocusChanged(p);
 
@@ -153,7 +157,7 @@ public sealed partial class WallStage
         var r0 = HdRect(hd);
         CurToCocoon(hd.Cur, r0.X, r0.Y, r0.W, r0.H, r0.R, move: false);   // 框先落在第一张上，跟着整页一起滚上来
         HdFocus(hd, move: !touch);
-        CurShow(hd.Cur, true, 200, touch ? 0 : 160);
+        CurShow(hd.Cur, true, fly ? 120 : 200, fly || touch ? 0 : 160);
         long tBuild = swOpen.ElapsedMilliseconds;
         // 12-05：分几轮画（每轮一帧提交一次）：一次把十几块实时玻璃都建出来，合成器那一帧要建一堆屏外图，滑到一半顿 70–90 ms。
         // 按露出来的先后：控制中心那排（最先露出来）→ 速览那排 → 媒体那排（还在屏幕下面）。
@@ -191,6 +195,7 @@ public sealed partial class WallStage
         hd.Poll?.Stop();
         Log.Info("home down close");
         int gen = ++hd.Gen;
+        if (!instant && !Reduced) HandOff(hd.Cur, CsH);   // 框从这部分飞回游戏卡（坐标差一整屏）
         RwCardFocusChanged(hd.Page);   // 焦点回到首页的游戏卡：放大、光台、焦点框都回来
         if (instant || Reduced)
         {
