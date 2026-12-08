@@ -69,15 +69,4 @@ public sealed partial class WallStage
         foreach (var sy in seps) ds.FillRectangle(x + 40, sy + 1, w - 40, 1.5f, line);
     }
 
-    /// <summary>
-    /// 筛选（12-08 第二版，jinyu：外面一圈玻璃大框不对）：不要外框，未选中的就是字；
-    /// 选中那项是一颗 iOS 27 玻璃胶囊（标签栏里选中的那颗泡）。手柄焦点在这组时，胶囊再描一圈亮边。
-    /// </summary>
-    private void GfSegments(CanvasDrawingSession ds, float x, float y0, float w, float itemH, float pitch, int count, int sel, bool focused)
-    {
-        float sy = y0 + sel * pitch;
-        GfPill(ds, x, sy, w, itemH, itemH / 2);
-        if (focused)
-            ds.DrawRoundedRectangle(x + 1.5f, sy + 1.5f, w - 3, itemH - 3, itemH / 2 - 1.5f, itemH / 2 - 1.5f, Color.FromArgb(CocoonPalette.Dark ? (byte)210 : (byte)255, 255, 255, 255), 3);
-    }
 }

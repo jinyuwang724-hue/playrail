@@ -151,8 +151,9 @@ public sealed partial class WallStage
         }
 
         // 筛选
-        bool seg = RsBareNow;   // 12-08：玻璃分段控件
-        if (seg) GfSegments(ds, AcLeftX, AcFilterY, AcLeftW, AcFilterH, AcFilterPitch, AcFilters.Length, a.Filter, a.Zone == 0);
+        // 12-08 第三版（jinyu：选中还是 Cocoon 味——横贯整列的凸起胶囊 + 紫字）：照 iPadOS / iOS 27 侧栏选中——
+        // 平的圆角块（不是胶囊、不凸起、没投影），焦点不在这组时是灰块、字照常；手柄焦点在这组时块变主题色、字变白。
+        bool seg = RsBareNow;
         for (int i = 0; i < AcFilters.Length; i++)
         {
             float y = AcFilterY + i * AcFilterPitch;
@@ -168,14 +169,16 @@ public sealed partial class WallStage
                 }
                 if (a.Zone == 0) RaFocusRect(ds, AcLeftX, y, AcLeftW, AcFilterH, AcFilterH / 2);
             }
-            var ink = sel ? CpAccentInk : RmInk;
+            bool hot = seg && sel && a.Zone == 0;
+            if (seg && sel) ds.FillRoundedRectangle(AcLeftX, y, AcLeftW, AcFilterH, 22, 22, hot ? RwC1 : GfRowSel);
+            var ink = seg ? (hot ? Color.FromArgb(255, 255, 255, 255) : RmInk) : sel ? CpAccentInk : RmInk;
             using var f = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 34, VerticalAlignment = CanvasVerticalAlignment.Center };
             ds.DrawText(AcFilters[i], new Windows.Foundation.Rect(AcLeftX + 40, y, AcLeftW - 160, AcFilterH), ink, f);
             int n = i switch { 0 => total, 1 => done, _ => total - done };
             if (a.Set != null)
             {
                 using var fn = new CanvasTextFormat { FontFamily = RwPoppins, FontSize = 30, HorizontalAlignment = CanvasHorizontalAlignment.Right, VerticalAlignment = CanvasVerticalAlignment.Center };
-                ds.DrawText(n.ToString(), new Windows.Foundation.Rect(AcLeftX + AcLeftW - 160, y, 124, AcFilterH), sel ? ink : RsSub, fn);
+                ds.DrawText(n.ToString(), new Windows.Foundation.Rect(AcLeftX + AcLeftW - 160, y, 124, AcFilterH), hot ? Color.FromArgb(210, 255, 255, 255) : sel && !seg ? ink : RsSub, fn);
             }
         }
 
