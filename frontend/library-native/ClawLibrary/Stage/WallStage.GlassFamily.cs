@@ -70,18 +70,14 @@ public sealed partial class WallStage
     }
 
     /// <summary>
-    /// 分段筛选（iOS 27 标签栏 / 分段控件）：几项装在一个玻璃胶囊里，选中那项是玻璃里压深的一块（iOS 27 选中变深）；
-    /// 手柄焦点在这一组上时，选中那块再描一圈亮的高光边。
+    /// 筛选（12-08 第二版，jinyu：外面一圈玻璃大框不对）：不要外框，未选中的就是字；
+    /// 选中那项是一颗 iOS 27 玻璃胶囊（标签栏里选中的那颗泡）。手柄焦点在这组时，胶囊再描一圈亮边。
     /// </summary>
     private void GfSegments(CanvasDrawingSession ds, float x, float y0, float w, float itemH, float pitch, int count, int sel, bool focused)
     {
-        const float pad = 6;
-        float h = (count - 1) * pitch + itemH + pad * 2;
-        GfPill(ds, x - pad, y0 - pad, w + pad * 2, h, itemH / 2 + pad);
         float sy = y0 + sel * pitch;
-        bool dark = CocoonPalette.Dark;
-        ds.FillRoundedRectangle(x, sy, w, itemH, itemH / 2, itemH / 2, dark ? Color.FromArgb(120, 0, 0, 0) : Color.FromArgb(26, 0, 0, 0));
+        GfPill(ds, x, sy, w, itemH, itemH / 2);
         if (focused)
-            ds.DrawRoundedRectangle(x + 1.5f, sy + 1.5f, w - 3, itemH - 3, itemH / 2 - 1.5f, itemH / 2 - 1.5f, Color.FromArgb(dark ? (byte)200 : (byte)255, 255, 255, 255), 3);
+            ds.DrawRoundedRectangle(x + 1.5f, sy + 1.5f, w - 3, itemH - 3, itemH / 2 - 1.5f, itemH / 2 - 1.5f, Color.FromArgb(CocoonPalette.Dark ? (byte)210 : (byte)255, 255, 255, 255), 3);
     }
 }
