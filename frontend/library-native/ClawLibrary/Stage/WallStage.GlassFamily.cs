@@ -49,10 +49,20 @@ public sealed partial class WallStage
     }
     // ---------------- 12-08：纯色实体底 + 玻璃控件（jinyu：背景全用纯色实体，按钮、开关用液态玻璃；选中态照 iOS 27） ----------------
     /// <summary>浮窗：纯色，不画渐变和高光边。暗色 #1E1F23（不是纯黑），亮色 #F2F2F7。</summary>
-    private static Color GfSheetColor => CocoonPalette.Dark ? Color.FromArgb(255, 0x1E, 0x1F, 0x23) : Color.FromArgb(255, 0xF2, 0xF2, 0xF7);
-    private static Color GfCardColor => CocoonPalette.Dark ? Color.FromArgb(255, 0x2B, 0x2C, 0x31) : Color.FromArgb(255, 0xFF, 0xFF, 0xFF);
+    // 12-08 取色对齐苹果系统色。浮窗在暗色下用「抬升」那组（iOS 弹出的面板就是这组）：
+    //   底 systemBackground(elevated) #1C1C1E / 卡 secondarySystemBackground(elevated) #2C2C2E / 选中 systemGray4 #3A3A3C；
+    //   亮色 systemGroupedBackground #F2F2F7 / 白卡 / systemGray4 #D1D1D6。分隔线 opaqueSeparator #38383A / #C6C6C8。
+    //   文字 label / secondaryLabel（60 %）/ tertiaryLabel（30 %）；强调色 systemBlue #0A84FF / #007AFF；轨道 systemFill。
+    private static Color GfSheetColor => CocoonPalette.Dark ? Color.FromArgb(255, 0x1C, 0x1C, 0x1E) : Color.FromArgb(255, 0xF2, 0xF2, 0xF7);
+    private static Color GfCardColor => CocoonPalette.Dark ? Color.FromArgb(255, 0x2C, 0x2C, 0x2E) : Color.FromArgb(255, 0xFF, 0xFF, 0xFF);
+    private static Color GfSeparator => CocoonPalette.Dark ? Color.FromArgb(255, 0x38, 0x38, 0x3A) : Color.FromArgb(255, 0xC6, 0xC6, 0xC8);
+    private static Color GfLabel => CocoonPalette.Dark ? Color.FromArgb(255, 255, 255, 255) : Color.FromArgb(255, 0, 0, 0);
+    private static Color GfLabel2 => CocoonPalette.Dark ? Color.FromArgb(153, 0xEB, 0xEB, 0xF5) : Color.FromArgb(153, 0x3C, 0x3C, 0x43);
+    private static Color GfLabel3 => CocoonPalette.Dark ? Color.FromArgb(77, 0xEB, 0xEB, 0xF5) : Color.FromArgb(77, 0x3C, 0x3C, 0x43);
+    private static Color GfTint => CocoonPalette.Dark ? Color.FromArgb(255, 0x0A, 0x84, 0xFF) : Color.FromArgb(255, 0x00, 0x7A, 0xFF);
+    private static Color GfFill => CocoonPalette.Dark ? Color.FromArgb(92, 0x78, 0x78, 0x80) : Color.FromArgb(51, 0x78, 0x78, 0x80);
     /// <summary>列表行被选中 / 手柄焦点：卡片里一块圆角高亮（iOS 列表选中），不再用括号框。</summary>
-    private static Color GfRowSel => CocoonPalette.Dark ? Color.FromArgb(255, 0x3D, 0x3E, 0x45) : Color.FromArgb(255, 0xE4, 0xE4, 0xEA);
+    private static Color GfRowSel => CocoonPalette.Dark ? Color.FromArgb(255, 0x3A, 0x3A, 0x3C) : Color.FromArgb(255, 0xD1, 0xD1, 0xD6);
 
     private bool RsBareNow => _rs is { Bare: true } r && r.Stack.Count > 0 && r.Stack[^1].Bare;
 
@@ -62,11 +72,10 @@ public sealed partial class WallStage
     /// <summary>分组卡：纯色，比浮窗亮一级，没有投影、描边、高光。</summary>
     private void GfPlatter(CanvasDrawingSession ds, float x, float y, float w, float h, float r, List<float>? seps)
     {
-        bool dark = CocoonPalette.Dark;
         ds.FillRoundedRectangle(x, y, w, h, r, r, GfCardColor);
         if (seps == null) return;
-        var line = dark ? Color.FromArgb(255, 0x3A, 0x3B, 0x41) : Color.FromArgb(255, 0xE5, 0xE5, 0xEA);
-        foreach (var sy in seps) ds.FillRectangle(x + 40, sy + 1, w - 40, 1.5f, line);
+        // 分隔线照 iOS：从文字起点画到右边（图标下面不画），1 px
+        foreach (var sy in seps) ds.FillRectangle(x + 142, sy + 1.5f, w - 142, 1.2f, GfSeparator);
     }
 
 }

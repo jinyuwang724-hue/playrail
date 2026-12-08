@@ -107,6 +107,11 @@ public sealed partial class WallStage
 
     // ---------------- 画 ----------------
 
+    // 12-08：液态玻璃浮窗（RsBareNow）用苹果系统色的文字灰阶和强调色
+    private Color AcInk => RsBareNow ? GfLabel : RmInk;
+    private Color AcSub => RsBareNow ? GfLabel2 : RsSub;
+    private Color AcAccent => RsBareNow ? GfTint : CpAccentInk;
+
     private void AcPaint(CanvasDrawingSession ds, AcState a, LibraryItem g)
     {
         var dev = ds.Device;
@@ -136,17 +141,20 @@ public sealed partial class WallStage
             using var small = new CanvasTextLayout(dev, $"/ {total}", smallF, 400, 100);
             float bw = (float)big.LayoutBounds.Width, sw = (float)small.LayoutBounds.Width, gap = 14;
             float x0 = cx - (bw + gap + sw) / 2;
-            ds.DrawTextLayout(big, x0, py, RmInk);
-            ds.DrawTextLayout(small, x0 + bw + gap, py + (float)(big.LayoutBounds.Height - small.LayoutBounds.Height) - 8, RsSub);
+            ds.DrawTextLayout(big, x0, py, AcInk);
+            ds.DrawTextLayout(small, x0 + bw + gap, py + (float)(big.LayoutBounds.Height - small.LayoutBounds.Height) - 8, AcSub);
             float by = py + 112, bwid = AcLeftW - 40, bx = AcLeftX + 20;
-            if (CocoonPalette.Dark) DkWell(ds, bx, by, bwid, 14, 7);
+            if (RsBareNow) ds.FillRoundedRectangle(bx, by, bwid, 14, 7, 7, GfFill);
+            else if (CocoonPalette.Dark) DkWell(ds, bx, by, bwid, 14, 7);
             else ds.FillRoundedRectangle(bx, by, bwid, 14, 7, 7, CpTrack);
             float frac = Math.Clamp(done / (float)total, 0, 1);
             if (frac > 0)
             {
                 float fw = MathF.Max(14, bwid * frac);
-                using var br = new CanvasLinearGradientBrush(dev, RwC1, RwC2) { StartPoint = new Vector2(bx, 0), EndPoint = new Vector2(bx + fw, 0) };
-                ds.FillRoundedRectangle(bx, by, fw, 14, 7, 7, br);
+                if (RsBareNow) ds.FillRoundedRectangle(bx, by, fw, 14, 7, 7, GfTint);
+                else
+                using (var br = new CanvasLinearGradientBrush(dev, RwC1, RwC2) { StartPoint = new Vector2(bx, 0), EndPoint = new Vector2(bx + fw, 0) })
+                    ds.FillRoundedRectangle(bx, by, fw, 14, 7, 7, br);
             }
         }
 
@@ -170,15 +178,15 @@ public sealed partial class WallStage
                 if (a.Zone == 0) RaFocusRect(ds, AcLeftX, y, AcLeftW, AcFilterH, AcFilterH / 2);
             }
             bool hot = seg && sel && a.Zone == 0;
-            if (seg && sel) ds.FillRoundedRectangle(AcLeftX, y, AcLeftW, AcFilterH, 22, 22, hot ? RwC1 : GfRowSel);
-            var ink = seg ? (hot ? Color.FromArgb(255, 255, 255, 255) : RmInk) : sel ? CpAccentInk : RmInk;
+            if (seg && sel) ds.FillRoundedRectangle(AcLeftX, y, AcLeftW, AcFilterH, 22, 22, hot ? GfTint : GfRowSel);
+            var ink = seg ? (hot ? Color.FromArgb(255, 255, 255, 255) : AcInk) : sel ? AcAccent : AcInk;
             using var f = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 34, VerticalAlignment = CanvasVerticalAlignment.Center };
             ds.DrawText(AcFilters[i], new Windows.Foundation.Rect(AcLeftX + 40, y, AcLeftW - 160, AcFilterH), ink, f);
             int n = i switch { 0 => total, 1 => done, _ => total - done };
             if (a.Set != null)
             {
                 using var fn = new CanvasTextFormat { FontFamily = RwPoppins, FontSize = 30, HorizontalAlignment = CanvasHorizontalAlignment.Right, VerticalAlignment = CanvasVerticalAlignment.Center };
-                ds.DrawText(n.ToString(), new Windows.Foundation.Rect(AcLeftX + AcLeftW - 160, y, 124, AcFilterH), hot ? Color.FromArgb(210, 255, 255, 255) : sel && !seg ? ink : RsSub, fn);
+                ds.DrawText(n.ToString(), new Windows.Foundation.Rect(AcLeftX + AcLeftW - 160, y, 124, AcFilterH), hot ? Color.FromArgb(210, 255, 255, 255) : sel && !seg ? ink : AcSub, fn);
             }
         }
 
@@ -240,7 +248,7 @@ public sealed partial class WallStage
                 if (secret)
                 {
                     using var f = new CanvasTextFormat { FontFamily = RwPoppinsB, FontSize = 44, FontWeight = new Windows.UI.Text.FontWeight(700), HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center };
-                    ds.DrawText("?", new Windows.Foundation.Rect(ix, iy, icon, icon), RsSub, f);
+                    ds.DrawText("?", new Windows.Foundation.Rect(ix, iy, icon, icon), AcSub, f);
                 }
             }
         }
@@ -256,16 +264,16 @@ public sealed partial class WallStage
             using var fd = new CanvasTextFormat { FontFamily = RwPoppins, FontSize = 28, HorizontalAlignment = CanvasHorizontalAlignment.Right, VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap };
             if (date != null && pct != null)
             {
-                ds.DrawText(date, new Windows.Foundation.Rect(right - tailW, y + 18, tailW, 44), RmInk, fd);
-                ds.DrawText(pct, new Windows.Foundation.Rect(right - tailW, y + 62, tailW, 44), rare ? CpAccentInk : RsSub, fd);
+                ds.DrawText(date, new Windows.Foundation.Rect(right - tailW, y + 18, tailW, 44), AcInk, fd);
+                ds.DrawText(pct, new Windows.Foundation.Rect(right - tailW, y + 62, tailW, 44), rare ? AcAccent : AcSub, fd);
             }
-            else ds.DrawText(date ?? pct!, new Windows.Foundation.Rect(right - tailW, y, tailW, AcRowH), date != null ? RmInk : rare ? CpAccentInk : RsSub, fd);
+            else ds.DrawText(date ?? pct!, new Windows.Foundation.Rect(right - tailW, y, tailW, AcRowH), date != null ? AcInk : rare ? AcAccent : AcSub, fd);
         }
 
         // 名字 + 说明
         float tx = ix + icon + 28, tw = right - tailW - 24 - tx;
         string name = secret ? "隐藏成就" : x.Name;
-        var nameInk = x.Unlocked ? RmInk : Ck(Color.FromArgb(255, 0x4A, 0x4C, 0x54));
+        var nameInk = x.Unlocked ? AcInk : RsBareNow ? GfLabel2 : Ck(Color.FromArgb(255, 0x4A, 0x4C, 0x54));
         using var fname = new CanvasTextFormat { FontFamily = RmFont(name), FontSize = 34, FontWeight = RsWt(name), WordWrapping = CanvasWordWrapping.NoWrap, TrimmingGranularity = CanvasTextTrimmingGranularity.Character, TrimmingSign = CanvasTrimmingSign.Ellipsis, VerticalAlignment = CanvasVerticalAlignment.Center };
         if (secret || string.IsNullOrWhiteSpace(x.Desc))
         {
@@ -274,16 +282,16 @@ public sealed partial class WallStage
         }
         ds.DrawText(name, new Windows.Foundation.Rect(tx, y + 14, tw, 50), nameInk, fname);
         using var fdesc = new CanvasTextFormat { FontFamily = RmFont(x.Desc), FontSize = 26, WordWrapping = CanvasWordWrapping.NoWrap, TrimmingGranularity = CanvasTextTrimmingGranularity.Character, TrimmingSign = CanvasTrimmingSign.Ellipsis, VerticalAlignment = CanvasVerticalAlignment.Center };
-        ds.DrawText(x.Desc, new Windows.Foundation.Rect(tx, y + 64, tw, 44), RsSub, fdesc);
+        ds.DrawText(x.Desc, new Windows.Foundation.Rect(tx, y + 64, tw, 44), AcSub, fdesc);
     }
 
-    private static void AcChevron(CanvasDrawingSession ds, float cx, float cy, bool down)
+    private void AcChevron(CanvasDrawingSession ds, float cx, float cy, bool down)
     {
         using var pb = new CanvasPathBuilder(ds.Device);
         float d = down ? 1 : -1;
         pb.BeginFigure(cx - 14, cy - 6 * d); pb.AddLine(cx, cy + 6 * d); pb.AddLine(cx + 14, cy - 6 * d); pb.EndFigure(CanvasFigureLoop.Open);
         using var g = CanvasGeometry.CreatePath(pb);
-        ds.DrawGeometry(g, RsSub, 5, RwRoundStroke);
+        ds.DrawGeometry(g, AcSub, 5, RwRoundStroke);
     }
 
     /// <summary>奖杯（菜单「成就」行的贴纸图标）：杯身 + 两边把手 + 杯脚 + 底座。</summary>
