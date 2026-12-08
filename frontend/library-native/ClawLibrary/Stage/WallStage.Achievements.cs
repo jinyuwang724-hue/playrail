@@ -175,8 +175,9 @@ public sealed partial class WallStage
                 }
                 if (a.Zone == 0) RaFocusRect(ds, AcLeftX, y, AcLeftW, AcFilterH, AcFilterH / 2);
             }
-            bool hot = seg && sel && a.Zone == 0;
-            if (seg && sel) ds.FillRoundedRectangle(AcLeftX, y, AcLeftW, AcFilterH, 22, 22, hot ? RwC1 : GfRowSel);
+            // 12-08：焦点框回来（jinyu「加上焦点框看看」）：选中块一直是灰的，焦点用焦点框表示
+            bool hot = false;
+            if (seg && sel) { ds.FillRoundedRectangle(AcLeftX, y, AcLeftW, AcFilterH, 22, 22, GfRowSel); if (a.Zone == 0) RaFocusRect(ds, AcLeftX, y, AcLeftW, AcFilterH, 22); }
             var ink = seg ? (hot ? Color.FromArgb(255, 255, 255, 255) : AcInk) : sel ? AcAccent : AcInk;
             using var f = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 34, VerticalAlignment = CanvasVerticalAlignment.Center };
             ds.DrawText(AcFilters[i], new Windows.Foundation.Rect(AcLeftX + 40, y, AcLeftW - 160, AcFilterH), ink, f);
@@ -223,7 +224,7 @@ public sealed partial class WallStage
         }
         // 上下还有：卡片边上一个小箭头
         if (a.Top + shown < list.Count) AcChevron(ds, AcListX + AcListW / 2, AcListY + cardH + 22, down: true);
-        if (a.Zone == 1 && !rowSel)
+        if (a.Zone == 1)
         {
             float fy = AcListY + (a.Idx - a.Top) * (AcRowH + AcSep);
             RaFocusRect(ds, AcListX, fy, AcListW, AcRowH, 30);
