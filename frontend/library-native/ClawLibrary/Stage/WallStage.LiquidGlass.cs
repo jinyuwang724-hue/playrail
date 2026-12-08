@@ -178,6 +178,19 @@ public sealed partial class WallStage
                      : (Lerp(0.1f, 0.035f, -l), 1, LgBlurDp * Lerp(1, 0.25f, -l));
     }
 
+    /// <summary>首页玻璃盖在一块纯色上的颜色（纯色没东西可折射，只剩 LgColor 的调色：亮度自适应 + 饱和 1.5 + 压黑 5 %）。</summary>
+    private static Color LgOnSolid(Color c)
+    {
+        float r = c.R / 255f, g = c.G / 255f, b = c.B / 255f;
+        float L = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+        var (br, ct, _) = LgAdapt(L);
+        float k = ct * (1 - LgDim), off = (0.5f - 0.5f * ct + br) * (1 - LgDim);
+        // 饱和 1.5（亮度权重 .213/.715/.072）
+        float Sat(float ch) => L + (ch - L) * LgSaturation;
+        byte O(float ch) => (byte)Math.Clamp((Sat(ch) * k + off) * 255 + 0.5f, 0, 255);
+        return Color.FromArgb(255, O(r), O(g), O(b));
+    }
+
     /// <summary>colorControls(brightness, contrast, saturation 1.5)，再整体 × (1 − 5 %) 压黑。</summary>
     private static Matrix5x4 LgColor(float L, float chroma = 0)
     {

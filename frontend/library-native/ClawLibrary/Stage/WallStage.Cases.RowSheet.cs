@@ -83,6 +83,8 @@ public sealed partial class WallStage
         /// <summary>进行中锁住：B 不退（刮削进度页）；NoY = 右上不画 Y 胶囊。</summary>
         public Func<bool>? Lock;
         public bool NoY;
+        /// <summary>12-08：自绘页也用面板自己的焦点框（和首页同一套流光 + 弹簧移动），返回当前焦点的矩形（设计坐标），null = 不显示。</summary>
+        public Func<(float X, float Y, float W, float H, float R)?>? FocusRect;
         /// <summary>12-06：液态玻璃时浮窗和分组卡换成玻璃家族的样子（成就页先试）。</summary>
         public bool Bare;
         /// <summary>展开着的下拉是第几行（-1 = 没有），焦点在它的第几个选项。</summary>
@@ -94,6 +96,13 @@ public sealed partial class WallStage
         public required ContainerVisual Root;
         public required SpriteVisual Scrim, Sheet, Glow, Line, Rim;
         public bool Bare;
+        /// <summary>液态玻璃浮窗左上的返回胶囊：真玻璃（和首页容器同一套 GlassSync），内容（B、箭头）还在骨架层。</summary>
+        public SpriteVisual? BackGlass;
+        public CompositionDrawingSurface? BackGlassSurf;
+        /// <summary>返回胶囊的玻璃本体：首页玻璃的调色（LgAdapt + 压黑）套在面板纯色上——背后就是这块纯色，不再去取壁纸。</summary>
+        public SpriteVisual? BackFill;
+        /// <summary>自绘页焦点框当前用的矩形尺寸（宽、高、圆角），变了要重画框。</summary>
+        public (float W, float H, float R)? CurBox;
         public required LibraryItem Item;
         public required CsPage Page;
         public readonly List<RsPage> Stack = new();
@@ -126,6 +135,8 @@ public sealed partial class WallStage
     }
 
     private RsState? _rs;
+    /// <summary>左上角返回胶囊（B ←）的位置，和 RsPaintPills 画的一致。</summary>
+    private const float RsBackX = 134, RsBackY = 104, RsBackW = 134, RsBackH = 74;
     /// <summary>游戏配置页借用了游戏设置页的状态（_gsItem / _gsState），关掉时还回去。</summary>
     private bool _rsOwnsGs;
     private TextBox? _rsBox;
@@ -208,6 +219,23 @@ public sealed partial class WallStage
         }
         else _cs.Root.Children.InsertAtTop(root);
         RsPaintSheet(rs);
+        if (bare && RwGlass && p.Rw is { Sharp: not null } rw0)
+        {
+            rs.BackGlass = G.Sprite(G.C.CreateSurfaceBrush(), relative: false);
+            body.Children.InsertAtBottom(rs.BackGlass);
+            // 12-08 jinyu「要对齐主页容器的液态玻璃」：边上那圈 45° 细高光和首页容器同一个函数画（RwPanel 玻璃分支）；
+            // 玻璃底不能取壁纸（面板是不透明纯色，取壁纸就成了一块亮灰板），按首页玻璃的调色算「玻璃盖在这块纯色上」的颜色
+            RwPanel(rw0, ref rs.BackGlassSurf, rs.BackGlass, (RsBackX, RsBackY, RsBackW, RsBackH, RsBackH / 2, 1), rw0.Raster > 0 ? rw0.Raster : CsRaster, _ => { });
+            GlassDrop(rs.BackGlass);
+            var fillGeo = G.C.CreateRoundedRectangleGeometry();
+            fillGeo.Size = new Vector2(RsBackW, RsBackH);
+            fillGeo.CornerRadius = new Vector2(RsBackH / 2);
+            rs.BackFill = G.Sprite(G.Solid(LgOnSolid(GfSheetColor)), relative: false);
+            rs.BackFill.Size = new Vector2(RsBackW, RsBackH);
+            rs.BackFill.Offset = new Vector3(RsBackX, RsBackY, 0);
+            rs.BackFill.Clip = G.C.CreateGeometricClip(fillGeo);
+            body.Children.InsertBelow(rs.BackFill, rs.BackGlass);
+        }
         RsPaintCursor(rs);
         if (fromMenu) RmHideForSheet();
         RsPush(first, animate: false);
@@ -263,12 +291,12 @@ public sealed partial class WallStage
             v.StartAnimation("Scale", CsV3(Vector3.One, 120, outQuint, d));
         }
         // 焦点框和下箭头：面板放大到位时直接出现（最晚 260 ms）
-        bool cursor = page.Rows.Count > 0 && page.Paint == null;
+        bool Cursor() => page.Paint == null ? page.Rows.Count > 0 : page.FocusRect?.Invoke() != null;
         foreach (var v in new Visual[] { rs.Glow, rs.Line, rs.Line2, rs.Rim, rs.Chev }) v.Opacity = 0;
         After(Math.Min(260, Math.Max(durBody, tRows + stagger * Math.Max(0, items.Count - 1) + 90)), () =>
         {
             if (_rs != rs || rs.EnterSeq != seq || rs.Stack.Count == 0 || rs.Stack[^1] != page) return;
-            if (cursor) foreach (var v in new Visual[] { rs.Glow, rs.Line, rs.Line2, rs.Rim }) v.Opacity = 1;
+            if (Cursor()) foreach (var v in new Visual[] { rs.Glow, rs.Line, rs.Line2, rs.Rim }) v.Opacity = 1;
             rs.Chev.Opacity = 1;
         });
     }
@@ -302,6 +330,8 @@ public sealed partial class WallStage
             foreach (var s in rs.RowSurf) s.Dispose();
             foreach (var s in rs.GroupSurf) s?.Dispose();
             rs.PillSurf?.Dispose();
+            if (rs.BackGlass != null) { GlassDrop(rs.BackGlass); rs.BackGlassSurf?.Dispose(); }
+            rs.BackFill?.Dispose();
             _rsEdPanel = null;
             rs.Root.Dispose();
         }
@@ -654,7 +684,8 @@ public sealed partial class WallStage
     private void RsPaintPills(CanvasDrawingSession ds, bool play = false, bool noY = false)
     {
         var dev = ds.Device;
-        if (RwGlass) GfPill(ds, 134, 104, 134, 74, 37);   // 12-05：玻璃家族按钮（WallStage.GlassFamily.cs）
+        if (_rs is { BackGlass: not null } && RsBareNow) { }   // 真玻璃垫在下面（RsOpen），这里只画 B 和箭头
+        else if (RwGlass) GfPill(ds, 134, 104, 134, 74, 37);   // 12-05：玻璃家族按钮（WallStage.GlassFamily.cs）
         else ds.FillRoundedRectangle(134, 104, 134, 74, 37, 37, Ck(Color.FromArgb(255, 0xE2, 0xE3, 0xE7)));
         ds.FillCircle(170, 141, 21, Ck(Color.FromArgb(255, 0x9A, 0x9C, 0xA3)));
         using (var f = new CanvasTextFormat { FontFamily = RwPoppinsB, FontSize = 22, FontWeight = new Windows.UI.Text.FontWeight(700), HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center })
@@ -1070,8 +1101,13 @@ public sealed partial class WallStage
 
     // ---------------- 焦点 ----------------
 
-    private static (float W, float H, float R, float Leg) RsBracketGeom(bool option = false)
+    private static (float W, float H, float R, float Leg) RsBracketGeom(bool option = false, (float W, float H, float R)? box = null)
     {
+        if (box is { } b)
+        {
+            float bo = CurOutsetFor(b.W, b.H);
+            return (b.W + bo * 2f, b.H + bo * 2f, b.R + bo, 0f);
+        }
         // 整行：和分组卡片同心（卡片圆角 + 外扩）；下拉选项：和 24 圆角的选项卡片同心。几何走全局 CocoonBracketPath
         float w = option ? RsPickW : RsListW, h = option ? RsOptH : RsRowH, o = CurOutsetFor(w, h);
         float W = w + o * 2f, H = h + o * 2f;
@@ -1083,7 +1119,7 @@ public sealed partial class WallStage
     {
         var dev = G.Device;
         float R = CsRaster;
-        var (W, H, r, _) = RsBracketGeom(option);
+        var (W, H, r, _) = RsBracketGeom(option, rs.CurBox);
         rs.CurW = W; rs.CurH = H;
         float sw = W + RmCurPad * 2, sh = H + RmCurPad * 2;
         int pw = (int)Math.Ceiling(sw * R), ph = (int)Math.Ceiling(sh * R);
@@ -1133,9 +1169,14 @@ public sealed partial class WallStage
     {
         var page = rs.Stack[^1];
         bool option = page.Open >= 0;
-        var (W, H, _, _) = RsBracketGeom(option);
+        var fr = page.Paint != null ? page.FocusRect?.Invoke() : null;
+        (float W, float H, float R)? box = fr is { } f0 ? (f0.W, f0.H, f0.R) : null;
+        bool boxChanged = !Nullable.Equals(box, rs.CurBox);
+        rs.CurBox = box;
+        var (W, H, _, _) = RsBracketGeom(option, box);
         Vector2 center;
-        if (option)
+        if (fr is { } f1) center = new Vector2(f1.X + f1.W / 2, f1.Y + f1.H / 2);
+        else if (option)
         {
             var (ox, oy, ow, oh) = RsOptRect(RsRowY(rs, page.Open), page.OptSel);
             center = new Vector2(ox + ow / 2, oy + oh / 2);
@@ -1143,8 +1184,8 @@ public sealed partial class WallStage
         else center = new Vector2(RsListX + RsListW / 2, RsRowY(rs, page.Sel) + RsRowH / 2);
         float sw = W + RmCurPad * 2, sh = H + RmCurPad * 2;
         var to = new Vector3(center.X - sw / 2, center.Y - sh / 2, 0);
-        bool show = page.Rows.Count > 0 && page.Paint == null;
-        if (MathF.Abs(rs.CurW - W) > 0.5f || MathF.Abs(rs.CurH - H) > 0.5f)
+        bool show = fr != null || (page.Rows.Count > 0 && page.Paint == null);
+        if (MathF.Abs(rs.CurW - W) > 0.5f || MathF.Abs(rs.CurH - H) > 0.5f || boxChanged)
         {
             float ow = rs.CurW, oh = rs.CurH;
             var oldCenter = new Vector3(rs.Glow.Offset.X + (ow + RmCurPad * 2) / 2, rs.Glow.Offset.Y + (oh + RmCurPad * 2) / 2, 0);
@@ -1195,7 +1236,7 @@ public sealed partial class WallStage
     {
         if (_rs is not { } rs || _rsEditing != null) return;
         var page = rs.Stack[^1];
-        if (page.Move != null) { if (page.Move(dir)) { RsPaint(rs); CuePan(0); } else Cue(Sfx.Bump); return; }
+        if (page.Move != null) { if (page.Move(dir)) { RsPaint(rs); CuePan(0); if (page.FocusRect != null) RsCursorTo(rs, move: true); } else Cue(Sfx.Bump); return; }
         if (page.Open >= 0)
         {
             // 下拉展开着：上下在选项里走，左右不动
@@ -1338,6 +1379,7 @@ public sealed partial class WallStage
         Cue(Sfx.Tab);
         page.Tab(delta);
         RsPaint(rs);
+        if (page.FocusRect != null) RsCursorTo(rs, move: true);
     }
 
     /// <summary>图片异步解码好了：封面管理页开着就重画。</summary>
@@ -1346,7 +1388,15 @@ public sealed partial class WallStage
     {
         if (_rsPaintQueued || _rs is not { } rs || rs.Stack.Count == 0 || rs.Stack[^1].Paint == null) return;
         _rsPaintQueued = true;
-        After(60, () => { _rsPaintQueued = false; if (_rs is { } r2 && r2.Stack.Count > 0) RsPaint(r2); });
+        After(60, () =>
+        {
+            _rsPaintQueued = false;
+            if (_rs is not { } r2 || r2.Stack.Count == 0) return;
+            RsPaint(r2);
+            // 数据异步到了（成就列表）：焦点位置 / 有无可能变了，焦点框跟上（只在变了的时候动，不打断正在走的弹簧）
+            if (r2.Stack[^1].FocusRect?.Invoke() is { } fr && (r2.CurBox is not { } cb || cb.W != fr.W || cb.H != fr.H || cb.R != fr.R || r2.Glow.Opacity == 0))
+                RsCursorTo(r2, move: false);
+        });
     }
 
     /// <summary>Y ✓：保存这一页的改动并退回上一层。</summary>

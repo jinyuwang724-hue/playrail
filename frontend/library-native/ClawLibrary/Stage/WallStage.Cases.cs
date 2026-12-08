@@ -1742,7 +1742,7 @@ public sealed partial class WallStage
             // 二级页：点左上「B ←」退一层；自绘页（成就）自己处理点按
             var (tx, ty) = CsLocal(sx, sy);
             if (tx >= 120 && tx <= 282 && ty >= 92 && ty <= 190) { RsBack(); return true; }
-            if (rsOpen.Stack[^1].Click is { } click && click(tx, ty)) { Cue(Sfx.Nav); RsPaint(rsOpen); }
+            if (rsOpen.Stack[^1].Click is { } click && click(tx, ty)) { Cue(Sfx.Nav); RsPaint(rsOpen); if (rsOpen.Stack[^1].FocusRect != null) RsCursorTo(rsOpen, move: true); }
             return true;
         }
         if (_rm != null || _rs != null || _rq != null || SpOpenNow || LsOpenNow) return true;   // 菜单 / 二级页开着：点到后面的卡片不算

@@ -65,6 +65,7 @@ public sealed partial class WallStage
             Activate = () => Cue(Sfx.Bump),
             Tab = delta => AcSetFilter(a, (a.Filter + delta + AcFilters.Length) % AcFilters.Length),
             Click = (x, y) => AcClick(a, x, y),
+            FocusRect = () => AcFocusRect(a),
             Drag = dy => AcDrag(a, dy),
         };
         _ = AcLoad(a, g);
@@ -111,6 +112,16 @@ public sealed partial class WallStage
     private Color AcInk => RsBareNow ? GfLabel : RmInk;
     private Color AcSub => RsBareNow ? GfLabel2 : RsSub;
     private Color AcAccent => CpAccentInk;   // 主题色不变（jinyu 12-08）
+
+    /// <summary>12-08：焦点框交给面板自己的焦点（流光 + 弹簧移动，和首页一样），这里只给位置。</summary>
+    private (float X, float Y, float W, float H, float R)? AcFocusRect(AcState a)
+    {
+        if (a.Zone == 0) return (AcLeftX, AcFilterY + a.Filter * AcFilterPitch, AcLeftW, AcFilterH, RsBareNow ? 22 : AcFilterH / 2);
+        int n = AcList(a).Count;
+        if (n == 0) return null;
+        int idx = Math.Clamp(a.Idx, 0, n - 1);
+        return (AcListX, AcListY + (idx - a.Top) * (AcRowH + AcSep), AcListW, AcRowH, 30);
+    }
 
     private void AcPaint(CanvasDrawingSession ds, AcState a, LibraryItem g)
     {
@@ -173,11 +184,10 @@ public sealed partial class WallStage
                     RsSoftShadow(ds, AcLeftX, y + 5, AcLeftW, AcFilterH, AcFilterH / 2, 9, 0.16f);
                     ds.FillRoundedRectangle(AcLeftX, y, AcLeftW, AcFilterH, AcFilterH / 2, AcFilterH / 2, Color.FromArgb(255, 0xFC, 0xFC, 0xFD));
                 }
-                if (a.Zone == 0) RaFocusRect(ds, AcLeftX, y, AcLeftW, AcFilterH, AcFilterH / 2);
             }
             // 12-08：焦点框回来（jinyu「加上焦点框看看」）：选中块一直是灰的，焦点用焦点框表示
             bool hot = false;
-            if (seg && sel) { ds.FillRoundedRectangle(AcLeftX, y, AcLeftW, AcFilterH, 22, 22, GfRowSel); if (a.Zone == 0) RaFocusRect(ds, AcLeftX, y, AcLeftW, AcFilterH, 22); }
+            if (seg && sel) { ds.FillRoundedRectangle(AcLeftX, y, AcLeftW, AcFilterH, 22, 22, GfRowSel); }
             var ink = seg ? (hot ? Color.FromArgb(255, 255, 255, 255) : AcInk) : sel ? AcAccent : AcInk;
             using var f = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 34, VerticalAlignment = CanvasVerticalAlignment.Center };
             ds.DrawText(AcFilters[i], new Windows.Foundation.Rect(AcLeftX + 40, y, AcLeftW - 160, AcFilterH), ink, f);
@@ -224,11 +234,6 @@ public sealed partial class WallStage
         }
         // 上下还有：卡片边上一个小箭头
         if (a.Top + shown < list.Count) AcChevron(ds, AcListX + AcListW / 2, AcListY + cardH + 22, down: true);
-        if (a.Zone == 1)
-        {
-            float fy = AcListY + (a.Idx - a.Top) * (AcRowH + AcSep);
-            RaFocusRect(ds, AcListX, fy, AcListW, AcRowH, 30);
-        }
     }
 
     private void AcPaintRow(CanvasDrawingSession ds, Achievement x, float x0, float y)
