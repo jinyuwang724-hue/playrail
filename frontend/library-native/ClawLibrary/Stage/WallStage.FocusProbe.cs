@@ -56,6 +56,8 @@ public sealed partial class WallStage
                 await Task.Delay(600);
                 await Clip("h-back", () => Move(Direction.Up), 700);
                 await Task.Delay(600);
+                // 每张卡 ↑ 去哪（日志 cards up），再 ↓ 回来、→ 下一张
+                for (int k = 0; k < 9; k++) { Move(Direction.Up); await Task.Delay(450); Move(Direction.Down); await Task.Delay(450); Move(Direction.Right); await Task.Delay(450); }
                 RmShow(p); await Task.Delay(1000);
                 await Clip("menu-down", () => Move(Direction.Down), 600);
                 Back(); await Task.Delay(900);

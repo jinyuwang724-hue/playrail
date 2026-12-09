@@ -822,10 +822,27 @@ public sealed partial class WallStage
             ? RwSlotX(selIdx, RwScrollIndex(selIdx, Math.Max(1, p.Items.Count))) + RwW / 2
             : RgX0 + (Math.Clamp(p.Sel, 0, Math.Max(0, p.Items.Count - 1)) % RgCols) * (RgW + RgGapX) + RgW / 2;
         foreach (var v in new Visual[] { rw.Glow, rw.Line, rw.Rim }) v.Opacity = 0;
-        // 12-05 jinyu：首页卡片 ↑ 先到成就面板（卡片排正上方唯一能停的东西），再 ↑ 才到顶栏
-        rw.PanelFocus = CgAchShown(p) ? CgAchFocus : cardCx > CsW * 0.5f ? CgSortFocus : CgSearchFocus;
+        // 12-09 jinyu：以前只要有成就面板，哪张卡 ↑ 都到成就上（12-05 的规则），左边几张也一样，不直觉。
+        // 现在按「正上方」：卡片和成就面板横向有重叠（卡片在面板下面）才到成就；否则到左上那组图标（搜索 / 添加 / 设置）里横向最近的一个。
+        // 没有成就面板时照旧：屏幕右半到排序，左半到左上图标。
+        float half = (p.Tab == 0 ? RwW : RgW) / 2;
+        bool underAch = CgAchShown(p) && _ri.TryGetValue(p, out var ri) && ri.AchRect is { } ar
+            && cardCx + half > (float)ar.X && cardCx - half < (float)(ar.X + ar.Width);
+        int NearestLeft()
+        {
+            int best = CgSearchFocus; float bd = float.MaxValue;
+            foreach (int f in new[] { CgSearchFocus, CgAddFocus, CgSetFocus })
+            {
+                var b = CgBoxFor(cg, f);
+                float d = MathF.Abs(b.X + b.W / 2 - cardCx);
+                if (b.W > 0 && d < bd) { bd = d; best = f; }
+            }
+            return best;
+        }
+        rw.PanelFocus = underAch ? CgAchFocus : !CgAchShown(p) && cardCx > CsW * 0.5f ? CgSortFocus : NearestLeft();
+        Log.Info($"cards up: card {selIdx} x {cardCx - half:0}..{cardCx + half:0} -> focus {rw.PanelFocus}");
         if (p.Tab == 0) CsLayoutRow(p, animate: true); else RwLayoutGrid(p, animate: true);
-        CuePan(rw.PanelFocus == CgSearchFocus ? -0.4f : 0.4f);
+        CuePan(rw.PanelFocus is CgSearchFocus or CgAddFocus or CgSetFocus ? -0.4f : 0.4f);
         if (rw.PanelFocus == CgAchFocus) cg.AchUp = CgDlFocus;
         CgSyncCursor(p, cg, rw, move: false);
         return true;
