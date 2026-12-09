@@ -122,12 +122,18 @@ public static class CocoonPalette
     ///   浅底 L ≥ 0.86 → 0.16–0.31（越亮的面越「浮」：页面 #EFEFF4 ≈ 0.26、卡片 #FDFDFE ≈ 0.30）；
     ///   中灰 0.55–0.86 → 0.36–0.66；深字 L < 0.55 → 0.66–0.96。色相和那一点点彩度保留，透明度不变。
     /// </summary>
+    private static readonly float ApLPage = SrgbToOklch(Color.FromArgb(255, 0xF2, 0xF2, 0xF7)).L;
+    private static readonly float ApDPage = SrgbToOklch(Color.FromArgb(255, 0x1C, 0x1C, 0x1E)).L;
+    private static readonly float ApDCard = SrgbToOklch(Color.FromArgb(255, 0x2C, 0x2C, 0x2E)).L;
+
     public static Color Ck(Color c)
     {
         if (!Dark) return c;
         var (l, ch, h) = SrgbToOklch(Color.FromArgb(255, c.R, c.G, c.B));
         if (ch > 0.04f) return c;
-        float d = l >= 0.86f ? 0.31f - (1f - l)
+        // 12-09 jinyu：实色面板取色对齐苹果。浅色的页面底 #F2F2F7 → 暗色 #1C1C1E（systemBackground 抬升那组，不用纯黑），
+        // 白卡 #FFFFFF → #2C2C2E（secondarySystemBackground 抬升），中间按亮度插值；比页面还暗的浅灰（凹槽、底条）继续往下，最低 0.16。
+        float d = l >= 0.86f ? (l >= ApLPage ? ApDPage + (l - ApLPage) / (1f - ApLPage) * (ApDCard - ApDPage) : MathF.Max(0.16f, ApDPage - (ApLPage - l) * 0.6f))
                 : l >= 0.55f ? 0.36f + (0.86f - l) * 0.968f
                 : MathF.Min(0.96f, 0.66f + (0.55f - l) * 0.95f);
         var o = OklchToSrgb(d, ch, h);

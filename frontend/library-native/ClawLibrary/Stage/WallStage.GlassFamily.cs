@@ -53,6 +53,10 @@ public sealed partial class WallStage
     //   底 systemBackground(elevated) #1C1C1E / 卡 secondarySystemBackground(elevated) #2C2C2E / 选中 systemGray4 #3A3A3C；
     //   亮色 systemGroupedBackground #F2F2F7 / 白卡 / systemGray4 #D1D1D6。分隔线 opaqueSeparator #38383A / #C6C6C8。
     //   文字 label / secondaryLabel（60 %）/ tertiaryLabel（30 %）；强调色 systemBlue #0A84FF / #007AFF；轨道 systemFill。
+    /// <summary>实色面板里的分组卡圆角：和浮窗圆角同心（浮窗 64 − 卡片离浮窗边 20 = 44，约合 iOS 26 分组列表的 25 pt）。</summary>
+    private const float ApCardR = 44;
+    /// <summary>实色卡片（不画投影 / 渐变 / 高光边）。</summary>
+    private static readonly bool ApSolid = true;
     private static Color GfSheetColor => CocoonPalette.Dark ? Color.FromArgb(255, 0x1C, 0x1C, 0x1E) : Color.FromArgb(255, 0xF2, 0xF2, 0xF7);
     private static Color GfCardColor => CocoonPalette.Dark ? Color.FromArgb(255, 0x2C, 0x2C, 0x2E) : Color.FromArgb(255, 0xFF, 0xFF, 0xFF);
     private static Color GfSeparator => CocoonPalette.Dark ? Color.FromArgb(255, 0x38, 0x38, 0x3A) : Color.FromArgb(255, 0xC6, 0xC6, 0xC8);

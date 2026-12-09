@@ -380,13 +380,12 @@ public sealed partial class WallStage
                 ds.DrawImage(op);
                 ds.Transform = Matrix3x2.CreateScale(R);
             }
-            if (CocoonPalette.Dark) DkPop(ds, pad, pad, RmCardW, RmCardH, RmCardR);
-            else ds.FillRoundedRectangle(pad, pad, RmCardW, RmCardH, RmCardR, RmCardR, Color.FromArgb(255, 0xF7, 0xF8, 0xFA));
+            ds.FillRoundedRectangle(pad, pad, RmCardW, RmCardH, RmCardR, RmCardR, GfCardColor);   // 12-09：实色，对齐苹果（#2C2C2E / 白）
             for (int i = 0; i < rm.Acts.Length; i++)
             {
                 int act = rm.Acts[i];
                 float y = pad + i * (RmRowH + RmSep);
-                if (i > 0) ds.FillRectangle(pad, y - RmSep, RmCardW, RmSep, Ck(Color.FromArgb(255, 0xE6, 0xE8, 0xEC)));
+                if (i > 0) ds.FillRectangle(pad, y - RmSep, RmCardW, RmSep, GfSeparator);
                 bool danger = act == RmActRemove;
                 string label = danger && rm.Armed ? "再按一次确认移除" : RmLabels[act];
                 RmIcon(ds, act, pad + 62, y + RmRowH / 2);

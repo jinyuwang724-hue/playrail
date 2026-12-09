@@ -207,8 +207,8 @@ public sealed partial class WallStage
         root.Size = new Vector2(CsW, CsH);
         var g = G.C.CreateLinearGradientBrush();
         g.StartPoint = new Vector2(0, 0); g.EndPoint = new Vector2(0, 1);
-        g.ColorStops.Add(CkStop(0, Color.FromArgb(255, 0xEF, 0xEF, 0xF4)));
-        g.ColorStops.Add(CkStop(1, Color.FromArgb(255, 0xE2, 0xE3, 0xEA)));
+        g.ColorStops.Add(CkStop(0, Color.FromArgb(255, 0xF2, 0xF2, 0xF7)));   // 12-09：页面底纯色，对齐苹果（暗色经 Ck → #1C1C1E）
+        g.ColorStops.Add(CkStop(1, Color.FromArgb(255, 0xF2, 0xF2, 0xF7)));
         var bg = G.Sprite(g, relative: false);
         bg.Size = new Vector2(CsW, CsH);
         var box = G.Container(relative: false);
@@ -224,7 +224,7 @@ public sealed partial class WallStage
         {
             var fg = G.C.CreateLinearGradientBrush();
             fg.StartPoint = new Vector2(0, 0); fg.EndPoint = new Vector2(0, 1);
-            var top = Color.FromArgb(255, 0xEF, 0xEF, 0xF4);
+            var top = Color.FromArgb(255, 0xF2, 0xF2, 0xF7);
             fg.ColorStops.Add(CkStop(0, top));
             fg.ColorStops.Add(CkStop(0.35f, Color.FromArgb(235, top.R, top.G, top.B)));
             fg.ColorStops.Add(CkStop(1, Color.FromArgb(0, top.R, top.G, top.B)));

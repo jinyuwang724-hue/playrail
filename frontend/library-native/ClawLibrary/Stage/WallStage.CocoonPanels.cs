@@ -35,9 +35,16 @@ public sealed partial class WallStage
     /// 面是从上 #FDFDFE 到下 #F0F1F4 的竖向渐变（不是纯白）；上边一道白色高光、描边上浅下深；底边往里一层淡淡的压暗；
     /// 组内分隔线是浅灰线下面再垫一道白线（压出来的凹槽）。
     /// </summary>
-    private void CpCard(CanvasDrawingSession ds, float x, float y, float w, float h, List<float>? seps, float r = 30)
+    private void CpCard(CanvasDrawingSession ds, float x, float y, float w, float h, List<float>? seps, float r = ApCardR)
     {
         if (_rs is { Bare: true } && _rs.Stack.Count > 0 && _rs.Stack[^1].Bare) { GfPlatter(ds, x, y, w, h, r, seps); return; }
+        // 12-09 jinyu：全局实色面板对齐苹果——卡片纯色（#2C2C2E / 白），不再画投影、渐变、高光边；分隔线 opaqueSeparator 通栏
+        if (ApSolid)
+        {
+            ds.FillRoundedRectangle(x, y, w, h, r, r, GfCardColor);
+            if (seps != null) foreach (var sy in seps) ds.FillRectangle(x, sy + 1.5f, w, 1.2f, GfSeparator);
+            return;
+        }
         if (CocoonPalette.Dark) { DkCard(ds, x, y, w, h, r, seps); return; }
         var dev = ds.Device;
         RsSoftShadow(ds, x + 4, y + 12, w - 8, h, r, 14, 0.20f);

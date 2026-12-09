@@ -126,8 +126,8 @@ public sealed partial class WallStage
         var root = Box();
         var g = G.C.CreateLinearGradientBrush();
         g.StartPoint = new Vector2(0, 0); g.EndPoint = new Vector2(0, 1);
-        g.ColorStops.Add(CkStop(0, Color.FromArgb(255, 0xEF, 0xEF, 0xF4)));
-        g.ColorStops.Add(CkStop(1, Color.FromArgb(255, 0xE2, 0xE3, 0xEA)));
+        g.ColorStops.Add(CkStop(0, Color.FromArgb(255, 0xF2, 0xF2, 0xF7)));
+        g.ColorStops.Add(CkStop(1, Color.FromArgb(255, 0xF2, 0xF2, 0xF7)));
         var bg = G.Sprite(g, relative: false);
         bg.Size = new Vector2(CsW, CsH);
 
@@ -145,7 +145,7 @@ public sealed partial class WallStage
         {
             var fg = G.C.CreateLinearGradientBrush();
             fg.StartPoint = new Vector2(0, 0); fg.EndPoint = new Vector2(0, 1);
-            var top = Color.FromArgb(255, 0xEF, 0xEF, 0xF4);
+            var top = Color.FromArgb(255, 0xF2, 0xF2, 0xF7);
             fg.ColorStops.Add(CkStop(0, top));
             fg.ColorStops.Add(CkStop(0.35f, Color.FromArgb(235, top.R, top.G, top.B)));
             fg.ColorStops.Add(CkStop(1, Color.FromArgb(0, top.R, top.G, top.B)));
@@ -324,7 +324,7 @@ public sealed partial class WallStage
                     var it = _cshItems[i];
                     float y = i * CshSlot, cy = y + CshSlot / 2;
                     bool on = i == sel;
-                    if (on) CpCard(ds, 0, y + 4, CshLeftW, CshSlot - 8, null, 30);
+                    if (on) CpCard(ds, 0, y + 4, CshLeftW, CshSlot - 8, null, ApCardR);
                     var ink = on ? CpAccentInk : RmInk;
                     if (it.Key is null or "fav" or "other") CshGlyph(ds, it.Key ?? "all", 66, cy, ink);
                     string name = CshItemName(it);

@@ -166,8 +166,8 @@ public sealed partial class WallStage
         var g = G.C.CreateLinearGradientBrush();
         g.StartPoint = new Vector2(0, 0);
         g.EndPoint = new Vector2(0, 1);
-        g.ColorStops.Add(CkStop(0, Color.FromArgb(255, 0xEF, 0xEF, 0xF4)));
-        g.ColorStops.Add(CkStop(1, Color.FromArgb(255, 0xE2, 0xE3, 0xEA)));
+        g.ColorStops.Add(CkStop(0, Color.FromArgb(255, 0xF2, 0xF2, 0xF7)));   // 12-09：页面底纯色，对齐苹果（暗色经 Ck → #1C1C1E）
+        g.ColorStops.Add(CkStop(1, Color.FromArgb(255, 0xF2, 0xF2, 0xF7)));
         var bg = G.Sprite(g, relative: false);
         bg.Size = new Vector2(CsW, CsH);
 
@@ -188,7 +188,7 @@ public sealed partial class WallStage
         {
             var fg = G.C.CreateLinearGradientBrush();
             fg.StartPoint = new Vector2(0, 0); fg.EndPoint = new Vector2(0, 1);
-            var topCol = Color.FromArgb(255, 0xEF, 0xEF, 0xF4);
+            var topCol = Color.FromArgb(255, 0xF2, 0xF2, 0xF7);
             fg.ColorStops.Add(CkStop(0, topCol));
             fg.ColorStops.Add(CkStop(0.35f, Color.FromArgb(235, topCol.R, topCol.G, topCol.B)));
             fg.ColorStops.Add(CkStop(1, Color.FromArgb(0, topCol.R, topCol.G, topCol.B)));
@@ -853,7 +853,7 @@ public sealed partial class WallStage
         }
 
         // 左下动态视窗外框 Card3D + 底部双状态胶囊
-        CpCard(ds, CpLeftX, CgpCardTop, CpLeftW, CgpCardH, null, 30);
+        CpCard(ds, CpLeftX, CgpCardTop, CpLeftW, CgpCardH, null, ApCardR);
         float chipY = CgpCardTop + CgpCardH - 28 - 62, gap = 14;
         float w1 = (CgpWellW - gap) * 0.46f, w2 = CgpWellW - gap - w1;
         CgpDrawStatusChip(ds, CgpWellX, chipY, w1, 62, "状态", connected ? "已连接" : "未连接", connected ? RmInk : RsSub);
@@ -895,7 +895,7 @@ public sealed partial class WallStage
                     ds.Clear(Colors.Transparent);
                     ds.Transform = Matrix3x2.CreateScale(R);
                     ds.Antialiasing = CanvasAntialiasing.Antialiased;
-                    CpCard(ds, pad, pad + 4, CpLeftW, CgpSlot - 8, null, 30);
+                    CpCard(ds, pad, pad + 4, CpLeftW, CgpSlot - 8, null, ApCardR);
                     float cy = pad + CgpSlot / 2;
                     CgpDrawCatIcon(ds, CgpCats[i].Icon, pad + 66, cy, CpAccentInk);
                     string name = CgpCats[i].Name;
@@ -1246,7 +1246,7 @@ public sealed partial class WallStage
         {
             pb.BeginFigure(46, 24);
             pb.AddQuadraticBezier(new Vector2(74, 10), new Vector2(112, 18));
-            pb.AddLine(112, 30); pb.AddLine(42, 32);
+            pb.AddLine(112, ApCardR); pb.AddLine(42, 32);
             pb.EndFigure(CanvasFigureLoop.Closed);
             using var lbGeo = CanvasGeometry.CreatePath(pb);
             bool lOn = Hi("LB") || Hi("LT");
@@ -1258,7 +1258,7 @@ public sealed partial class WallStage
         {
             pb.BeginFigure(414, 24);
             pb.AddQuadraticBezier(new Vector2(386, 10), new Vector2(348, 18));
-            pb.AddLine(348, 30); pb.AddLine(418, 32);
+            pb.AddLine(348, ApCardR); pb.AddLine(418, 32);
             pb.EndFigure(CanvasFigureLoop.Closed);
             using var rbGeo = CanvasGeometry.CreatePath(pb);
             bool rOn = Hi("RB") || Hi("RT");
@@ -1394,7 +1394,7 @@ public sealed partial class WallStage
         ds.Transform = Matrix3x2.CreateTranslation(pad, pad) * Matrix3x2.CreateScale(CsRaster);
         ds.Antialiasing = CanvasAntialiasing.Antialiased;
 
-        foreach (var (y0, y1, seps) in groups) CpCard(ds, 0, y0, CpListW, y1 - y0, seps, 30);
+        foreach (var (y0, y1, seps) in groups) CpCard(ds, 0, y0, CpListW, y1 - y0, seps, ApCardR);
         foreach (var (i, y, _) in v.Lay) CgpPaintRow(ds, rows[i], i, y, CpListW, _cgpDrop);
     }
 
@@ -2062,7 +2062,7 @@ public sealed partial class WallStage
                 var seps = new List<float>();
                 for (int r = 1; r < count; r++) seps.Add((float)firstRect.Y + r * (108f + CpSep) - CpSep);
                 float totalH = count * 108f + (count - 1) * CpSep;
-                CpCard(ds, (float)firstRect.X, (float)firstRect.Y, (float)firstRect.Width, totalH, seps, 30);
+                CpCard(ds, (float)firstRect.X, (float)firstRect.Y, (float)firstRect.Width, totalH, seps, ApCardR);
             }
             for (int i = 0; i < cells.Length; i++)
             {
@@ -2337,7 +2337,7 @@ public sealed partial class WallStage
             ds.Clear(Colors.Transparent);
             ds.Transform = Matrix3x2.CreateTranslation(pad, pad) * Matrix3x2.CreateScale(CsRaster);
             ds.Antialiasing = CanvasAntialiasing.Antialiased;
-            foreach (var (y0, y1, seps) in groups) CpCard(ds, 0, y0, CgpModalListW, y1 - y0, seps, 30);
+            foreach (var (y0, y1, seps) in groups) CpCard(ds, 0, y0, CgpModalListW, y1 - y0, seps, ApCardR);
             foreach (var (i, y, _) in v.ModalLay) CgpPaintRow(ds, _cgpModalConverted[i], i, y, CgpModalListW, convDrop);
         }
         else v.ModalLay = CgpLayoutRows(_cgpModalConverted, convDrop, CgpModalListW, out _);

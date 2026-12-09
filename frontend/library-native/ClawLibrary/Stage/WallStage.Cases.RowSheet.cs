@@ -148,11 +148,11 @@ public sealed partial class WallStage
     private const float RsX = 96, RsY = 70, RsW = 1728, RsH = 1060, RsR = 64;
     private const float RsListX = 116, RsListW = 1688, RsTop = 220, RsRowH = 136, RsSep = 4, RsBottom = 1100;
     /// <summary>分组之间的空隙、分组卡片圆角（Cocoon：开关类和跳转类分在两张卡片里，中间空 30）。</summary>
-    private const float RsGap = 32, RsGroupR = 30;
+    private const float RsGap = 32, RsGroupR = ApCardR;
     private const float RsPad = 50;
     // 面板底 #FAFAFA，分组卡片 #F7F8FA，分隔线 #E2E3E5（从视频像素取）
     /// <summary>面板底：浅色 #FAFAFA；暗色比卡片（#303137）低一级，卡片才浮得起来。</summary>
-    private static Color RsBg => CocoonPalette.Dark ? DkRgb(0x232428) : Color.FromArgb(255, 0xFA, 0xFA, 0xFA);
+    private static Color RsBg => GfSheetColor;   // 12-09：浮窗 / 对话框底色对齐苹果（#1C1C1E / #F2F2F7）
     private static Color RsGroup => Ck(Color.FromArgb(255, 0xF7, 0xF8, 0xFA));
     private static Color RsLine => Ck(Color.FromArgb(255, 0xE2, 0xE3, 0xE5));
     private static Color RsSub => Ck(Color.FromArgb(255, 0x5F, 0x61, 0x68));
@@ -589,6 +589,12 @@ public sealed partial class WallStage
     {
         var dev = ds.Device;
         float r = RsGroupR;
+        if (ApSolid)   // 12-09：实色卡片对齐苹果，不画投影 / 渐变 / 高光边
+        {
+            ds.FillRoundedRectangle(x, y0, w, y1 - y0, r, r, GfCardColor);
+            foreach (var sy in seps) ds.FillRectangle(x, sy + sepH / 2 - 0.6f, w, 1.2f, GfSeparator);
+            return;
+        }
         if (CocoonPalette.Dark) { DkCard(ds, x, y0, w, y1 - y0, r, seps, sepH); return; }
         {
             float h = y1 - y0;
