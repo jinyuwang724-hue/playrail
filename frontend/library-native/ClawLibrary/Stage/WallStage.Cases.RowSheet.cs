@@ -138,7 +138,7 @@ public sealed partial class WallStage
 
     private RsState? _rs;
     /// <summary>左上角返回胶囊（B ←）的位置，和 RsPaintPills 画的一致。</summary>
-    private const float RsBackX = 134, RsBackY = 104, RsBackW = 134, RsBackH = 74;
+    private const float RsBackX = 134, RsBackY = 104, RsBackW = 74, RsBackH = 74;   // 12-09：圆形返回钮
     /// <summary>游戏配置页借用了游戏设置页的状态（_gsItem / _gsState），关掉时还回去。</summary>
     private bool _rsOwnsGs;
     private TextBox? _rsBox;
@@ -698,19 +698,8 @@ public sealed partial class WallStage
     private void RsPaintPills(CanvasDrawingSession ds, bool play = false, bool noY = false)
     {
         var dev = ds.Device;
-        if (_rs is { BackGlass: not null } && RsBareNow) { }   // 真玻璃垫在下面（RsOpen），这里只画 B 和箭头
-        else if (RwGlass) GfPill(ds, 134, 104, 134, 74, 37);   // 12-05：玻璃家族按钮（WallStage.GlassFamily.cs）
-        else ds.FillRoundedRectangle(134, 104, 134, 74, 37, 37, Ck(Color.FromArgb(255, 0xE2, 0xE3, 0xE7)));
-        ds.FillCircle(170, 141, 21, Ck(Color.FromArgb(255, 0x9A, 0x9C, 0xA3)));
-        using (var f = new CanvasTextFormat { FontFamily = RwPoppinsB, FontSize = 22, FontWeight = new Windows.UI.Text.FontWeight(700), HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center })
-            ds.DrawText("B", new Windows.Foundation.Rect(149, 120, 42, 42), Color.FromArgb(255, 0xF2, 0xF2, 0xF4), f);
-        using (var pb = new CanvasPathBuilder(dev))
-        {
-            pb.BeginFigure(248, 141); pb.AddLine(212, 141); pb.EndFigure(CanvasFigureLoop.Open);
-            pb.BeginFigure(228, 125); pb.AddLine(212, 141); pb.AddLine(228, 157); pb.EndFigure(CanvasFigureLoop.Open);
-            using var arrow = CanvasGeometry.CreatePath(pb);
-            ds.DrawGeometry(arrow, RmInk, 7, RwRoundStroke);
-        }
+        // 12-09：圆形返回钮（真玻璃垫在下面时只画箭头）
+        ApBackButton(ds, 134, 104, chevronOnly: _rs is { BackGlass: not null } && RsBareNow);
         if (noY) return;
         if (RwGlass) GfPill(ds, 1652, 104, 134, 74, 37, CpPillStart, CpPillEnd);   // 带主题色的玻璃
         else
@@ -750,14 +739,14 @@ public sealed partial class WallStage
     /// <summary>页面标题（单独一层：入场时比骨架晚出来）。</summary>
     private void RsPaintTitle(RsState rs, RsPage page)
     {
-        float R = CsRaster, x0 = 280, y0 = 96, w = 1000, h = 90;
+        float R = CsRaster, x0 = 220, y0 = 96, w = 1000, h = 90;
         rs.TitleSurf ??= G.Surface((int)Math.Ceiling(w * R), (int)Math.Ceiling(h * R));
         using (var ds = CanvasComposition.CreateDrawingSession(rs.TitleSurf))
         {
             ds.Clear(Colors.Transparent);
             ds.Transform = Matrix3x2.CreateTranslation(-x0, -y0) * Matrix3x2.CreateScale(R);
-            float tx = 288;
-            if (page.TitleIcon.Length > 0) { RsGlyph(ds, page.TitleIcon, 314, 141, RmInk, 0.8f); tx = 362; }
+            float tx = 228;   // 12-09：返回钮变成 74 的圆，标题跟着左移 60
+            if (page.TitleIcon.Length > 0) { RsGlyph(ds, page.TitleIcon, 254, 141, RmInk, 0.8f); tx = 302; }
             using var f = new CanvasTextFormat { FontFamily = RmFont(page.Title), FontSize = 48, FontWeight = RsWt(page.Title), VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap };
             ds.DrawText(page.Title, new Windows.Foundation.Rect(tx, 104, 900, 74), RmInk, f);
         }

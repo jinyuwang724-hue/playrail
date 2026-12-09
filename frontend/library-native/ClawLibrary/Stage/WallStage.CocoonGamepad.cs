@@ -826,7 +826,7 @@ public sealed partial class WallStage
         RsPaintPills(ds, noY: true);
         ds.Transform = Matrix3x2.CreateTranslation(-x0, -y0) * Matrix3x2.CreateScale(CsRaster);
         using var f = new CanvasTextFormat { FontFamily = RmFont(title), FontSize = 48, FontWeight = RsWt(title), VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap };
-        ds.DrawText(title, new Rect(198, 36, 560, 74), RmInk, f);
+        ds.DrawText(title, new Rect(138, 36, 560, 74), RmInk, f);
     }
 
     private void CgpPaintLeft(CgpView v)
@@ -1904,7 +1904,7 @@ public sealed partial class WallStage
 
         float titleMaxW = p.Level == GpSubLevel.Chooser ? 430f : 860f;
         using (var tf = new CanvasTextFormat { FontFamily = RmFont(title), FontSize = p.Level == GpSubLevel.Chooser ? 40 : 44, FontWeight = RsWt(title), VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap, TrimmingGranularity = CanvasTextTrimmingGranularity.Character, TrimmingSign = CanvasTrimmingSign.Ellipsis })
-            ds.DrawText(title, new Rect(290, 104, titleMaxW, 74), RmInk, tf);
+            ds.DrawText(title, new Rect(230, 104, titleMaxW, 74), RmInk, tf);
 
         if (p.Level == GpSubLevel.Chooser)
         {

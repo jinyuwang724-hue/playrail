@@ -198,7 +198,7 @@ public sealed partial class WallStage
             if (CocoonPalette.Dark) DkEdge(ds, 0, 0, AkW, ak.H, 60);
             RqHeaderPill(ds, 37, 37);
             using (var tf = new CanvasTextFormat { FontFamily = RmFont(spec.Title), FontSize = 48, FontWeight = RsWt(spec.Title), VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap })
-                ds.DrawText(spec.Title, new Windows.Foundation.Rect(192, 37, 680, 74), RmInk, tf);
+                ds.DrawText(spec.Title, new Windows.Foundation.Rect(132, 37, 680, 74), RmInk, tf);
             float y = 148;
             using (var tf = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 34, WordWrapping = CanvasWordWrapping.Wrap })
             using (var lay = new CanvasTextLayout(ds.Device, spec.Body, tf, AkW - 120, 400) { LineSpacingMode = CanvasLineSpacingMode.Proportional, LineSpacing = 1.3f })

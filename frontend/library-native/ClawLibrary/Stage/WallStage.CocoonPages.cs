@@ -329,7 +329,7 @@ public sealed partial class WallStage
         RsPaintPills(ds, noY: true);
         ds.Transform = Matrix3x2.CreateTranslation(-x0, -y0) * Matrix3x2.CreateScale(CsRaster);
         using var f = new CanvasTextFormat { FontFamily = RmFont(title), FontSize = 48, FontWeight = RsWt(title), VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap };
-        ds.DrawText(title, new Windows.Foundation.Rect(198, 36, 780, 74), RmInk, f);
+        ds.DrawText(title, new Windows.Foundation.Rect(138, 36, 780, 74), RmInk, f);
     }
 
     /// <summary>左列：分类（选中 = 白卡、紫字、下面一行读数）；性能类页面在分类下面再放一张实时读数卡（原来左栏的图表）。</summary>

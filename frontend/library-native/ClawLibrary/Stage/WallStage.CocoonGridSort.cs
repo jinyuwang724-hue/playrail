@@ -1084,6 +1084,7 @@ public sealed partial class WallStage
         OpenControlCenter(quiet: true);
         LtApplyBg();
         OpenSettingsPage();
+        _stFromLibrary = true;   // 12-09 jinyu：B 退到底直接回主页，不露出控制中心首页
         if (!CpSettingsIds.Contains(_stCat)) StCategoryJump(0);
     }
 }

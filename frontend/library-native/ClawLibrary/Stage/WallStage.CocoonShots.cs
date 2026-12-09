@@ -296,7 +296,7 @@ public sealed partial class WallStage
         RsPaintPills(ds, noY: true);
         ds.Transform = Matrix3x2.CreateTranslation(-x0, -y0) * Matrix3x2.CreateScale(CsRaster);
         using var f = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 48, FontWeight = RsWt("相册"), VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap };
-        ds.DrawText("相册", new Rect(198, 36, 480, 74), RmInk, f);
+        ds.DrawText("相册", new Rect(138, 36, 480, 74), RmInk, f);
     }
 
     private static string CshItemName(ShFilterItem it) => it.Key == null ? "全部" : it.Name;
@@ -900,7 +900,7 @@ public sealed partial class WallStage
             if (CocoonPalette.Dark) DkEdge(ds, 0, 0, CshDlgW, CshDlgH, 60);
             RqHeaderPill(ds, 37, 37);
             using (var tf = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 48, FontWeight = RsWt("删除截图"), VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap })
-                ds.DrawText("删除截图", new Rect(192, 37, 680, 74), RmInk, tf);
+                ds.DrawText("删除截图", new Rect(132, 37, 680, 74), RmInk, tf);
             RsSoftShadow(ds, (CshDlgW - 560) / 2, 148 + 8, 560, 315, 24, 12, 0.22f);
             using (var nf = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 34, HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center })
                 ds.DrawText(note, new Rect(0, 490, CshDlgW, 60), RmInk, nf);

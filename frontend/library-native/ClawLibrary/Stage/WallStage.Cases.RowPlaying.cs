@@ -322,7 +322,7 @@ public sealed partial class WallStage
             RqHeaderPill(ds, 37, 37);
             string title = sw ? "切换游戏" : "退出游戏";
             using (var tf = new CanvasTextFormat { FontFamily = RmFont(title), FontSize = 48, FontWeight = RsWt(title), VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap })
-                ds.DrawText(title, new Windows.Foundation.Rect(192, 37, 600, 74), RmInk, tf);
+                ds.DrawText(title, new Windows.Foundation.Rect(132, 37, 600, 74), RmInk, tf);
             // 封面下的投影（封面本身是单独的精灵）
             foreach (float cx in sw ? new[] { RqW / 2 - 200, RqW / 2 + 200 } : new[] { RqW / 2 })
                 RsSoftShadow(ds, cx - RqCoverW / 2, RqCoverY + 8, RqCoverW, RqCoverH, RqCoverW * RwRound, 12, 0.28f);
@@ -347,18 +347,7 @@ public sealed partial class WallStage
         rq.Card.CenterPoint = new Vector3(w / 2, hh / 2, 0);
     }
 
-    private static void RqHeaderPill(CanvasDrawingSession ds, float x, float y)
-    {
-        ds.FillRoundedRectangle(x, y, 134, 74, 37, 37, Ck(Color.FromArgb(255, 0xE2, 0xE3, 0xE7)));
-        ds.FillCircle(x + 36, y + 37, 21, Ck(Color.FromArgb(255, 0x9A, 0x9C, 0xA3)));
-        using (var f = new CanvasTextFormat { FontFamily = RwPoppinsB, FontSize = 22, FontWeight = new Windows.UI.Text.FontWeight(700), HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center })
-            ds.DrawText("B", new Windows.Foundation.Rect(x + 15, y + 16, 42, 42), Color.FromArgb(255, 0xF2, 0xF2, 0xF4), f);
-        using var pb = new CanvasPathBuilder(ds.Device);
-        pb.BeginFigure(x + 114, y + 37); pb.AddLine(x + 78, y + 37); pb.EndFigure(CanvasFigureLoop.Open);
-        pb.BeginFigure(x + 94, y + 21); pb.AddLine(x + 78, y + 37); pb.AddLine(x + 94, y + 53); pb.EndFigure(CanvasFigureLoop.Open);
-        using var arrow = CanvasGeometry.CreatePath(pb);
-        ds.DrawGeometry(arrow, RmInk, 7, RwRoundStroke);
-    }
+    private void RqHeaderPill(CanvasDrawingSession ds, float x, float y) => ApBackButton(ds, x, y);   // 12-09：圆形返回钮
 
     /// <summary>两个图标中间的紫色箭头（渐变、白描边、淡投影）。</summary>
     private void RqArrow(CanvasDrawingSession ds, float cx, float cy)

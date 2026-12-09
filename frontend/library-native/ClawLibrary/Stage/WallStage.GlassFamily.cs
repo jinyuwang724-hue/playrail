@@ -14,6 +14,47 @@ namespace ClawLibrary.Stage;
 public sealed partial class WallStage
 {
     /// <summary>玻璃家族按钮（胶囊 / 圆角块）。tint = null 是无色玻璃；给两种颜色就是带颜色的玻璃（上 → 下渐变）。</summary>
+    // ---------------- 12-09：圆形返回钮（jinyu 选的 demo D：claude.ai/artifact/3CKUW3i81USAn9vDPqD5iy） ----------------
+    // 照苹果 Regular 液态玻璃：只放一个 ‹（chevron.backward），没有 B 提示、没有描边；
+    // 实色底上：亮色 = 白玻璃 + 极淡投影，暗色 = 比底亮一点的深色玻璃 + 淡投影；一根 45° 光的细镜面高光（左上、右下亮，左下、右上留空）。
+    private const float ApBackD = 74;
+
+    /// <summary>圆形返回钮：左上角 (x, y)，直径 74。chevronOnly = 底下已经垫了真玻璃，只画箭头。</summary>
+    private void ApBackButton(CanvasDrawingSession ds, float x, float y, bool chevronOnly = false)
+    {
+        float d = ApBackD, r = d / 2, cx = x + r, cy = y + r;
+        bool dark = CocoonPalette.Dark;
+        if (!chevronOnly)
+        {
+            RsSoftShadow(ds, x, y + 4, d, d, r, 8, dark ? 0.16f : 0.05f);
+            ds.FillCircle(cx, cy, r, dark ? Color.FromArgb(255, 0x2B, 0x2B, 0x2E) : Color.FromArgb(255, 0xF9, 0xF9, 0xFB));
+            // 镜面高光：亮度 = |边的朝向 · 45° 光|²，× 0.55，1 px，叠在边里面
+            const int N = 96;
+            for (int i = 0; i < N; i++)
+            {
+                float a0 = i * MathF.Tau / N, a1 = (i + 1) * MathF.Tau / N, am = (a0 + a1) / 2;
+                float dd = (MathF.Cos(am) + MathF.Sin(am)) * 0.70710677f, it = dd * dd * (dark ? 0.55f : 0.9f);
+                if (it < 0.01f) continue;
+                using var pb = new CanvasPathBuilder(ds.Device);
+                float rr = r - 0.5f;
+                pb.BeginFigure(cx + rr * MathF.Cos(a0), cy + rr * MathF.Sin(a0));
+                pb.AddArc(new Vector2(cx + rr * MathF.Cos(a1 + 0.012f), cy + rr * MathF.Sin(a1 + 0.012f)), rr, rr, 0, CanvasSweepDirection.Clockwise, CanvasArcSize.Small);
+                pb.EndFigure(CanvasFigureLoop.Open);
+                using var g = CanvasGeometry.CreatePath(pb);
+                ds.DrawGeometry(g, Color.FromArgb((byte)(255 * MathF.Min(1, it)), 255, 255, 255), 1f);
+            }
+        }
+        // chevron.backward：高 = 直径 × 0.40，宽 = 高 × 0.52，线宽 5.4，往左挪一点做视觉居中
+        float hh = d * 0.40f, ww = hh * 0.52f, ox = d * 0.035f;
+        using (var pb = new CanvasPathBuilder(ds.Device))
+        {
+            pb.BeginFigure(cx + ww / 2 - ox, cy - hh / 2); pb.AddLine(cx - ww / 2 - ox, cy); pb.AddLine(cx + ww / 2 - ox, cy + hh / 2);
+            pb.EndFigure(CanvasFigureLoop.Open);
+            using var chev = CanvasGeometry.CreatePath(pb);
+            ds.DrawGeometry(chev, RmInk, 5.4f, RwRoundStroke);
+        }
+    }
+
     private void GfPill(CanvasDrawingSession ds, float x, float y, float w, float h, float r, Color? tintA = null, Color? tintB = null)
     {
         var dev = ds.Device;
