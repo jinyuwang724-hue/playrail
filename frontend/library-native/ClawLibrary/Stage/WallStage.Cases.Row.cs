@@ -955,11 +955,21 @@ public sealed partial class WallStage
 
     // ---------------- 排 ----------------
 
-    private int RwScrollIndex(int s, int n)
+    // 12-09 jinyu：以前焦点永远停在左数第三张（每按一下 → 整排都滚），现在焦点在屏幕里露全的几张之间直接走，
+    // 走到最右边那张露全的卡再往右才滚一格（往左同理，到最左那张再往左才滚）。滚到哪记在 p.RailX。
+    private static int RwVisible => (int)Math.Floor((CsW - RwX) / RwPitch);   // 一屏放得下 5 张，第 6 张露一半
+
+    /// <summary>选中 s 时这一排滚到哪：从现在的位置出发，只在 s 出了露全的那几格时才滚，滚到刚好把它放进来。</summary>
+    private static int RwScrollNext(int cur, int s, int n)
     {
-        int visible = (int)Math.Floor((CsW - RwX) / RwPitch);   // 一屏放得下 5 张，第 6 张露一半
-        return Math.Clamp(s - 2, 0, Math.Max(0, n - visible));
+        int vis = RwVisible;
+        if (s > cur + vis - 1) cur = s - (vis - 1);
+        if (s < cur) cur = s;
+        return Math.Clamp(cur, 0, Math.Max(0, n - vis));
     }
+
+    /// <summary>当前这一排的滚动位置（排版时已按选中的卡算好）。</summary>
+    private static int RwScrollOf(CsPage p) => Math.Clamp((int)MathF.Round(p.RailX), 0, Math.Max(0, p.Items.Count - RwVisible));
 
     private static float RwSlotX(int i, int scroll) => RwX + (i - scroll) * RwPitch;
 
@@ -985,7 +995,7 @@ public sealed partial class WallStage
             return;
         }
         int n = p.Items.Count, s = Math.Clamp(p.Sel, 0, n - 1);   // 单行不放行尾的「全部 N」（没有「全部」页签）
-        int scroll = RwScrollIndex(s, n);
+        int scrollWas = RwScrollOf(p), scroll = RwScrollNext(scrollWas, s, n);
         p.RailX = scroll;
         int lo = Math.Max(0, scroll - 4), hi = Math.Min(n - 1, scroll + 10);   // 两边多留几张：连按时不在屏幕边上现建现解码
         foreach (var gone in p.Cases.Keys.Where(i => i < lo || i > hi).ToList())
@@ -1001,7 +1011,7 @@ public sealed partial class WallStage
                 c.Root.CenterPoint = new Vector3(RwW / 2, RwH / 2, 0);
                 c.Ring.Opacity = 0; c.Dim.Opacity = 0; c.Glow.Opacity = 0;
                 // 新出现的卡从上一轮的位置开始（滑进来），不是凭空出现在终点
-                c.Root.Offset = move ? new Vector3(RwSlotX(i, RwScrollIndex(Math.Clamp(p.Prev, 0, n - 1), n)), RwY, 0) : off;
+                c.Root.Offset = move ? new Vector3(RwSlotX(i, scrollWas), RwY, 0) : off;
                 p.Cases[i] = c;
                 p.Row!.Children.InsertAtTop(c.Root);
             }

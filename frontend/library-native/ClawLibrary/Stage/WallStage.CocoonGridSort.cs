@@ -819,7 +819,7 @@ public sealed partial class WallStage
         else RwHandCard(rw);
         int selIdx = Math.Clamp(p.Sel, 0, Math.Max(0, p.Items.Count - 1));
         float cardCx = p.Tab == 0
-            ? RwSlotX(selIdx, RwScrollIndex(selIdx, Math.Max(1, p.Items.Count))) + RwW / 2
+            ? RwSlotX(selIdx, RwScrollOf(p)) + RwW / 2
             : RgX0 + (Math.Clamp(p.Sel, 0, Math.Max(0, p.Items.Count - 1)) % RgCols) * (RgW + RgGapX) + RgW / 2;
         foreach (var v in new Visual[] { rw.Glow, rw.Line, rw.Rim }) v.Opacity = 0;
         // 12-09 jinyu：以前只要有成就面板，哪张卡 ↑ 都到成就上（12-05 的规则），左边几张也一样，不直觉。

@@ -217,7 +217,7 @@ public sealed partial class WallStage
     {
         if (!_ri.TryGetValue(page, out var ri)) return;
         int n = Math.Max(1, page.Items.Count), s = Math.Clamp(page.Sel, 0, n - 1);
-        float cx = RwSlotX(s, RwScrollIndex(s, n)) + RwW / 2, bottom = RwY + RwH + RwH * (RwFocus - 1) / 2;
+        float cx = RwSlotX(s, RwScrollOf(page)) + RwW / 2, bottom = RwY + RwH + RwH * (RwFocus - 1) / 2;
         float pad = 90;
         var to = new Vector3(cx - RpW / 2 - pad, bottom - RpH * 0.35f - pad, 0);   // 光从卡片底边下面漫出来
         if (move && !Reduced) ri.Pool.StartAnimation("Offset", RwSpring(to, 900));

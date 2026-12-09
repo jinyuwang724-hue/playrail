@@ -58,6 +58,14 @@ public sealed partial class WallStage
                 await Task.Delay(600);
                 // 每张卡 ↑ 去哪（日志 cards up），再 ↓ 回来、→ 下一张
                 for (int k = 0; k < 9; k++) { Move(Direction.Up); await Task.Delay(450); Move(Direction.Down); await Task.Delay(450); Move(Direction.Right); await Task.Delay(450); }
+                // 卡片排滚动：→ 走 8 下、← 走 8 下，记选中第几张、排滚到哪、焦点卡在屏幕上的格
+                if (p.Rw is { } rwp) { for (int t = 0; t < 5 && (rwp.PanelFocus >= 0 || rwp.XFocus); t++) { Back(); await Task.Delay(400); if (_rm != null || _rs != null) break; } }
+                foreach (var d in new[] { Direction.Right, Direction.Right, Direction.Right, Direction.Right, Direction.Right, Direction.Right, Direction.Right, Direction.Right,
+                    Direction.Left, Direction.Left, Direction.Left, Direction.Left, Direction.Left, Direction.Left, Direction.Left, Direction.Left })
+                {
+                    Move(d); await Task.Delay(350);
+                    Log.Info($"recfocus row {d}: sel {p.Sel} scroll {RwScrollOf(p)} slot {p.Sel - RwScrollOf(p)}");
+                }
                 RmShow(p); await Task.Delay(1000);
                 await Clip("menu-down", () => Move(Direction.Down), 600);
                 Back(); await Task.Delay(900);
