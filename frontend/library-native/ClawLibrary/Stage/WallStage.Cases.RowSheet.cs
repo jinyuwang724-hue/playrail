@@ -441,7 +441,7 @@ public sealed partial class WallStage
             ds.Clear(Colors.Transparent);
             ds.Transform = RsFullXf;
             _raPaintFocus = null;
-            page.Paint(ds);
+            using (ApHost(rs.Custom, page.Title)) page.Paint(ds);
             rs.PaintFocus = _raPaintFocus;
             rs.Custom.IsVisible = true;
         }
@@ -663,7 +663,7 @@ public sealed partial class WallStage
             using var ds = CanvasComposition.CreateDrawingSession(rs.RowSurf[k]);
             ds.Clear(Colors.Transparent);
             ds.Transform = Matrix3x2.CreateTranslation(pad - RsListX, pad - y) * Matrix3x2.CreateScale(R);
-            RsPaintRow(ds, row, y, rs.Item);
+            using (ApHost(v, page.Title)) RsPaintRow(ds, row, y, rs.Item);
         }
     }
 
@@ -829,18 +829,7 @@ public sealed partial class WallStage
             case RsKind.Toggle:
             {
                 bool on = row.IsOn?.Invoke() == true;
-                float x = 1656, ty = cy - 38;
-                if (on)
-                {
-                    using var br = new CanvasLinearGradientBrush(ds.Device, RwC1, RwC2) { StartPoint = new Vector2(x, ty), EndPoint = new Vector2(x + 120, ty + 76) };
-                    ds.FillRoundedRectangle(x, ty, 120, 76, 38, 38, br);
-                }
-                else
-                {
-                    CpToggleOffTrack(ds, x, ty, 120, 76, 4);
-                }
-                RsSoftShadow(ds, (on ? x + 82 : x + 38) - 27, cy - 27 + 3, 54, 54, 27, 4, 0.22f);
-                ds.FillCircle(on ? x + 82 : x + 38, cy, 27, CpKnobFill(on));
+                ApToggle(ds, 1656, cy, 120, on, RsKey(row));   // 12-09：液态玻璃开关（WallStage.LiquidToggle.cs）
                 break;
             }
             case RsKind.Pick:

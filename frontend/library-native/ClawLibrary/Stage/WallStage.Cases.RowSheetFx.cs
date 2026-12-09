@@ -214,7 +214,8 @@ public sealed partial class WallStage
     /// </summary>
     private void RsToggleFx(RsState rs, float rowY, bool nowOn)
     {
-        if (Reduced) return;
+        return;   // 12-09：开关动画改在 ApToggle 里（液态玻璃开关），这里不再盖层
+#pragma warning disable CS0162
         float R = CsRaster, x = 1656, w = 120, h = 76, cy = rowY + RsRowH / 2, ty = cy - h / 2, pad = 8;
         SpriteVisual Layer(Action<CanvasDrawingSession> paint, float lw, float lh)
         {

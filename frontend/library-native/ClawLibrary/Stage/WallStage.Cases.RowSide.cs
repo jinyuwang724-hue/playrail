@@ -1108,6 +1108,7 @@ public sealed partial class WallStage
             using var ds = CanvasComposition.CreateDrawingSession(surf);
             ds.Clear(Colors.Transparent);
             ds.Transform = Matrix3x2.CreateTranslation(-x0, -y0) * Matrix3x2.CreateScale(CsRaster);
+            using var apHost = ApHost(v, sp.SubPage);
             string title = sp.SubPage switch { "wifi" => "Wi-Fi", "bt" => "蓝牙", _ => "电源" };
             using (var tf = new CanvasTextFormat { FontFamily = RmFont(title), FontSize = 32, FontWeight = RsWt(title), WordWrapping = CanvasWordWrapping.NoWrap })
                 ds.DrawText(title, SpBX + 6, SpTileY + 6, RmInk, tf);
@@ -1124,11 +1125,8 @@ public sealed partial class WallStage
                     ds.DrawText(label, new Windows.Foundation.Rect(SpBX + 62, y, toggle ? 520 : 470, SpSubRowH), ink, nf);
                 if (toggle)
                 {
-                    float tw = 84, th = 50, tx = SpBX + SpBW - 6 - tw, ty = cy - th / 2;
-                    if (on) { using var br = new CanvasLinearGradientBrush(ds.Device, RwC1, RwC2) { StartPoint = new Vector2(tx, ty), EndPoint = new Vector2(tx + tw, ty + th) }; ds.FillRoundedRectangle(tx, ty, tw, th, th / 2, th / 2, br); }
-                    else { CpToggleOffTrack(ds, tx, ty, tw, th, 3); }
-                    RsSoftShadow(ds, (on ? tx + tw - 25 : tx + 25) - 18, cy - 18 + 2, 36, 36, 18, 3, 0.22f);
-                    ds.FillCircle(on ? tx + tw - 25 : tx + 25, cy, 18, CpKnobFill(on));
+                    float tw = 84, tx = SpBX + SpBW - 6 - tw;
+                    ApToggle(ds, tx, cy, tw, on, rid);   // 12-09：液态玻璃开关
                 }
                 else if (right == "lock") SpIcon(ds, "qam.lock", SpBX + SpBW - 24, cy, 26, SpMute, 2);
                 else if (right.Length > 0)

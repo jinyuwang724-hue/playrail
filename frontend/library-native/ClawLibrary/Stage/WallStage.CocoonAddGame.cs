@@ -336,7 +336,7 @@ public sealed partial class WallStage
             CaText(ds, title, CaX + 116, cy - 24, 420, 48, 36, RmInk, wrap: false);
             float right = CaX + CaW - 40;
             if (nav) { CaChevron(ds, right - 10, cy); right -= 44; }
-            if (toggle is bool on) { CaToggle(ds, right - 120, cy, on); right -= 140; }
+            if (toggle is bool on) { ApToggle(ds, right - 116, cy, 116, on, title); right -= 140; }   // 12-09：液态玻璃开关
             float vw = right - (CaX + 560);
             if (chip != null)
             {
@@ -893,14 +893,6 @@ public sealed partial class WallStage
         pb.BeginFigure(cx - 7, cy - 12); pb.AddLine(cx + 9, cy); pb.AddLine(cx - 7, cy + 12); pb.EndFigure(CanvasFigureLoop.Closed);
         using var tri = CanvasGeometry.CreatePath(pb);
         ds.FillGeometry(tri, RmInk);
-    }
-
-    private static void CaToggle(CanvasDrawingSession ds, float x, float cy, bool on)
-    {
-        float w = 116, h = 64;
-        if (on) using (var br = new CanvasLinearGradientBrush(ds.Device, RwC1, RwC2) { StartPoint = new Vector2(x, cy), EndPoint = new Vector2(x + w, cy) }) ds.FillRoundedRectangle(x, cy - h / 2, w, h, h / 2, h / 2, br);
-        else ds.FillRoundedRectangle(x, cy - h / 2, w, h, h / 2, h / 2, Ck(Color.FromArgb(255, 0xDE, 0xDE, 0xE3)));
-        ds.FillCircle(on ? x + w - h / 2 : x + h / 2, cy, h / 2 - 7, Color.FromArgb(255, 0xFF, 0xFF, 0xFF));
     }
 
     private static void CaSearchGlyph(CanvasDrawingSession ds, float cx, float cy)

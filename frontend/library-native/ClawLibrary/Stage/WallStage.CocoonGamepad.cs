@@ -1395,7 +1395,7 @@ public sealed partial class WallStage
         ds.Antialiasing = CanvasAntialiasing.Antialiased;
 
         foreach (var (y0, y1, seps) in groups) CpCard(ds, 0, y0, CpListW, y1 - y0, seps, ApCardR);
-        foreach (var (i, y, _) in v.Lay) CgpPaintRow(ds, rows[i], i, y, CpListW, _cgpDrop);
+        using (ApHost(v.List)) foreach (var (i, y, _) in v.Lay) CgpPaintRow(ds, rows[i], i, y, CpListW, _cgpDrop);
     }
 
     private void CgpPaintRow(CanvasDrawingSession ds, CgpRow r, int index, float y, float listW, int openDrop)
@@ -1462,18 +1462,7 @@ public sealed partial class WallStage
             case CgpRowKind.Toggle:
             {
                 bool on = r.Choice == 1;
-                float x = R - 120, ty = cy - 38;
-                if (on)
-                {
-                    using var br = new CanvasLinearGradientBrush(ds.Device, RwC1, RwC2) { StartPoint = new Vector2(x, ty), EndPoint = new Vector2(x + 120, ty + 76) };
-                    ds.FillRoundedRectangle(x, ty, 120, 76, 38, 38, br);
-                }
-                else
-                {
-                    CpToggleOffTrack(ds, x, ty, 120, 76, 4);
-                }
-                RsSoftShadow(ds, (on ? x + 82 : x + 38) - 27, cy - 27 + 3, 54, 54, 27, 4, 0.22f);
-                ds.FillCircle(on ? x + 82 : x + 38, cy, 27, CpKnobFill(on));
+                ApToggle(ds, R - 120, cy, 120, on, r.Id);   // 12-09：液态玻璃开关
                 break;
             }
             case CgpRowKind.Dropdown:
@@ -2328,7 +2317,7 @@ public sealed partial class WallStage
             ds.Transform = Matrix3x2.CreateTranslation(pad, pad) * Matrix3x2.CreateScale(CsRaster);
             ds.Antialiasing = CanvasAntialiasing.Antialiased;
             foreach (var (y0, y1, seps) in groups) CpCard(ds, 0, y0, CgpModalListW, y1 - y0, seps, ApCardR);
-            foreach (var (i, y, _) in v.ModalLay) CgpPaintRow(ds, _cgpModalConverted[i], i, y, CgpModalListW, convDrop);
+            using (ApHost(v.ModalList)) foreach (var (i, y, _) in v.ModalLay) CgpPaintRow(ds, _cgpModalConverted[i], i, y, CgpModalListW, convDrop);
         }
         else v.ModalLay = CgpLayoutRows(_cgpModalConverted, convDrop, CgpModalListW, out _);
     }

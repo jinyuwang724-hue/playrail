@@ -480,7 +480,7 @@ public sealed partial class WallStage
             using var f = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 32, VerticalAlignment = CanvasVerticalAlignment.Center };
             ds.DrawText(_perfAgentDown ? "连不上工具箱后台" : "正在读取…", new Windows.Foundation.Rect(40, 0, 900, 120), RsSub, f);
         }
-        foreach (var (i, y, h, sub) in v.Lay) CpPaintRow(ds, rows[i], i, y, h, sub);
+        using (ApHost(v.List)) foreach (var (i, y, h, sub) in v.Lay) CpPaintRow(ds, rows[i], i, y, h, sub);
     }
 
     /// <summary>行标题统一用中文字体 500（11-26 jinyu：纯英文名字以前换成 Poppins 粗体，和中文行对不齐）。</summary>
@@ -517,18 +517,7 @@ public sealed partial class WallStage
         {
             // 拨动开关（同二级页）
             bool on = r.Choice == 1;
-            float x = R - 120, ty = cy - 38;
-            if (on)
-            {
-                using var br = new CanvasLinearGradientBrush(ds.Device, RwC1, RwC2) { StartPoint = new Vector2(x, ty), EndPoint = new Vector2(x + 120, ty + 76) };
-                ds.FillRoundedRectangle(x, ty, 120, 76, 38, 38, br);
-            }
-            else
-            {
-                CpToggleOffTrack(ds, x, ty, 120, 76, 4);
-            }
-            RsSoftShadow(ds, (on ? x + 82 : x + 38) - 27, cy - 27 + 3, 54, 54, 27, 4, 0.22f);
-            ds.FillCircle(on ? x + 82 : x + 38, cy, 27, CpKnobFill(on));
+            ApToggle(ds, R - 120, cy, 120, on, r.Title);   // 12-09：液态玻璃开关
         }
         else if (CpIsPick(r))
         {
