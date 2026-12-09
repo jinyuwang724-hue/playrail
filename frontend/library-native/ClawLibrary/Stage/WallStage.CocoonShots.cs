@@ -785,8 +785,7 @@ public sealed partial class WallStage
         ds.Clear(Colors.Transparent);
         ds.Transform = Matrix3x2.CreateTranslation(pad - x, pad - y) * Matrix3x2.CreateScale(CsRaster);
         ds.Antialiasing = CanvasAntialiasing.Antialiased;
-        if (CocoonPalette.Dark) DkPop(ds, x, y, w, h, 30);
-        else { RsSoftShadow(ds, x, y + 14, w, h, 30, 24, 0.35f); ds.FillRoundedRectangle(x, y, w, h, 30, 30, Color.FromArgb(255, 0xFA, 0xFA, 0xFA)); }
+        DkPop(ds, x, y, w, h, 30);
         for (int i = 0; i < labels.Length; i++)
         {
             float ry = y + i * CshMenuRowH, cy = ry + CshMenuRowH / 2;

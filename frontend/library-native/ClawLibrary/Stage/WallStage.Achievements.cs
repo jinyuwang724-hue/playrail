@@ -156,8 +156,7 @@ public sealed partial class WallStage
             ds.DrawTextLayout(small, x0 + bw + gap, py + (float)(big.LayoutBounds.Height - small.LayoutBounds.Height) - 8, AcSub);
             float by = py + 112, bwid = AcLeftW - 40, bx = AcLeftX + 20;
             if (RsBareNow) ds.FillRoundedRectangle(bx, by, bwid, 14, 7, 7, GfFill);
-            else if (CocoonPalette.Dark) DkWell(ds, bx, by, bwid, 14, 7);
-            else ds.FillRoundedRectangle(bx, by, bwid, 14, 7, 7, CpTrack);
+            else DkWell(ds, bx, by, bwid, 14, 7);
             float frac = Math.Clamp(done / (float)total, 0, 1);
             if (frac > 0)
             {
@@ -178,12 +177,7 @@ public sealed partial class WallStage
             if (sel && !seg)
             {
                 if (RwGlass) GfPill(ds, AcLeftX, y, AcLeftW, AcFilterH, AcFilterH / 2);   // 12-05：玻璃家族按钮
-                else if (CocoonPalette.Dark) DkRaised(ds, AcLeftX, y, AcLeftW, AcFilterH, AcFilterH / 2);
-                else
-                {
-                    RsSoftShadow(ds, AcLeftX, y + 5, AcLeftW, AcFilterH, AcFilterH / 2, 9, 0.16f);
-                    ds.FillRoundedRectangle(AcLeftX, y, AcLeftW, AcFilterH, AcFilterH / 2, AcFilterH / 2, Color.FromArgb(255, 0xFC, 0xFC, 0xFD));
-                }
+                else DkRaised(ds, AcLeftX, y, AcLeftW, AcFilterH, AcFilterH / 2);
             }
             // 12-08：焦点框回来（jinyu「加上焦点框看看」）：选中块一直是灰的，焦点用焦点框表示
             bool hot = false;

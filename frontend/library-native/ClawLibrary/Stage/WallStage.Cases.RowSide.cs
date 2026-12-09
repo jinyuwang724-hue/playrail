@@ -557,10 +557,10 @@ public sealed partial class WallStage
             float y = k == 0 ? SpBriY : SpVolY, cy = y + SpSlH / 2;
             foreach (var (cx, icon) in new[] { (SpBX + 38, k == 0 ? "sp.sunlo" : muted ? "qam.mute" : "sp.vol0"), (SpBX + SpBW - 38, k == 0 ? "qam.sun" : "qam.vol") })
             {
-                if (CocoonPalette.Dark) DkOrb(ds, cx, cy, 38); else ds.FillCircle(cx, cy, 38, Color.FromArgb(255, 0xE8, 0xE8, 0xEE));
+                DkOrb(ds, cx, cy, 38);
                 SpIcon(ds, icon, cx, cy, 34, SpTileInk, 2);
             }
-            if (CocoonPalette.Dark) DkWell(ds, SpTrackX0 - 2, cy - 5, SpTrackW + 4, 10, 5); else ds.FillRoundedRectangle(SpTrackX0, cy - 4, SpTrackW, 8, 4, 4, Color.FromArgb(255, 0xDC, 0xDC, 0xE3));
+            DkWell(ds, SpTrackX0 - 2, cy - 5, SpTrackW + 4, 10, 5);
         }
         var seps = new List<float> { SpGY0 + SpPwH };
         for (int i = 1; i < 3; i++) seps.Add(SpGY0 + SpPwH + i * SpPickPitch);
@@ -589,13 +589,7 @@ public sealed partial class WallStage
         {
             ds.Clear(Colors.Transparent);
             ds.Transform = Matrix3x2.CreateScale(CsRaster);
-            if (CocoonPalette.Dark) DkOrb(ds, c, c, SpTile / 2);   // 暗色：凸起的深色圆钮，顶上亮边
-            else
-            {
-                SpShadow(ds, pad, pad + 5, SpTile, SpTile, SpTile / 2, 6, Color.FromArgb(31, 30, 30, 50));
-                ds.FillCircle(c, c, SpTile / 2, Color.FromArgb(255, 0xF5, 0xF6, 0xF9));   // 关着的开关底（Cocoon 视频取色）
-                ds.DrawCircle(c, c, SpTile / 2 - 0.75f, Color.FromArgb(150, 255, 255, 255), 1.5f);
-            }
+            DkOrb(ds, c, c, SpTile / 2);   // 12-09：iOS 关着的圆钮，平的
             SpIcon(ds, icon, c, c, 46, SpTileInk, 2.2f);
         }
         using (var ds = CanvasComposition.CreateDrawingSession(t.SOn))

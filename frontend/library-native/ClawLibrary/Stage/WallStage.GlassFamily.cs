@@ -65,6 +65,10 @@ public sealed partial class WallStage
     private static Color GfLabel3 => CocoonPalette.Dark ? Color.FromArgb(77, 0xEB, 0xEB, 0xF5) : Color.FromArgb(77, 0x3C, 0x3C, 0x43);
     private static Color GfTint => CocoonPalette.Dark ? Color.FromArgb(255, 0x0A, 0x84, 0xFF) : Color.FromArgb(255, 0x00, 0x7A, 0xFF);
     private static Color GfFill => CocoonPalette.Dark ? Color.FromArgb(92, 0x78, 0x78, 0x80) : Color.FromArgb(51, 0x78, 0x78, 0x80);
+    /// <summary>secondarySystemFill（#787880 暗 32 % / 亮 16 %）：输入框、下拉胶囊、圆钮。</summary>
+    private static Color GfFill2 => CocoonPalette.Dark ? Color.FromArgb(82, 0x78, 0x78, 0x80) : Color.FromArgb(41, 0x78, 0x78, 0x80);
+    /// <summary>tertiarySystemFill（#767680 暗 24 % / 亮 12 %）：灰色按钮、占位底。</summary>
+    private static Color GfFill3 => CocoonPalette.Dark ? Color.FromArgb(61, 0x76, 0x76, 0x80) : Color.FromArgb(31, 0x76, 0x76, 0x80);
     /// <summary>列表行被选中 / 手柄焦点：卡片里一块圆角高亮（iOS 列表选中），不再用括号框。</summary>
     private static Color GfRowSel => CocoonPalette.Dark ? Color.FromArgb(255, 0x3A, 0x3A, 0x3C) : Color.FromArgb(255, 0xD1, 0xD1, 0xD6);
 

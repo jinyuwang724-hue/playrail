@@ -173,7 +173,7 @@ public sealed partial class WallStage
     private static void RsPaintPillExpanded(CanvasDrawingSession ds, bool canDown, bool canUp)
     {
         var dev = ds.Device;
-        if (CocoonPalette.Dark) DkWell(ds, 0, 0, RsPillW, RsPillH, RsPillH / 2); else ds.FillRoundedRectangle(0, 0, RsPillW, RsPillH, RsPillH / 2, RsPillH / 2, Color.FromArgb(255, 0xE4, 0xE5, 0xE9));
+        DkWell(ds, 0, 0, RsPillW, RsPillH, RsPillH / 2);
         float iw = (RsPillW - 18) / 2, ih = RsPillH - 14;
         for (int s = 0; s < 2; s++)
         {

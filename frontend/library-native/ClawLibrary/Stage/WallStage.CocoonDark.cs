@@ -84,81 +84,27 @@ public sealed partial class WallStage
     private static Color DkWhite(byte a) => Color.FromArgb(a, 255, 255, 255);
     private static Color DkBlack(byte a) => Color.FromArgb(a, 0, 0, 0);
 
-    /// <summary>暗色卡片：#303137 → #28292E 竖向渐变，顶上 48 px 白 5 % 的光，分隔线 = 深槽 + 下面一条白 5 % 的细线，边是上亮下暗的渐变细线。</summary>
+    // 12-09 jinyu：所有「软凸起 / 浮雕感」的组件换成 iOS 的平面样式——不画上亮下暗的渐变、顶边高光线、贴身投影、内阴影。
+    // 这几个函数亮 / 暗两种模式都走这里（名字沿用 Dk*）。填充色用苹果的 fill 系列（灰 #787880 / #767680 叠透明度）。
+    /// <summary>卡片：纯色 secondarySystemBackground（#2C2C2E / 白），分隔线 opaqueSeparator 通栏细线。</summary>
     private void DkCard(CanvasDrawingSession ds, float x, float y, float w, float h, float r, IEnumerable<float>? seps, float sepH = 4)
     {
-        var dev = ds.Device;
-        RsSoftShadow(ds, x + 2, y + 14, w - 4, h, r, 18, 0.45f);
-        RsSoftShadow(ds, x, y + 2, w, h, r, 3, 0.35f);
-        using var card = CanvasGeometry.CreateRoundedRectangle(dev, x, y, w, h, r, r);
-        using (var fill = new CanvasLinearGradientBrush(dev, DkRgb(0x303137), DkRgb(0x28292E)) { StartPoint = new Vector2(0, y), EndPoint = new Vector2(0, y + h) })
-            ds.FillGeometry(card, fill);
-        using (ds.CreateLayer(1, card))
-        {
-            using (var sheen = new CanvasLinearGradientBrush(dev, DkWhite(14), DkWhite(0)) { StartPoint = new Vector2(0, y), EndPoint = new Vector2(0, y + 48) })
-                ds.FillRectangle(x, y, w, 48, sheen);
-            if (seps != null)
-                foreach (var sy in seps)
-                {
-                    ds.FillRectangle(x, sy, w, MathF.Max(1.5f, sepH - 1.5f), DkRgb(0x1C1D21));
-                    ds.FillRectangle(x, sy + MathF.Max(1.5f, sepH - 1.5f), w, 1.2f, DkWhite(13));
-                }
-        }
-        var stops = new[]
-        {
-            new CanvasGradientStop { Position = 0, Color = DkWhite(60) },
-            new CanvasGradientStop { Position = MathF.Min(0.45f, 60 / MathF.Max(h, 1)), Color = DkWhite(16) },
-            new CanvasGradientStop { Position = 1, Color = DkWhite(7) },
-        };
-        using var edge = new CanvasLinearGradientBrush(dev, stops) { StartPoint = new Vector2(0, y), EndPoint = new Vector2(0, y + h) };
-        ds.DrawRoundedRectangle(x + 0.75f, y + 0.75f, w - 1.5f, h - 1.5f, r, r, edge, 1.5f);
+        ds.FillRoundedRectangle(x, y, w, h, r, r, GfCardColor);
+        if (seps != null) foreach (var sy in seps) ds.FillRectangle(x, sy + sepH / 2 - 0.6f, w, 1.2f, GfSeparator);
     }
 
-    /// <summary>暗色凹槽（关着的开关底、下拉胶囊、滑轨）：#1B1C20 底，上沿往里一道内阴影，下沿一条白 9 % 的细亮线。</summary>
+    /// <summary>凹槽类（关着的开关底、下拉胶囊、滑轨、输入框）：平的 secondarySystemFill，没有内阴影和亮边。</summary>
     private static void DkWell(CanvasDrawingSession ds, float x, float y, float w, float h, float r)
-    {
-        var dev = ds.Device;
-        using var g = CanvasGeometry.CreateRoundedRectangle(dev, x, y, w, h, r, r);
-        ds.FillGeometry(g, DkRgb(0x1B1C20));
-        using (ds.CreateLayer(1, g))
-        {
-            float sh = MathF.Min(10, h * 0.4f);
-            using var inner = new CanvasLinearGradientBrush(dev, DkBlack(110), DkBlack(0)) { StartPoint = new Vector2(0, y), EndPoint = new Vector2(0, y + sh) };
-            ds.FillRectangle(x, y, w, sh, inner);
-        }
-        var stops = new[]
-        {
-            new CanvasGradientStop { Position = 0, Color = DkBlack(90) },
-            new CanvasGradientStop { Position = 0.5f, Color = DkWhite(0) },
-            new CanvasGradientStop { Position = 1, Color = DkWhite(26) },
-        };
-        using var edge = new CanvasLinearGradientBrush(dev, stops) { StartPoint = new Vector2(0, y), EndPoint = new Vector2(0, y + h) };
-        ds.DrawRoundedRectangle(x + 0.6f, y + 0.6f, w - 1.2f, h - 1.2f, MathF.Max(0, r - 0.6f), MathF.Max(0, r - 0.6f), edge, 1.2f);
-    }
+        => ds.FillRoundedRectangle(x, y, w, h, r, r, GfFill2);
 
-    /// <summary>暗色凸起圆钮（快捷开关关着、滑块两端的按钮）：#3B3C43 → #2B2C32，底下一层深投影，边上亮下暗。</summary>
+    /// <summary>圆钮（快捷开关关着、滑块两端的按钮）：平的 secondarySystemFill 圆。</summary>
     private void DkOrb(CanvasDrawingSession ds, float cx, float cy, float r)
-    {
-        var dev = ds.Device;
-        RsSoftShadow(ds, cx - r * 0.92f, cy - r + r * 0.16f, r * 1.84f, r * 2, r, r * 0.16f, 0.55f);
-        using (var fill = new CanvasLinearGradientBrush(dev, DkRgb(0x3C3D44), DkRgb(0x2B2C32)) { StartPoint = new Vector2(0, cy - r), EndPoint = new Vector2(0, cy + r) })
-            ds.FillCircle(cx, cy, r, fill);
-        var stops = new[]
-        {
-            new CanvasGradientStop { Position = 0, Color = DkWhite(72) },
-            new CanvasGradientStop { Position = 0.5f, Color = DkWhite(8) },
-            new CanvasGradientStop { Position = 1, Color = DkWhite(16) },
-        };
-        using var rim = new CanvasLinearGradientBrush(dev, stops) { StartPoint = new Vector2(0, cy - r), EndPoint = new Vector2(0, cy + r) };
-        ds.DrawCircle(cx, cy, r - 0.75f, rim, 1.5f);
-    }
+        => ds.FillCircle(cx, cy, r, GfFill2);
 
     /// <summary>拨动开关关着时的底：浅色 = 浅灰底 + 灰圈；暗色 = 凹槽。ring = 浅色版灰圈的线宽。</summary>
     private static void CpToggleOffTrack(CanvasDrawingSession ds, float x, float y, float w, float h, float ring)
     {
-        if (CocoonPalette.Dark) { DkWell(ds, x, y, w, h, h / 2); return; }
-        ds.FillRoundedRectangle(x, y, w, h, h / 2, h / 2, Color.FromArgb(255, 0xE4, 0xE5, 0xE9));
-        ds.DrawRoundedRectangle(x + ring / 2, y + ring / 2, w - ring, h - ring, h / 2 - ring / 2, h / 2 - ring / 2, Color.FromArgb(255, 0x9A, 0x9C, 0xA3), ring);
+        ds.FillRoundedRectangle(x, y, w, h, h / 2, h / 2, GfFill);   // 12-09：iOS 开关关着 = systemFill，不画圈
     }
 
     /// <summary>开关圆钮：开着永远白；关着在暗色里是浅灰（白钮压在深槽里太跳）。</summary>
@@ -167,45 +113,22 @@ public sealed partial class WallStage
     /// <summary>滑轨底：浅色 = 浅灰条；暗色 = 凹槽。</summary>
     private static void CpTrackBg(CanvasDrawingSession ds, float x, float y, float w, float h)
     {
-        if (CocoonPalette.Dark) { DkWell(ds, x, y, w, h, h / 2); return; }
-        ds.FillRoundedRectangle(x, y, w, h, h / 2, h / 2, Color.FromArgb(255, 0xDC, 0xDC, 0xE3));
+        ds.FillRoundedRectangle(x, y, w, h, h / 2, h / 2, GfFill);   // 12-09：iOS 滑轨 = systemFill
     }
 
-    /// <summary>暗色面板 / 弹窗的边：上沿白 22 %，往下很快淡到白 4 %（光从上方来）。只画边，底色由调用方画。</summary>
-    private static void DkEdge(CanvasDrawingSession ds, float x, float y, float w, float h, float r, float top = 56)
-    {
-        var stops = new[]
-        {
-            new CanvasGradientStop { Position = 0, Color = DkWhite((byte)top) },
-            new CanvasGradientStop { Position = MathF.Min(0.45f, 70 / MathF.Max(h, 1)), Color = DkWhite(14) },
-            new CanvasGradientStop { Position = 1, Color = DkWhite(8) },
-        };
-        using var edge = new CanvasLinearGradientBrush(ds.Device, stops) { StartPoint = new Vector2(0, y), EndPoint = new Vector2(0, y + h) };
-        ds.DrawRoundedRectangle(x + 0.75f, y + 0.75f, w - 1.5f, h - 1.5f, r, r, edge, 1.5f);
-    }
+    /// <summary>12-09：iOS 面板没有高光边，不画了（留着接口）。</summary>
+    private static void DkEdge(CanvasDrawingSession ds, float x, float y, float w, float h, float r, float top = 56) { }
 
-    /// <summary>暗色浮层（下拉选项卡、Y 菜单、相册菜单）：比卡片再亮一级（#37383E → #2F3035），投影更深更散。</summary>
+    /// <summary>浮层（下拉选项、菜单、首页搜索框）：纯色 #2C2C2E / 白 + 一层散开的淡投影（iOS 菜单浮在内容上），没有渐变和高光边。</summary>
     private void DkPop(CanvasDrawingSession ds, float x, float y, float w, float h, float r)
     {
-        var dev = ds.Device;
-        RsSoftShadow(ds, x, y + 16, w, h, r, 26, 0.6f);
-        RsSoftShadow(ds, x, y + 2, w, h, r, 4, 0.4f);
-        using var g = CanvasGeometry.CreateRoundedRectangle(dev, x, y, w, h, r, r);
-        using (var fill = new CanvasLinearGradientBrush(dev, DkRgb(0x37383E), DkRgb(0x2F3035)) { StartPoint = new Vector2(0, y), EndPoint = new Vector2(0, y + h) })
-            ds.FillGeometry(g, fill);
-        DkEdge(ds, x, y, w, h, r, 64);
+        RsSoftShadow(ds, x, y + 12, w, h, r, 28, CocoonPalette.Dark ? 0.45f : 0.16f);
+        ds.FillRoundedRectangle(x, y, w, h, r, r, GfCardColor);
     }
 
-    /// <summary>暗色凸起按钮（次要按钮、胶囊）：#3A3B42 → #2E2F35，贴身投影，上亮下暗的边。</summary>
+    /// <summary>次要按钮、胶囊、键帽：iOS 灰色按钮，平的 tertiarySystemFill，没有投影和高光边。</summary>
     private void DkRaised(CanvasDrawingSession ds, float x, float y, float w, float h, float r)
-    {
-        var dev = ds.Device;
-        RsSoftShadow(ds, x, y + 5, w, h, r, 8, 0.5f);
-        using var g = CanvasGeometry.CreateRoundedRectangle(dev, x, y, w, h, r, r);
-        using (var fill = new CanvasLinearGradientBrush(dev, DkRgb(0x3B3C43), DkRgb(0x2E2F35)) { StartPoint = new Vector2(0, y), EndPoint = new Vector2(0, y + h) })
-            ds.FillGeometry(g, fill);
-        DkEdge(ds, x, y, w, h, r, 70);
-    }
+        => ds.FillRoundedRectangle(x, y, w, h, r, r, GfFill3);
 
     // ---------------- 明暗切换动画 ----------------
     // 11-28 jinyu：亮 / 暗切换要有颜色过渡。页面大多是 Win2D 画好的位图，重画是一下子换掉的，

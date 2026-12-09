@@ -393,13 +393,7 @@ public sealed partial class WallStage
         }
         else
         {
-            if (CocoonPalette.Dark) DkRaised(ds, x, y, w, h, r);
-            else
-            {
-                RsSoftShadow(ds, x, y + 5, w, h, r, 9, 0.16f);
-                ds.FillRoundedRectangle(x, y, w, h, r, r, Color.FromArgb(255, 0xFC, 0xFC, 0xFD));
-                ds.DrawRoundedRectangle(x + 0.5f, y + 0.5f, w - 1, h - 1, r, r, Color.FromArgb(255, 0xEA, 0xEB, 0xEE), 1);
-            }
+            DkRaised(ds, x, y, w, h, r);   // 12-09：iOS 灰色按钮，平的
         }
         var ink = green ? Color.FromArgb(255, 0xFF, 0xFF, 0xFF) : RmInk;
         using var tf = new CanvasTextFormat { FontFamily = RmFont(label), FontSize = 42, FontWeight = RsWt(label), WordWrapping = CanvasWordWrapping.NoWrap };
@@ -505,13 +499,7 @@ public sealed partial class WallStage
         var card = CsSprite(w + pad * 2, h + pad * 2, ds =>
         {
             ds.Transform = Matrix3x2.CreateTranslation(pad, pad) * ds.Transform;
-            RsSoftShadow(ds, 0, 8, w, h, 36, 16, 0.25f);
-            if (CocoonPalette.Dark) { ds.FillRoundedRectangle(0, 0, w, h, 36, 36, DkRgb(0x303137, 240)); DkEdge(ds, 0, 0, w, h, 36); }
-            else
-            {
-                ds.FillRoundedRectangle(0, 0, w, h, 36, 36, Color.FromArgb(240, 0xFA, 0xFA, 0xFA));
-                ds.DrawRoundedRectangle(0.5f, 0.5f, w - 1, h - 1, 36, 36, Color.FromArgb(255, 0xE6, 0xE7, 0xEA), 1);
-            }
+            DkPop(ds, 0, 0, w, h, 36);   // 12-09：iOS 浮层，纯色 + 淡投影
             using var tf = new CanvasTextFormat { FontFamily = RmFont(item.Title), FontSize = 36, FontWeight = RsWt(item.Title), WordWrapping = CanvasWordWrapping.NoWrap, TrimmingGranularity = CanvasTextTrimmingGranularity.Character, TrimmingSign = CanvasTrimmingSign.Ellipsis };
             ds.DrawText(item.Title, new Windows.Foundation.Rect(110, 18, w - 130, 50), RmInk, tf);
             using var sf = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 32, FontWeight = new Windows.UI.Text.FontWeight(500), WordWrapping = CanvasWordWrapping.NoWrap };

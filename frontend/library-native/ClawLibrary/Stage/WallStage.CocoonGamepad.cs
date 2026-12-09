@@ -1608,20 +1608,10 @@ public sealed partial class WallStage
         }
         else if (current)
         {
-            RsSoftShadow(ds, x + 1, y + 3, w - 2, h, r, 4, 0.12f);
             ds.FillRoundedRectangle(x, y, w, h, r, r, CpSelectionTint);
             ds.DrawRoundedRectangle(x + 1, y + 1, w - 2, h - 2, r, r, CpAccentInk, 2.5f);
         }
-        else if (CocoonPalette.Dark) DkRaised(ds, x, y, w, h, r);   // 亮色是白面键帽 + 上高光 + 下深边，暗色同样是凸起的键帽
-        else
-        {
-            RsSoftShadow(ds, x + 1, y + 4, w - 2, h, r, 4, 0.11f);
-            using var fill = new CanvasLinearGradientBrush(ds.Device, Ck(Color.FromArgb(255, 0xFD, 0xFD, 0xFE)), Ck(Color.FromArgb(255, 0xEF, 0xF0, 0xF5))) { StartPoint = new Vector2(x, y), EndPoint = new Vector2(x, y + h) };
-            ds.FillRoundedRectangle(x, y, w, h, r, r, fill);
-            ds.DrawLine(x + r * 0.7f, y + 1.5f, x + w - r * 0.7f, y + 1.5f, Ck(Colors.White), 1.5f);
-            using var edge = new CanvasLinearGradientBrush(ds.Device, Ck(Color.FromArgb(255, 0xF6, 0xF6, 0xF9)), Ck(Color.FromArgb(255, 0xBE, 0xBF, 0xC8))) { StartPoint = new Vector2(x, y), EndPoint = new Vector2(x, y + h) };
-            ds.DrawRoundedRectangle(x + 0.75f, y + 0.75f, w - 1.5f, h - 1.5f, r, r, edge, 1.5f);
-        }
+        else DkRaised(ds, x, y, w, h, r);   // 12-09：iOS 灰色键帽，平的
 
         var ink = chord ? Color.FromArgb(255, 0xFA, 0xFA, 0xFA) : current ? CpAccentInk : RmInk;
         using var tf = new CanvasTextFormat

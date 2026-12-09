@@ -144,14 +144,7 @@ public sealed partial class WallStage
             bool focus = sel && a.Zone == 0;
             if (sel)
             {
-                using (var sh = new CanvasCommandList(dev))
-                {
-                    using (var s = sh.CreateDrawingSession()) { s.Transform = ds.Transform; s.FillRoundedRectangle(RaLeftX, y + 6, RaLeftW, 128, 36, 36, Colors.Black); }
-                    using var blur = new Microsoft.Graphics.Canvas.Effects.GaussianBlurEffect { Source = sh, BlurAmount = 10 * ds.Transform.M11 };
-                    using var op = new Microsoft.Graphics.Canvas.Effects.OpacityEffect { Source = blur, Opacity = 0.18f };
-                    var t = ds.Transform; ds.Transform = Matrix3x2.Identity; ds.DrawImage(op); ds.Transform = t;
-                }
-                ds.FillRoundedRectangle(RaLeftX, y, RaLeftW, 128, 36, 36, Color.FromArgb(255, 0xFC, 0xFC, 0xFD));
+                ds.FillRoundedRectangle(RaLeftX, y, RaLeftW, 128, 36, 36, GfRowSel);   // 12-09：iOS 选中行，平的
                 if (focus) RaFocusRect(ds, RaLeftX, y, RaLeftW, 128, 36);
             }
             RaSourceIcon(ds, srcs[i], RaLeftX + 70, y + 64, sel);

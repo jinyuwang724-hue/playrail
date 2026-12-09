@@ -252,12 +252,7 @@ public sealed partial class WallStage
             ds.Clear(Colors.Transparent);
             ds.Transform = Matrix3x2.CreateTranslation(pad - x, pad - CgY) * Matrix3x2.CreateScale(R);
             ds.Antialiasing = CanvasAntialiasing.Antialiased;
-            if (CocoonPalette.Dark) DkPop(ds, x, CgY, w, CgH, CgR);
-            else
-            {
-                RsSoftShadow(ds, x, CgY + 4, w, CgH, CgR, 8, 0.20f);
-                ds.FillRoundedRectangle(x, CgY, w, CgH, CgR, CgR, Color.FromArgb(255, 0xFC, 0xFC, 0xFD));
-            }
+            DkPop(ds, x, CgY, w, CgH, CgR);
             ds.DrawRoundedRectangle(x + 1.25f, CgY + 1.25f, w - 2.5f, CgH - 2.5f, CgR - 1f, CgR - 1f, CocoonPalette.Current.SelectedOption, 2.5f);
             float cy = CgY + CgH / 2;
             CgDrawSearchGlyph(ds, x + 37, cy, CocoonPalette.Current.SelectedOption, false);

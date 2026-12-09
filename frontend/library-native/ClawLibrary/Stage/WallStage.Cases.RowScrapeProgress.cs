@@ -57,9 +57,7 @@ public sealed partial class WallStage
         float by = 214, bh = 380, br = 44;
         using (var banner = CanvasGeometry.CreateRoundedRectangle(dev, x, by, w, bh, br, br))
         {
-            RsSoftShadow(ds, x, by + 8, w, bh, br, 14, 0.18f);
-            using (var ph = new CanvasLinearGradientBrush(dev, Ck(Color.FromArgb(255, 0xEC, 0xED, 0xF1)), Ck(Color.FromArgb(255, 0xD6, 0xD7, 0xDE))) { StartPoint = new Vector2(x, by), EndPoint = new Vector2(x + w, by + bh) })
-                ds.FillGeometry(banner, ph);
+            ds.FillGeometry(banner, GfFill3);   // 12-09：占位底平的
             using (ds.CreateLayer(1, banner))
             {
                 if (AgBitmapOf(s.ArtUrl.GetValueOrDefault("hero")) is { } hero)
@@ -126,11 +124,7 @@ public sealed partial class WallStage
     /// <summary>浅色分组卡片（和列表的分组卡片同一套描边、投影）。</summary>
     private void ScCard(CanvasDrawingSession ds, float x, float y, float w, float h)
     {
-        if (CocoonPalette.Dark) { DkCard(ds, x, y, w, h, 36, null); return; }
-        RsSoftShadow(ds, x, y + 5, w, h, 36, 6, 0.16f);
-        ds.FillRoundedRectangle(x, y, w, h, 36, 36, RsGroup);
-        using var edge = new CanvasLinearGradientBrush(ds.Device, Ck(Color.FromArgb(255, 0xE8, 0xE9, 0xEC)), Ck(Color.FromArgb(255, 0xBC, 0xBD, 0xC1))) { StartPoint = new Vector2(0, y), EndPoint = new Vector2(0, y + h) };
-        ds.DrawRoundedRectangle(x + 0.75f, y + 0.75f, w - 1.5f, h - 1.5f, 36, 36, edge, 1.5f);
+        DkCard(ds, x, y, w, h, 36, null);   // 12-09：iOS 纯色卡片
     }
 
     /// <summary>图片铺满（裁边）或放进框里（留边，标志用）。</summary>

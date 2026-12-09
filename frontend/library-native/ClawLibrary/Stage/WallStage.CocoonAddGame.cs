@@ -829,9 +829,7 @@ public sealed partial class WallStage
     {
         var dev = ds.Device;
         using var rr = CanvasGeometry.CreateRoundedRectangle(dev, x, y, w, h, r, r);
-        RsSoftShadow(ds, x, y + 6, w, h, r, 10, 0.16f);
-        using (var ph = new CanvasLinearGradientBrush(dev, Ck(Color.FromArgb(255, 0xEC, 0xED, 0xF1)), Ck(Color.FromArgb(255, 0xD9, 0xDA, 0xE0))) { StartPoint = new Vector2(x, y), EndPoint = new Vector2(x + w, y + h) })
-            ds.FillGeometry(rr, ph);
+        ds.FillGeometry(rr, GfFill3);   // 12-09：占位底平的，不画投影和渐变
         if (AgBitmapOf(url) is not { } bmp) return;
         double bw = bmp.Size.Width, bh = bmp.Size.Height;
         if (bw <= 0 || bh <= 0) return;

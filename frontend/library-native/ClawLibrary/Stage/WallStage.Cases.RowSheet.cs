@@ -801,7 +801,7 @@ public sealed partial class WallStage
         {
             // 来源优先级：灰色胶囊里「↓ ↑」（到头的那边变淡），右边开关（Cocoon 的刮削来源行）
             float px = 1468, pw = 164, ph = 84, py = cy - ph / 2;
-            if (CocoonPalette.Dark) DkWell(ds, px, py, pw, ph, ph / 2); else ds.FillRoundedRectangle(px, py, pw, ph, ph / 2, ph / 2, Color.FromArgb(255, 0xE4, 0xE5, 0xE9));
+            DkWell(ds, px, py, pw, ph, ph / 2);
             void Chev(float x, bool up, bool on)
             {
                 using var pb = new CanvasPathBuilder(ds.Device);
@@ -868,13 +868,7 @@ public sealed partial class WallStage
     private void RsPaintPickPill(CanvasDrawingSession ds, float px, float py, float pw, float ph, string val, bool open, float fontSize, bool text = true)
     {
         float cy = py + ph / 2, k = ph / 84;
-        if (CocoonPalette.Dark) DkRaised(ds, px, py, pw, ph, ph / 2);   // 亮色是带投影的白胶囊（凸起），暗色同样凸起
-        else
-        {
-            RsSoftShadow(ds, px, py + 3 * k, pw, ph, ph / 2, 6 * k, 0.14f);
-            ds.FillRoundedRectangle(px, py, pw, ph, ph / 2, ph / 2, Color.FromArgb(255, 0xFF, 0xFF, 0xFF));
-            ds.DrawRoundedRectangle(px + 0.5f, py + 0.5f, pw - 1, ph - 1, ph / 2, ph / 2, Color.FromArgb(255, 0xEC, 0xED, 0xF0), 1);
-        }
+        DkRaised(ds, px, py, pw, ph, ph / 2);   // 12-09：iOS 灰色胶囊，平的
         if (text) RsPaintPickText(ds, px, py, pw, ph, val, fontSize);
         float tx = px + pw - 43 * k, a = 7 * k, b = 4.5f * k;
         using var pb = new CanvasPathBuilder(ds.Device);
@@ -905,8 +899,7 @@ public sealed partial class WallStage
         var opts = row.Options!;
         float h = opts.Length * optH, cr = MathF.Min(30, optH * 0.4f);
         using var card = CanvasGeometry.CreateRoundedRectangle(ds.Device, x0, y0, w, h, cr, cr);
-        if (CocoonPalette.Dark) DkPop(ds, x0, y0, w, h, cr);
-        else { RsSoftShadow(ds, x0, y0 + 5, w, h, cr, 8, 0.18f); ds.FillGeometry(card, Color.FromArgb(255, 0xFC, 0xFC, 0xFD)); }
+        DkPop(ds, x0, y0, w, h, cr);
         int cur = row.Current?.Invoke() ?? -1;
         using (ds.CreateLayer(1, card))
             for (int k = 0; k < opts.Length; k++)
@@ -1516,10 +1509,7 @@ public sealed partial class WallStage
                 ds.DrawGeometry(tick, CpPillInk, 5, RwRoundStroke);
             }
             // 输入框：浅灰，上浅下深
-            if (CocoonPalette.Dark) DkWell(ds, RsFieldX, RsFieldY, RsFieldW, RsFieldH, 48);
-            else
-                using (var field = new CanvasLinearGradientBrush(dev, Color.FromArgb(255, 0xF2, 0xF3, 0xF6), Color.FromArgb(255, 0xE1, 0xE2, 0xE8)) { StartPoint = new Vector2(0, RsFieldY), EndPoint = new Vector2(0, RsFieldY + RsFieldH) })
-                    ds.FillRoundedRectangle(RsFieldX, RsFieldY, RsFieldW, RsFieldH, 48, 48, field);
+            DkWell(ds, RsFieldX, RsFieldY, RsFieldW, RsFieldH, 48);   // 12-09：iOS 输入框，平的
         }
         if (_rsEdPanel == null || _rsEdPanel.Parent != parent)
         {
