@@ -21,7 +21,8 @@ namespace ClawLibrary.Stage;
 public sealed partial class WallStage
 {
     // 片名台：左对齐第一张卡，底边在焦点卡放大后的上沿上面
-    private const float RiX = RwX, RiW = 760, RiH = 300, RiBottom = RwY - RwH * (RwFocus - 1) / 2 - 34;
+    private static readonly float RiX = 38;
+    private const float RiW = 760, RiH = 300, RiBottom = RwY - RwH * (RwFocus - 1) / 2 - 34;
     private const float RiY = RiBottom - RiH;
     private const float RiPad = 80;
     private const float RwUnfocused = 0.94f, RwUnfocusedDim = 0.2f;

@@ -24,7 +24,9 @@ namespace ClawLibrary.Stage;
 
 public sealed partial class WallStage
 {
-    private const float RwW = 280, RwH = 420, RwPitch = 330, RwX = 62, RwBottom = 76, RwFocus = 1.15f, RgFocus = 1.10f, RwRound = 0.17391305f;
+    // 12-09 jinyu：没选中的卡（缩到 0.94）左边和左上面板（RwPanelL.X = 38）对齐，片名标志也左对齐到这里
+    private static readonly float RwX = 38 - RwW * (1 - RwUnfocused) / 2;
+    private const float RwW = 280, RwH = 420, RwPitch = 330, RwBottom = 76, RwFocus = 1.15f, RgFocus = 1.10f, RwRound = 0.17391305f;
     private const float RwY = CsH - RwBottom - RwH;
     private static float RwFocusOf(CsPage p) => p.Tab == 0 ? RwFocus : RgFocus;
     private static float RwFocusOf(CsCase c) => c.Size.X < RwW - 1 ? RgFocus : RwFocus;
