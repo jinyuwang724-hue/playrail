@@ -110,8 +110,14 @@ public sealed partial class WallStage
     /// 旧框的拷贝：同样的画刷（表面画刷另起一个指着同一张图，原来那套之后重画也不影响它），放在 parent 里旧框的位置（中心 fromC、框 fromS），
     /// 弹到新框（toC、toS）的同时淡出，跑完拿掉。
     /// </summary>
+    /// <summary>新框比旧框大（小圆 → 大框）：按「大 → 小」那一段倒过来放（12-09 jinyu「怎么来怎么去」）。</summary>
+    private static bool CurGrows(Vector2 fromS, Vector2 toS) => toS.X * toS.Y > fromS.X * fromS.Y * 1.2f;
+
     private void CurGhost(ContainerVisual parent, IEnumerable<SpriteVisual> src, Vector2 fromC, Vector2 fromS, Vector2 toC, Vector2 toS)
     {
+        // 大 → 小（成就 → 图标，jinyu 认可的那段）：旧的大框拷贝跟着缩、140 ms 先慢后快地淡掉。
+        // 小 → 大是它倒放：旧的小圆只在还小的时候看得见（110 ms 线性淡掉），不会被拉成一个很粗的大圈。
+        bool grow = CurGrows(fromS, toS);
         var scale = new Vector3(Math.Clamp(toS.X / MathF.Max(1, fromS.X), 0.2f, 5f), Math.Clamp(toS.Y / MathF.Max(1, fromS.Y), 0.2f, 5f), 1);
         var made = new List<SpriteVisual>();
         try
@@ -130,8 +136,8 @@ public sealed partial class WallStage
                 g.StartAnimation("Scale", RwSpring(scale, CurMoveK));
                 var o = G.C.CreateScalarKeyFrameAnimation();
                 o.InsertKeyFrame(0f, 1f, G.Linear);
-                o.InsertKeyFrame(1f, 0f, G.Ease(new Bezier(0.4f, 0f, 1f, 1f)));
-                o.Duration = TimeSpan.FromMilliseconds(140);
+                o.InsertKeyFrame(1f, 0f, grow ? G.Linear : G.Ease(new Bezier(0.4f, 0f, 1f, 1f)));
+                o.Duration = TimeSpan.FromMilliseconds(grow ? 110 : 140);
                 g.StartAnimation("Opacity", o);
                 made.Add(g);
             }
@@ -142,16 +148,17 @@ public sealed partial class WallStage
     }
 
     /// <summary>换形时新框的淡入：前 60 ms 不出现（让旧形状先长过去），到 200 ms 亮满。</summary>
-    private void CurMorphFadeIn(IEnumerable<Visual> vs)
+    private void CurMorphFadeIn(IEnumerable<Visual> vs, bool grow = false)
     {
+        // 大 → 小：新的小框 60–200 ms 淡入（先快后稳）。小 → 大倒放那段旧大框的淡出：50–190 ms 淡入，先快后慢（ease-in 倒过来）
         foreach (var v in vs)
         {
             v.StopAnimation("Opacity");
             var o = G.C.CreateScalarKeyFrameAnimation();
             o.InsertKeyFrame(0f, 0f, G.Linear);
-            o.InsertKeyFrame(0.3f, 0f, G.Linear);
-            o.InsertKeyFrame(1f, 1f, G.Ease(new Bezier(0.33f, 1f, 0.68f, 1f)));
-            o.Duration = TimeSpan.FromMilliseconds(200);
+            o.InsertKeyFrame(grow ? 50f / 190 : 0.3f, 0f, G.Linear);
+            o.InsertKeyFrame(1f, 1f, G.Ease(grow ? new Bezier(0f, 0f, 0.6f, 1f) : new Bezier(0.33f, 1f, 0.68f, 1f)));
+            o.Duration = TimeSpan.FromMilliseconds(grow ? 190 : 200);
             v.StartAnimation("Opacity", o);
         }
     }
@@ -163,7 +170,7 @@ public sealed partial class WallStage
         {
             CurGhost(par, src, fromC, fromS, new Vector2(to.X, to.Y) + sprite / 2, box);
             foreach (var s in src) { try { s.StopAnimation("Opacity"); s.Opacity = 0; } catch (ObjectDisposedException) { } }   // 原来那套就地藏起来，由拷贝飞过去
-            CurMorphFadeIn(vs);
+            CurMorphFadeIn(vs, CurGrows(fromS, box));
         }
         var scale = new Vector3(Math.Clamp(fromS.X / MathF.Max(1, box.X), 0.2f, 5f), Math.Clamp(fromS.Y / MathF.Max(1, box.Y), 0.2f, 5f), 1);
         foreach (var v in vs)
@@ -289,7 +296,7 @@ public sealed partial class WallStage
         float W = w + pad * 2, H = h + pad * 2;
         float sw = W + RmCurPad * 2, sh = H + RmCurPad * 2;
         var to = new Vector3(x + w / 2 - sw / 2, y + h / 2 - sh / 2, 0);
-        bool resize = MathF.Abs(c.W - W) > 0.5f || MathF.Abs(c.H - H) > 0.5f || MathF.Abs(c.R - r) > 0.5f, morph = false;
+        bool resize = MathF.Abs(c.W - W) > 0.5f || MathF.Abs(c.H - H) > 0.5f || MathF.Abs(c.R - r) > 0.5f, morph = false, grow = false;
         if (resize)
         {
             float ow = c.W, oh = c.H;
@@ -298,7 +305,7 @@ public sealed partial class WallStage
             if (move && !Reduced && ow > 0 && c.Shown && c.Glow.Parent is ContainerVisual gp)
             {
                 CurGhost(gp, c.Sprites, new Vector2(oldCenter.X, oldCenter.Y), new Vector2(ow, oh), new Vector2(to.X + sw / 2, to.Y + sh / 2), new Vector2(W, H));
-                morph = true;
+                morph = true; grow = CurGrows(new Vector2(ow, oh), new Vector2(W, H));
             }
             CurPaint(c, W, H, r);
             foreach (var v in c.All)
@@ -331,7 +338,7 @@ public sealed partial class WallStage
         {
             if (move && !Reduced) v.StartAnimation("Offset", RwSpring(to, CurMoveK)); else RwJump(v, to);
         }
-        if (morph) { c.FlyAt = Environment.TickCount64; CurMorphFadeIn(c.All); }
+        if (morph) { c.FlyAt = Environment.TickCount64; CurMorphFadeIn(c.All, grow); }
         if (move) FocusHoop(c.All, fade: c.Shown && !morph, scale: !resize);
     }
 
