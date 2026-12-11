@@ -277,7 +277,7 @@ public sealed partial class WallStage
     internal static long LgSyncTicks;
 
     /// <summary>RwPanel 画完一块面板后调：液态玻璃开着就在它下面垫底图层（+ 在播动图时的动图层），关着就藏起来。</summary>
-    private void GlassSync(SpriteVisual panel, (float X, float Y, float W, float H, float R, int Kind) p, float raster, RwChrome rw, Vector2 at = default, Visual? src = null, float lensMin = 0)
+    private void GlassSync(SpriteVisual panel, (float X, float Y, float W, float H, float R, int Kind) p, float raster, RwChrome rw, Vector2 at = default, Visual? src = null, float lensMin = 0, SpriteVisual? lumFrom = null)
     {
         _glass.TryGetValue(panel, out var g);
         if (g != null) { g.Src = src; g.LensMin = lensMin; }
@@ -301,6 +301,8 @@ public sealed partial class WallStage
             if (g.Wall.Parent == null) host.Children.InsertBelow(g.Wall, g.Video);
             g.P = p; g.Raster = raster; g.Rw = rw; g.At = at;
             g.Lum = LgLum(rw, p.X + at.X, p.Y + at.Y, p.W, p.H, raster, out g.Chroma);
+            // 12-11 快捷面板是右顶栏胶囊长出来的同一块玻璃：亮度、彩度（决定压暗 / 饱和 / 模糊 / 补对比那层）直接用胶囊的
+            if (lumFrom != null && _glass.TryGetValue(lumFrom, out var lf)) { g.Lum = lf.Lum; g.Chroma = lf.Chroma; }
             // 12-03 jinyu「切换时容器背景会闪黑一下」：背景是 360 ms 淡入换的，玻璃底图层却一下就换成新背景（新背景暗处就是一块黑）。
             // 背景在淡入换的时候，旧的玻璃底图留在上面跟着同样的曲线淡出。
             CompositionDrawingSurface? oldSurf = null;
