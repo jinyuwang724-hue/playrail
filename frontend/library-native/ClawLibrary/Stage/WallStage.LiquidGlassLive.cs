@@ -38,6 +38,8 @@ public sealed partial class WallStage
         /// <summary>共用全屏取画面时：这块玻璃取画面区域的左上角在 rw.Scene 里的位置（属性 o，跟着面板所在层动）。</summary>
         public CompositionPropertySet? Pos;
         public CompositionVisualSurface? Shared;
+        /// <summary>12-12 加了额外模糊的玻璃（快捷面板）：模糊可动画，Base = 跟胶囊一样的模糊，Full = 再加 ExtraBlur（像素）。</summary>
+        public float BlurBasePx, BlurFullPx;
     }
 
     /// <summary>
@@ -170,13 +172,15 @@ public sealed partial class WallStage
                 {
                     ColorMatrix = LgColor(lq, cq),
                     ClampOutput = true,
-                    Source = LgDbgFx == 1 ? new CompositionEffectSourceParameter("src") : new GaussianBlurEffect { BlurAmount = MathF.Max(0.01f, (LgAdapt(lq).BlurDp + xb) * RwDp), BorderMode = EffectBorderMode.Hard, Optimization = EffectOptimization.Balanced, Source = new CompositionEffectSourceParameter("src") },
+                    Source = LgDbgFx == 1 ? new CompositionEffectSourceParameter("src") : new GaussianBlurEffect { Name = "Blur", BlurAmount = MathF.Max(0.01f, (LgAdapt(lq).BlurDp + xb) * RwDp), BorderMode = EffectBorderMode.Hard, Optimization = EffectOptimization.Balanced, Source = new CompositionEffectSourceParameter("src") },
                 };
-                f = G.C.CreateEffectFactory(fx);
+                f = xb > 0 && LgDbgFx == 0 ? G.C.CreateEffectFactory(fx, new[] { "Blur.BlurAmount" }) : G.C.CreateEffectFactory(fx);
                 _lgFx[fxKey] = f;
             }
             lv.Layer.Effect = f.CreateBrush();
         }
+        lv.BlurBasePx = xb > 0 ? MathF.Max(0.01f, LgAdapt(lq).BlurDp * RwDp) : 0;
+        lv.BlurFullPx = xb > 0 ? MathF.Max(0.01f, (LgAdapt(lq).BlurDp + xb) * RwDp) : 0;
 
         // 整页统一字色：跟字色对不上的面板盖一层白 / 黑补对比（和烘图的做法一样）
         float a = ReferenceEquals(LgPageRw, rw) ? LgTintFor(g.Lum, LgPageDark) : 0;

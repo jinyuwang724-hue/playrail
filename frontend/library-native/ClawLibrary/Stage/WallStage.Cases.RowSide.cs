@@ -163,6 +163,20 @@ public sealed partial class WallStage
         _ = SpRefresh(sp, first: true);
     }
 
+    /// <summary>12-12：面板玻璃的模糊在「和胶囊一样」与「再加 SpBlurPlusDp」之间动画（展开加、收起退），首尾都和胶囊对得上。</summary>
+    private void SpGlassBlur(SpState sp, bool open, bool instant = false)
+    {
+        if (sp.GlassAnchor is not { } ga || !_glass.TryGetValue(ga, out var g) || g.Live is not { BlurFullPx: > 0 } lv || lv.Layer.Effect is not CompositionEffectBrush eb) return;
+        float to = open ? lv.BlurFullPx : lv.BlurBasePx;
+        try
+        {
+            eb.StopAnimation("Blur.BlurAmount");
+            if (instant || Reduced) eb.Properties.InsertScalar("Blur.BlurAmount", to);
+            else eb.StartAnimation("Blur.BlurAmount", CsS(to, open ? 280 : 160, Bezier.EaseOut, open ? 40 : 0));
+        }
+        catch (Exception ex) { Log.Warn($"side panel blur anim: {ex.Message}"); }
+    }
+
     /// <summary>12-11：右顶栏胶囊挪进面板（画成面板大小、取整页画面）/ 放回顶栏原处、原大小。</summary>
     private void SpCapLift(SpState sp, bool up)
     {
@@ -224,10 +238,12 @@ public sealed partial class WallStage
         // 胶囊和它的焦点光晕 / 描边一起藏掉：面板就是胶囊长出来的，不能在玻璃里再透出一块胶囊的影子
         // 12-11 jinyu：面板就是右顶栏胶囊本身——胶囊挪到面板裁剪最底下、画成面板大小（玻璃取整页画面，卡片 / 成就 / 图标都在底下透出来），
         // 裁剪从胶囊大小展开；胶囊的焦点光晕 / 描边 / 圆环藏掉
-        // 12-12：胶囊（和焦点光晕 / 描边 / 圆环）在面板长出来的头 90 ms 里淡掉，交接处不跳
-        if (sp.Glass && p.Rw is { } rwc) { var vs = new Visual[] { rwc.PanelR, rwc.RGlow, rwc.RLine, rwc.RRim }; if (sp.CapOp == null) sp.CapOp = vs.Select(v => v.Opacity).ToArray(); foreach (var v in vs) { v.StopAnimation("Opacity"); if (Reduced) v.Opacity = 0; else v.StartAnimation("Opacity", CsS(0, 90, Bezier.EaseOut)); } }
+        // 12-12：胶囊（和焦点光晕 / 描边 / 圆环）一下藏掉——面板玻璃和胶囊亮度、模糊、透镜都一样，起点就是胶囊本身；淡出反而会被面板玻璃取进去，透出一块胶囊影子
+        if (sp.Glass && p.Rw is { } rwc) { var vs = new Visual[] { rwc.PanelR, rwc.RGlow, rwc.RLine, rwc.RRim }; if (sp.CapOp == null) sp.CapOp = vs.Select(v => v.Opacity).ToArray(); foreach (var v in vs) { v.StopAnimation("Opacity"); v.Opacity = 0; } }
         if (sp.Glass && sp.GlassAnchor is { } ga && p.Rw is { } rwg)
-            try { GlassSync(ga, (SpL1, SpT, SpR - SpL1, SpH1, SpRad, 0), CsRaster, rwg, src: p.Root, extraBlur: SpBlurPlusDp); } catch (Exception ex) { Log.Warn($"side panel glass: {ex.Message}"); }
+            try { GlassSync(ga, (SpL1, SpT, SpR - SpL1, SpH1, SpRad, 0), CsRaster, rwg, src: p.Root, lensMin: SpH0, lumFrom: rwg.PanelR, extraBlur: SpBlurPlusDp); } catch (Exception ex) { Log.Warn($"side panel glass: {ex.Message}"); }
+        if (hidden) SpGlassBlur(sp, false, instant: true);
+        SpGlassBlur(sp, true);
         if (hidden)
         {
             if (!fresh) SpHide(sp);
@@ -265,13 +281,8 @@ public sealed partial class WallStage
         if (sp.Page.Rw is { PanelFocus: < 0 }) RwCursorShow(sp.Page, true);
         if (instant || Reduced) { SpHide(sp); return; }
         SpAnimOpen(sp, false);
-        // 12-12：面板收回胶囊大小前，胶囊从 150 ms 起淡回来（不再等藏面板那一下才突然出现）
-        if (sp.Glass && sp.Page.Rw is { } rwb && sp.CapOp is { } cop)
-        {
-            var vs = new Visual[] { rwb.PanelR, rwb.RGlow, rwb.RLine, rwb.RRim };
-            for (int i = 0; i < vs.Length; i++) { vs[i].StopAnimation("Opacity"); vs[i].StartAnimation("Opacity", CsS(i == 0 ? 1 : cop[i], 140, Bezier.EaseOut, 150)); }
-        }
-        After(320, () => { if (_sp == sp && !sp.Open && sp.Gen == gen) SpHide(sp); });
+        SpGlassBlur(sp, false);
+        After(260, () => { if (_sp == sp && !sp.Open && sp.Gen == gen) SpHide(sp); });   // 收回胶囊大小后藏面板、放回胶囊（两者一样，看不出交接）
         Log.Info("side panel close");
     }
     private void SpDispose(bool instant)
@@ -392,23 +403,40 @@ public sealed partial class WallStage
             // 展开时由裁剪揭开；面板精灵本身只画首页那根 0.5dp 的 45° 细高光。
             var anchor = Sp();
             float gw = SpR - SpL1, gh = SpH1;
-            var rs = G.Surface((int)Math.Ceiling(gw * CsRaster), (int)Math.Ceiling(gh * CsRaster));
+            // 12-12 jinyu「展开前后要保持面板的一致」：细高光边不再只画在整块面板外沿（展开途中裁剪的左边、下边没有边，胶囊却四周都有），
+            // 改成九宫格跟着裁剪走：一小块圆角矩形的高光（ApGlassRim，和胶囊同一条 |n·45°|² 细边），四角不拉伸、直边拉长——直边上的高光本来就是常数
+            float n0 = SpRad * 2 + 24, ins = SpRad + 6;
+            var rs = G.Surface((int)Math.Ceiling(n0 * CsRaster), (int)Math.Ceiling(n0 * CsRaster));
             using (var ds = CanvasComposition.CreateDrawingSession(rs))
             {
                 ds.Clear(Colors.Transparent);
                 ds.Transform = Matrix3x2.CreateScale(CsRaster);
-                ApGlassRim(ds, 0, 0, gw, gh, SpRad);
+                ApGlassRim(ds, 0, 0, n0, n0, SpRad);
             }
-            ((CompositionSurfaceBrush)anchor.Brush).Surface = rs;
+            var nine = G.C.CreateNineGridBrush();
+            var rsb = G.C.CreateSurfaceBrush(rs); rsb.Stretch = CompositionStretch.Fill;
+            nine.Source = rsb;
+            nine.SetInsets(ins * CsRaster);
+            nine.SetInsetScales(1 / CsRaster);
+            var rim = G.Sprite(nine, relative: false);
+            var rimOff = G.C.CreateExpressionAnimation($"Vector3(p.l, {F(SpT)}, 0)");
+            rimOff.SetReferenceParameter("p", props);
+            rim.StartAnimation("Offset", rimOff);
+            var rimSize = G.C.CreateExpressionAnimation($"Vector2({F(SpR)} - p.l, p.h)");
+            rimSize.SetReferenceParameter("p", props);
+            rim.StartAnimation("Size", rimSize);
             anchor.Size = new Vector2(gw, gh);
             anchor.Offset = new Vector3(SpL1, SpT, 0);
             sp.GlassAnchor = anchor; sp.GlassRimSurf = rs;
             panel.Children.InsertAtTop(anchor);
+            panel.Children.InsertAtTop(rim);
             // 取画面 = 整页（壁纸、卡片、左上面板都在里面，面板自己在页面外面不会取到自己）；透镜弯边按顶栏胶囊的高度算，和胶囊一样
             // 12-12：0.1.416.54 打开时把胶囊挪进面板、现场重画成面板大小——实时玻璃要整个重搭，打开后 0.7 s 以上面板是透明的（jinyu 报 bug）。
             // 改回预先搭好的一块，参数和放大的胶囊完全一样：同一个 GlassSync、透镜按自己的短边（lensMin 0）、亮度按整块面板背后、取整页画面、
             // 模糊比全局多 SpBlurPlusDp。面板跟着首页预热，打开只是揭开裁剪，不再现搭。
-            try { GlassSync(anchor, (SpL1, SpT, gw, gh, SpRad, 0), CsRaster, p.Rw!, src: p.Root, extraBlur: SpBlurPlusDp); } catch (Exception ex) { Log.Warn($"side panel glass: {ex.Message}"); }
+            // 12-12 jinyu「展开前后要保持面板的一致」：亮度 / 彩度直接用胶囊的（压暗、补对比那层一样），透镜弯边按胶囊高度（边上折射一样），
+            // 模糊从胶囊那么多起、展开时再加到 +SpBlurPlusDp（SpGlassBlur），收起时退回去
+            try { GlassSync(anchor, (SpL1, SpT, gw, gh, SpRad, 0), CsRaster, p.Rw!, src: p.Root, lensMin: SpH0, lumFrom: p.Rw!.PanelR, extraBlur: SpBlurPlusDp); } catch (Exception ex) { Log.Warn($"side panel glass: {ex.Message}"); }
             // 字的淡阴影：试过 LayerVisual + DropShadow，整层内容不显示（0.1.416.44），先不加——玻璃本身最多压 12 % 暗保证对比
         }
         ink.Children.InsertAtTop(sp.Status);
