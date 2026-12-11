@@ -109,7 +109,7 @@ public sealed partial class WallStage
         if (LgTraceSync) Log.Info($"lg sync {p.W:0}x{p.H:0} at {p.X:0},{p.Y:0} new={g.Live == null}");
         float mn = g.LensMin > 0 ? g.LensMin : MathF.Min(p.W, p.H), lensH = LgLensHeightFrac * mn / 2, amount = LgLensAmountFrac * mn;
         // 12-11 实验 recbigcap：放大的胶囊额外加模糊（RwBigCapBlurDp），取样边多留 3 倍模糊半径，免得边上发暗
-        float xb = RwBigCap && g.Src != null && ReferenceEquals(g.Src, RwBigCapSrc) ? RwBigCapBlurDp : 0;
+        float xb = g.ExtraBlur > 0 ? g.ExtraBlur : RwBigCap && g.Src != null && ReferenceEquals(g.Src, RwBigCapSrc) ? RwBigCapBlurDp : 0;
         float m = MathF.Ceiling(amount * (1 + 0.6f * LgDispersion) + 8 + 3 * xb * RwDp);
         var lv = g.Live;
         if (lv != null && lv.Root.Parent != host) { LgDropLive(g); lv = null; }

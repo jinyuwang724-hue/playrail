@@ -96,6 +96,36 @@ public sealed partial class WallStage
         Log.Info("recbigcap done");
     }
 
+    /// <summary>12-12 快捷面板开 / 关动画录屏（--state=recsideoc）：开两次、关两次，帧存 rec/oc-open1|close1|open2|close2。</summary>
+    internal async Task RecSideOcAsync()
+    {
+        await Task.Delay(3000);
+        _spDry = true;
+        string dir = Path.Combine(App.CacheDir, "rec");
+        async Task Rec(string name, Action act, int tail)
+        {
+            var r = new FrameRecorder();
+            if (!r.Start(HostWindow)) { act(); await Task.Delay(tail); return; }
+            long m = System.Diagnostics.Stopwatch.GetTimestamp();
+            await Task.Delay(80);
+            act();
+            await Task.Delay(tail);
+            Log.Info($"recsideoc {name}: {await r.StopAndSaveAsync(Path.Combine(dir, "oc-" + name), m)} frames, max gap {r.MaxGapMs:0} ms");
+        }
+        try
+        {
+            for (int i = 1; i <= 2; i++)
+            {
+                await Rec("open" + i, PadRT, 700);
+                await Task.Delay(800);
+                await Rec("close" + i, Back, 600);
+                await Task.Delay(1200);
+            }
+        }
+        catch (Exception ex) { Log.Error("recsideoc", ex); }
+        Log.Info("recsideoc done");
+    }
+
     internal async Task RecSideLookAsync()
     {
         await Task.Delay(3000);

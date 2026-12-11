@@ -50,6 +50,8 @@ public sealed partial class WallStage
         /// <summary>12-11 右上快捷面板：实时取画面的根换成整页（含卡片和顶栏，不含面板自己）；透镜按顶栏胶囊的短边算（0 = 按自己的短边）。</summary>
         public Visual? Src;
         public float LensMin;
+        /// <summary>12-12 在全局模糊之外再加的模糊（dp），快捷面板用。</summary>
+        public float ExtraBlur;
         public CanvasBitmap? Map, MapR, MapB;   // 中间 / 红 / 蓝通道各一张（色散：红蓝往两边错开取样）
         public string MapKey = "";
         public float MapScale;
@@ -279,10 +281,10 @@ public sealed partial class WallStage
     internal static long LgSyncTicks;
 
     /// <summary>RwPanel 画完一块面板后调：液态玻璃开着就在它下面垫底图层（+ 在播动图时的动图层），关着就藏起来。</summary>
-    private void GlassSync(SpriteVisual panel, (float X, float Y, float W, float H, float R, int Kind) p, float raster, RwChrome rw, Vector2 at = default, Visual? src = null, float lensMin = 0, SpriteVisual? lumFrom = null)
+    private void GlassSync(SpriteVisual panel, (float X, float Y, float W, float H, float R, int Kind) p, float raster, RwChrome rw, Vector2 at = default, Visual? src = null, float lensMin = 0, SpriteVisual? lumFrom = null, float extraBlur = 0)
     {
         _glass.TryGetValue(panel, out var g);
-        if (g != null) { g.Src = src; g.LensMin = lensMin; }
+        if (g != null) { g.Src = src; g.LensMin = lensMin; g.ExtraBlur = extraBlur; }
         if (!RwGlass || panel.Parent is not ContainerVisual host || rw.Sharp == null)
         {
             if (g != null) { g.Wall.IsVisible = false; g.Video.IsVisible = false; }
@@ -294,7 +296,7 @@ public sealed partial class WallStage
             {
                 var wb = G.C.CreateSurfaceBrush(); wb.Stretch = CompositionStretch.Fill;
                 var vb = G.C.CreateSurfaceBrush(); vb.Stretch = CompositionStretch.Fill;
-                g = new GlassLayer { Wall = G.Sprite(wb, relative: false), Video = G.Sprite(vb, relative: false), WallBrush = wb, VideoBrush = vb, Src = src, LensMin = lensMin };
+                g = new GlassLayer { Wall = G.Sprite(wb, relative: false), Video = G.Sprite(vb, relative: false), WallBrush = wb, VideoBrush = vb, Src = src, LensMin = lensMin, ExtraBlur = extraBlur };
                 _glass[panel] = g;
             }
             foreach (var v in new[] { g.Wall, g.Video })

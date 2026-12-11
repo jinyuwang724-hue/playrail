@@ -194,7 +194,6 @@ public sealed partial class WallStage
     private void SpHide(SpState sp)
     {
         sp.Root.IsVisible = false;
-        SpCapLift(sp, false);
         SpCapRestore(sp);
         foreach (var k in new[] { "l", "h" }) sp.P.StopAnimation(k);
         sp.L0 = SpPillLeft();
@@ -225,11 +224,14 @@ public sealed partial class WallStage
         // 胶囊和它的焦点光晕 / 描边一起藏掉：面板就是胶囊长出来的，不能在玻璃里再透出一块胶囊的影子
         // 12-11 jinyu：面板就是右顶栏胶囊本身——胶囊挪到面板裁剪最底下、画成面板大小（玻璃取整页画面，卡片 / 成就 / 图标都在底下透出来），
         // 裁剪从胶囊大小展开；胶囊的焦点光晕 / 描边 / 圆环藏掉
-        if (sp.Glass && p.Rw is { } rwc) { var vs = new Visual[] { rwc.PanelR, rwc.RGlow, rwc.RLine, rwc.RRim }; if (sp.CapOp == null) sp.CapOp = vs.Select(v => v.Opacity).ToArray(); foreach (var v in vs.Skip(1)) { v.StopAnimation("Opacity"); v.Opacity = 0; } rwc.PanelR.StopAnimation("Opacity"); rwc.PanelR.Opacity = 1; }
-        if (sp.Glass) SpCapLift(sp, true);
+        // 12-12：胶囊（和焦点光晕 / 描边 / 圆环）在面板长出来的头 90 ms 里淡掉，交接处不跳
+        if (sp.Glass && p.Rw is { } rwc) { var vs = new Visual[] { rwc.PanelR, rwc.RGlow, rwc.RLine, rwc.RRim }; if (sp.CapOp == null) sp.CapOp = vs.Select(v => v.Opacity).ToArray(); foreach (var v in vs) { v.StopAnimation("Opacity"); if (Reduced) v.Opacity = 0; else v.StartAnimation("Opacity", CsS(0, 90, Bezier.EaseOut)); } }
+        if (sp.Glass && sp.GlassAnchor is { } ga && p.Rw is { } rwg)
+            try { GlassSync(ga, (SpL1, SpT, SpR - SpL1, SpH1, SpRad, 0), CsRaster, rwg, src: p.Root, extraBlur: SpBlurPlusDp); } catch (Exception ex) { Log.Warn($"side panel glass: {ex.Message}"); }
         if (hidden)
         {
             if (!fresh) SpHide(sp);
+            sp.Status.Opacity = 1; sp.Body.Opacity = 0;   // 淡入起点（SpAnimOpen）；顶上时间那一行和胶囊同一行，不淡
             sp.Root.IsVisible = true;
             SpPaintStatus(sp);
             SpFocusTo(sp, "t:wifi", move: false);
@@ -263,6 +265,12 @@ public sealed partial class WallStage
         if (sp.Page.Rw is { PanelFocus: < 0 }) RwCursorShow(sp.Page, true);
         if (instant || Reduced) { SpHide(sp); return; }
         SpAnimOpen(sp, false);
+        // 12-12：面板收回胶囊大小前，胶囊从 150 ms 起淡回来（不再等藏面板那一下才突然出现）
+        if (sp.Glass && sp.Page.Rw is { } rwb && sp.CapOp is { } cop)
+        {
+            var vs = new Visual[] { rwb.PanelR, rwb.RGlow, rwb.RLine, rwb.RRim };
+            for (int i = 0; i < vs.Length; i++) { vs[i].StopAnimation("Opacity"); vs[i].StartAnimation("Opacity", CsS(i == 0 ? 1 : cop[i], 140, Bezier.EaseOut, 150)); }
+        }
         After(320, () => { if (_sp == sp && !sp.Open && sp.Gen == gen) SpHide(sp); });
         Log.Info("side panel close");
     }
@@ -274,7 +282,6 @@ public sealed partial class WallStage
         sp.Tick?.Stop();
         try
         {
-            SpCapLift(sp, false);
             SpCapRestore(sp);
             if (sp.GlassAnchor is { } ga) GlassDrop(ga);
             sp.GlassRimSurf?.Dispose();
@@ -310,13 +317,17 @@ public sealed partial class WallStage
     {
         if (open)
         {
-            SpSpring(sp.P, "l", SpL1, 4200);
-            SpSpring(sp.P, "h", SpH1, 1250, delay: 30);
+            // 12-12 jinyu「打开和关闭的动画优化一下」：横向略软一点、纵向带一点点回弹；内容晚 40 ms 淡入，不再跟着裁剪硬切出来
+            SpSpring(sp.P, "l", SpL1, 2600, 0.92f);
+            SpSpring(sp.P, "h", SpH1, 900, 0.84f, delay: 20);
+            foreach (var v in new Visual[] { sp.SubPage == null ? sp.Body : sp.Sub }) { v.StopAnimation("Opacity"); if (Reduced) v.Opacity = 1; else v.StartAnimation("Opacity", CsS(1, 170, Bezier.EaseOut, 40)); }
         }
         else
         {
-            SpSpring(sp.P, "h", SpH0, 2600);
-            SpSpring(sp.P, "l", sp.L0, 5200, delay: 50);
+            // 内容先 90 ms 淡掉，裁剪纵向收、再横向收回胶囊
+            foreach (var v in new Visual[] { sp.SubPage == null ? sp.Body : sp.Sub }) { v.StopAnimation("Opacity"); if (Reduced) v.Opacity = 0; else v.StartAnimation("Opacity", CsS(0, 90, Bezier.EaseOut)); }
+            SpSpring(sp.P, "h", SpH0, 2000);
+            SpSpring(sp.P, "l", sp.L0, 4000, delay: 40);
         }
     }
 
@@ -394,8 +405,10 @@ public sealed partial class WallStage
             sp.GlassAnchor = anchor; sp.GlassRimSurf = rs;
             panel.Children.InsertAtTop(anchor);
             // 取画面 = 整页（壁纸、卡片、左上面板都在里面，面板自己在页面外面不会取到自己）；透镜弯边按顶栏胶囊的高度算，和胶囊一样
-            // 12-11 jinyu：面板不再另起一块玻璃，玻璃就是右顶栏胶囊本身（打开时 SpCapLift 把胶囊挪进来、画成面板大小）
-            anchor.IsVisible = false;
+            // 12-12：0.1.416.54 打开时把胶囊挪进面板、现场重画成面板大小——实时玻璃要整个重搭，打开后 0.7 s 以上面板是透明的（jinyu 报 bug）。
+            // 改回预先搭好的一块，参数和放大的胶囊完全一样：同一个 GlassSync、透镜按自己的短边（lensMin 0）、亮度按整块面板背后、取整页画面、
+            // 模糊比全局多 SpBlurPlusDp。面板跟着首页预热，打开只是揭开裁剪，不再现搭。
+            try { GlassSync(anchor, (SpL1, SpT, gw, gh, SpRad, 0), CsRaster, p.Rw!, src: p.Root, extraBlur: SpBlurPlusDp); } catch (Exception ex) { Log.Warn($"side panel glass: {ex.Message}"); }
             // 字的淡阴影：试过 LayerVisual + DropShadow，整层内容不显示（0.1.416.44），先不加——玻璃本身最多压 12 % 暗保证对比
         }
         ink.Children.InsertAtTop(sp.Status);
@@ -780,7 +793,8 @@ public sealed partial class WallStage
             ds.DrawText("功耗", SpBX + 26, SpGY0 + 12, RmInk, tf);
         string sub = SpPwSub();
         using var sf = new CanvasTextFormat { FontFamily = RmFont(sub), FontSize = 20, FontWeight = new Windows.UI.Text.FontWeight(500), WordWrapping = CanvasWordWrapping.NoWrap, TrimmingGranularity = CanvasTextTrimmingGranularity.Character, TrimmingSign = CanvasTrimmingSign.Ellipsis };
-        ds.DrawText(sub, new Windows.Foundation.Rect(SpBX + 26, SpGY0 + 52, 410, 30), RsSub, sf);
+        // 12-12 jinyu：玻璃上原来的灰字看不清，改成 78 % 白（亮色实体面板仍用 RsSub）
+        ds.DrawText(sub, new Windows.Foundation.Rect(SpBX + 26, SpGY0 + 52, 410, 30), sp.Glass ? Color.FromArgb(200, 0xF4, 0xF5, 0xF8) : RsSub, sf);
     }
 
     private void SpPaintChev(SpState sp)
