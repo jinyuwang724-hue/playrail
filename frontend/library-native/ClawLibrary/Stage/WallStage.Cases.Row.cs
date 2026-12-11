@@ -432,6 +432,7 @@ public sealed partial class WallStage
         float clockW = RwClockWidth(dev, clock, ampm);
         float dx = MathF.Round(clockW - RwClockW0);
         var panelR = (X: 1496 - dx, Y: 23f, W: 386 + dx, H: 112f, R: 36f, Kind: 0);
+        if (RwBigCap) panelR = (X: SpL1, Y: SpT, W: SpR - SpL1, H: SpH1, R: SpRad, Kind: 0);   // 12-11 实验：胶囊本身拉到快捷面板大小
         LgOn = RwGlass;
         if (LgOn) LgDecidePage(rw, page);   // 12-03：整页玻璃统一浅字（LgInk 先看它）
         // 液态玻璃几乎全透明：字色按面板背后的亮度选（AndroidLiquidGlass 规则），磨砂时 LgInkOverride = null 走原来的
