@@ -787,42 +787,8 @@ public sealed partial class WallStage
                               : new CanvasLinearGradientBrush(dev, Color.FromArgb(255, 0xC6, 0xC8, 0xD0), Color.FromArgb(255, 0xA4, 0xA7, 0xB2)) { StartPoint = new Vector2(0, 62), EndPoint = new Vector2(0, 98) };
             ds.FillGeometry(all, wb);
         }
-        // 电量（两套，照 jinyu 的两张截图）：
-        // 充电中 = 橙色电池（右侧橙色小正极）+ 左下贴一块白牌写百分比 + 小闪电；
-        // 没充电 = 绿色电池（灰色小正极）+ 右下一块更窄更高的白牌写百分比，没有闪电。
-        var bat = rw.Bat;
-        bool chg = bat.Charging;
-        string pct = bat.HasBattery ? Math.Clamp(bat.Percent, 0, 100).ToString() : "AC";
-        var (bx, by, bw, bh, br) = chg ? (1611f, 65f, 44.5f, 30f, 7f) : (1614f, 64f, 42.5f, 28.5f, 5f);
-        var (nx, ny, nw, nh) = chg ? (1652f, 71.5f, 6f, 7f) : (1654.5f, 72f, 5.5f, 8f);
-        var (gx, gy, gw, gh, gr) = chg ? (1613.5f, 74f, 44.5f, 27f, 13.5f) : (1626.5f, 74f, 38f, 32f, 14f);
-        Color top = chg ? Color.FromArgb(255, 0xFF, 0xC0, 0x9C) : Color.FromArgb(255, 0x7C, 0xD9, 0x8A);
-        Color bot = chg ? Color.FromArgb(255, 0xFF, 0x8A, 0x28) : Color.FromArgb(255, 0x0F, 0xD0, 0xB5);
-        using (var body = CanvasGeometry.CreateRoundedRectangle(dev, bx, by, bw, bh, br, br))
-        using (var nub = CanvasGeometry.CreateRoundedRectangle(dev, nx, ny, nw, nh, 2, 2))
-        using (var badge = CanvasGeometry.CreateRoundedRectangle(dev, gx, gy, gw, gh, gr, gr))
-        using (var cell = body.CombineWith(nub, Matrix3x2.Identity, CanvasGeometryCombine.Union))
-        using (var all = cell.CombineWith(badge, Matrix3x2.Identity, CanvasGeometryCombine.Union))
-        {
-            RwSticker(ds, all, 9);
-            using var ob = new CanvasLinearGradientBrush(dev, top, bot) { StartPoint = new Vector2(0, by), EndPoint = new Vector2(0, by + bh) };
-            if (chg) ds.FillGeometry(cell, ob);
-            else { ds.FillGeometry(nub, Color.FromArgb(255, 0xDC, 0xDC, 0xE0)); ds.FillGeometry(body, ob); }
-            ds.FillGeometry(badge, RwWhite);
-            using var nf = new CanvasTextFormat { FontFamily = RwPoppinsXb, FontSize = pct.Length > 2 ? 18 : 24, FontWeight = new Windows.UI.Text.FontWeight(800), HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center };
-            using var nb = chg ? new CanvasLinearGradientBrush(dev, Color.FromArgb(255, 0xFF, 0xBE, 0x95), Color.FromArgb(255, 0xFF, 0x8F, 0x30)) { StartPoint = new Vector2(0, 82), EndPoint = new Vector2(0, 100) }
-                               : new CanvasLinearGradientBrush(dev, top, bot) { StartPoint = new Vector2(0, 81), EndPoint = new Vector2(0, 98) };
-            var textBox = chg ? new Windows.Foundation.Rect(1614, 73, 38, 31) : new Windows.Foundation.Rect(gx, gy - 1, gw, gh);
-            ds.DrawText(pct, textBox, nb, nf);
-            if (chg)
-            {
-                using var pb = new CanvasPathBuilder(dev);
-                pb.BeginFigure(1655.6f, 86); pb.AddLine(1650.2f, 92.4f); pb.AddLine(1653.6f, 92.4f); pb.AddLine(1651.8f, 96.8f); pb.AddLine(1657.4f, 90.2f); pb.AddLine(1654, 90.2f);
-                pb.EndFigure(CanvasFigureLoop.Closed);
-                using var bolt = CanvasGeometry.CreatePath(pb);
-                ds.FillGeometry(bolt, Color.FromArgb(255, 0xFF, 0xC2, 0xA2));
-            }
-        }
+        // 电量（12-12 jinyu 选的 B 第二轮，见 WallStage.Cases.RowBattery.cs）：本体 48×30 设计单位 × 0.9，竖向中心 79
+        RwDrawBattery(ds, rw.Bat, 1605, 79 - RbH * 0.9f / 2, 0.9f);
         // 时间：Poppins SemiBold 39（数字顶 66、底 93），后面「上午 / 下午」PingFang 37.5，间距 11
         using var f1 = new CanvasTextFormat { FontFamily = RwPoppins, FontSize = 39, FontWeight = new Windows.UI.Text.FontWeight(600) };
         using var f2 = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 37.5f };

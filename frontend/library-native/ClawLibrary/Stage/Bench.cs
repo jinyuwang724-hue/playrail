@@ -593,6 +593,7 @@ public static class Bench
                 case "recsidelook": await s.RecSideLookAsync(); break;
                 case "recsideoc": await s.RecSideOcAsync(); break;
                 case "recbigcap": await s.RecBigCapAsync(); break;
+                case "recbattery": await s.RecBatteryAsync(); break;
                 case "recanim": await s.RecAnimAsync(); break;
                 case "recaccent": await s.RecAccentAsync(); break;
                 case "recdarkmenu": await s.RecDarkMenuAsync(); break;

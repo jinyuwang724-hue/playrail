@@ -96,6 +96,53 @@ public sealed partial class WallStage
         Log.Info("recbigcap done");
     }
 
+    /// <summary>12-12 电量图标逐个状态截图（--state=recbattery）：亮 / 暗各一遍，帧存 rec/bat-{light|dark}-{名字}。</summary>
+    internal async Task RecBatteryAsync()
+    {
+        await Task.Delay(3000);
+        string dir = Path.Combine(App.CacheDir, "rec");
+        bool was = _prefs.CocoonDark;
+        var states = new (string N, ClawLibrary.Data.BatteryState B)[]
+        {
+            ("100", new(true, 100, false, false)), ("80", new(true, 80, false, false)), ("55", new(true, 55, false, false)), ("35", new(true, 35, false, false)),
+            ("20", new(true, 20, false, false)), ("9", new(true, 9, false, false)), ("0", new(true, 0, false, false)),
+            ("chg45", new(true, 45, true, true)), ("chg90", new(true, 90, true, true)), ("full", new(true, 100, false, true)),
+            ("hold80", new(true, 80, false, true)), ("ac", new(false, 0, false, true)),
+        };
+        try
+        {
+            // 屏幕熄了也能拍：离屏把右上胶囊的内容（Wi-Fi · 电量 · 时间）画到一张图上，背景用一亮一暗两种
+            if (_cs?.Page is { Rw: { } rw })
+            {
+                var dev = Microsoft.Graphics.Canvas.CanvasDevice.GetSharedDevice();
+                foreach (bool dark in new[] { false, true })
+                    foreach (var (n, b) in states)
+                    {
+                        RbOverride = b;
+                        using var rt = new Microsoft.Graphics.Canvas.CanvasRenderTarget(dev, 300, 112, 192);
+                        using (var ds = rt.CreateDrawingSession())
+                        {
+                            using var bg = dark
+                                ? new Microsoft.Graphics.Canvas.Brushes.CanvasLinearGradientBrush(dev, Windows.UI.Color.FromArgb(255, 0x1D, 0x2A, 0x44), Windows.UI.Color.FromArgb(255, 0x3B, 0x2E, 0x55)) { StartPoint = new(0, 0), EndPoint = new(300, 112) }
+                                : new Microsoft.Graphics.Canvas.Brushes.CanvasLinearGradientBrush(dev, Windows.UI.Color.FromArgb(255, 0xC9, 0xA2, 0x4A), Windows.UI.Color.FromArgb(255, 0xE9, 0xA6, 0xC3)) { StartPoint = new(0, 0), EndPoint = new(300, 112) };
+                            ds.FillRectangle(0, 0, 300, 112, bg);
+                            ds.FillRoundedRectangle(4, 4, 292, 104, 36, 36, Windows.UI.Color.FromArgb(46, 255, 255, 255));
+                            ds.DrawRoundedRectangle(4, 4, 292, 104, 36, 36, Windows.UI.Color.FromArgb(97, 255, 255, 255), 1);
+                            ds.Transform = System.Numerics.Matrix3x2.CreateTranslation(-1530, -23);
+                            RwDrawRight(ds, rw, 0, "12:54", "上午", Windows.UI.Color.FromArgb(255, 0xF6, 0xF7, 0xFA));
+                        }
+                        Directory.CreateDirectory(dir);
+                        await rt.SaveAsync(Path.Combine(dir, "batoff-" + (dark ? "dark" : "light") + "-" + n + ".png"));
+                    }
+            }
+        }
+        catch (Exception ex) { Log.Error("recbattery", ex); }
+        RbOverride = null;
+        ApplyCocoonDark(was);
+        if (_cs?.Page is { Rw: not null } pg3) RwPaintPanels(pg3);
+        Log.Info("recbattery done");
+    }
+
     /// <summary>12-12 快捷面板开 / 关动画录屏（--state=recsideoc）：开两次、关两次，帧存 rec/oc-open1|close1|open2|close2。</summary>
     internal async Task RecSideOcAsync()
     {
