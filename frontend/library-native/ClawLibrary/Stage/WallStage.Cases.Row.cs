@@ -620,7 +620,7 @@ public sealed partial class WallStage
         sprite.Size = new Vector2(w / R, h / R);
         sprite.Offset = new Vector3(x0 / R, y0 / R, 0);
         LiveFrostSync(sprite, live, p, R, rw);
-        GlassSync(sprite, p, R, rw, at);
+        GlassSync(sprite, p, R, rw, at, src: RwBigCap && sprite == rw.PanelR ? RwBigCapSrc : null);
     }
 
     private static readonly Color RwWhite = Color.FromArgb(255, 0xfa, 0xfa, 0xfa);

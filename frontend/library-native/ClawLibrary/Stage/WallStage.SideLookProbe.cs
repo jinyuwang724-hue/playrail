@@ -7,6 +7,7 @@ public sealed partial class WallStage
 {
     /// <summary>12-11 实验：右顶栏胶囊本身直接画成快捷面板的大小（--state=recbigcap）。</summary>
     internal static bool RwBigCap;
+    internal static Microsoft.UI.Composition.Visual? RwBigCapSrc;
 
     internal async Task RecBigCapAsync()
     {
@@ -19,13 +20,30 @@ public sealed partial class WallStage
             {
                 ApplyCocoonDark(dark);
                 await Task.Delay(800);
+                Microsoft.UI.Composition.ContainerVisual? top = null;
+                if (_cs?.Page is { Rw: { } rwb } pgb)
+                {
+                    // 12-11 jinyu「得把右顶栏提到最顶层去看」：胶囊和它的焦点框挪到整个首页最上面（卡片、按钮之上），玻璃取整页画面（含卡片）
+                    top = G.Container(relative: false);
+                    top.Size = new System.Numerics.Vector2(CsW, CsH);
+                    _cs.Root.Children.InsertAtTop(top);
+                    foreach (var v in new Microsoft.UI.Composition.Visual[] { rwb.PanelR, rwb.RGlow, rwb.RLine, rwb.RRim }) { (v.Parent as Microsoft.UI.Composition.ContainerVisual)?.Children.Remove(v); top.Children.InsertAtTop(v); }
+                    RwBigCapSrc = pgb.Root;
+                }
                 RwBigCap = true;
                 if (_cs?.Page is { Rw: not null } pg) RwPaintPanels(pg);
                 await Task.Delay(1500);
                 var r = new FrameRecorder { Full = true };
                 if (r.Start(HostWindow)) { await Task.Delay(250); Log.Info($"recbigcap {dark}: {await r.StopAndSaveAsync(Path.Combine(dir, "bigcap-" + (dark ? "dark" : "light")), System.Diagnostics.Stopwatch.GetTimestamp())} frames"); }
                 RwBigCap = false;
+                RwBigCapSrc = null;
+                if (_cs?.Page is { Rw: { } rwr })
+                {
+                    Microsoft.UI.Composition.Visual after = rwr.PanelL;
+                    foreach (var v in new Microsoft.UI.Composition.Visual[] { rwr.PanelR, rwr.RGlow, rwr.RLine, rwr.RRim }) { (v.Parent as Microsoft.UI.Composition.ContainerVisual)?.Children.Remove(v); rwr.Ui.Children.InsertAbove(v, after); after = v; }
+                }
                 if (_cs?.Page is { Rw: not null } pg2) RwPaintPanels(pg2);
+                if (top != null) { _cs?.Root.Children.Remove(top); top.Dispose(); }
                 await Task.Delay(1000);
             }
         }
