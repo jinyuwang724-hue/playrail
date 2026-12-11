@@ -190,6 +190,9 @@ public sealed partial class WallStage
         bool hidden = !sp.Root.IsVisible;
         sp.Open = true; sp.Gen++;
         if (sp.Glass && p.Rw is { } rwc) { rwc.PanelR.StopAnimation("Opacity"); rwc.PanelR.Opacity = 0; }
+        // 面板挂上页面之后再同步一次：取画面的位置跟着页面层链走，背后亮度按当前壁纸重算
+        if (sp.Glass && sp.GlassAnchor is { } ga && p.Rw is { } rwg)
+            try { GlassSync(ga, (SpL1, SpT, SpR - SpL1, SpH1, SpRad, 0), CsRaster, rwg, src: p.Root, lensMin: SpH0); } catch (Exception ex) { Log.Warn($"side panel glass: {ex.Message}"); }
         if (hidden)
         {
             if (!fresh) SpHide(sp);
@@ -355,7 +358,8 @@ public sealed partial class WallStage
             anchor.Offset = new Vector3(SpL1, SpT, 0);
             sp.GlassAnchor = anchor; sp.GlassRimSurf = rs;
             panel.Children.InsertAtTop(anchor);
-            try { GlassSync(anchor, (SpL1, SpT, gw, gh, SpRad, 0), CsRaster, p.Rw!); } catch (Exception ex) { Log.Warn($"side panel glass: {ex.Message}"); }
+            // 取画面 = 整页（壁纸、卡片、左上面板都在里面，面板自己在页面外面不会取到自己）；透镜弯边按顶栏胶囊的高度算，和胶囊一样
+            try { GlassSync(anchor, (SpL1, SpT, gw, gh, SpRad, 0), CsRaster, p.Rw!, src: p.Root, lensMin: SpH0); } catch (Exception ex) { Log.Warn($"side panel glass: {ex.Message}"); }
             // 字的淡阴影：试过 LayerVisual + DropShadow，整层内容不显示（0.1.416.44），先不加——玻璃本身最多压 12 % 暗保证对比
         }
         ink.Children.InsertAtTop(sp.Status);

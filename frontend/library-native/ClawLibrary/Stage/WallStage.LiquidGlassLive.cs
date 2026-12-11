@@ -107,7 +107,7 @@ public sealed partial class WallStage
     {
         var p = g.P;
         if (LgTraceSync) Log.Info($"lg sync {p.W:0}x{p.H:0} at {p.X:0},{p.Y:0} new={g.Live == null}");
-        float mn = MathF.Min(p.W, p.H), lensH = LgLensHeightFrac * mn / 2, amount = LgLensAmountFrac * mn;
+        float mn = g.LensMin > 0 ? g.LensMin : MathF.Min(p.W, p.H), lensH = LgLensHeightFrac * mn / 2, amount = LgLensAmountFrac * mn;
         float m = MathF.Ceiling(amount * (1 + 0.6f * LgDispersion) + 8);
         var lv = g.Live;
         if (lv != null && lv.Root.Parent != host) { LgDropLive(g); lv = null; }
@@ -124,8 +124,8 @@ public sealed partial class WallStage
             // 放在面板正下方（原来底图层的位置）
             host.Children.InsertBelow(root, panel);
         }
-        var src = rw.Scene ?? rw.Back;
-        bool shared = LgSharedOn && LgRgbOn;
+        var src = g.Src ?? rw.Scene ?? rw.Back;
+        bool shared = LgSharedOn && LgRgbOn && g.Src == null;
         lv.Shared = shared ? LgSharedSurf(rw) : null;
         lv.Surf.SourceVisual = shared ? null : src;
         lv.Surf.SourceSize = new Vector2(p.W + 2 * m, p.H + 2 * m);
@@ -138,7 +138,7 @@ public sealed partial class WallStage
         clipGeo.CornerRadius = new Vector2(p.R);
         lv.Root.Clip = G.C.CreateGeometricClip(clipGeo);
 
-        string ringKey = $"{p.W:0.#}x{p.H:0.#}r{p.R:0.#}m{m}{(LgRgbOn ? "rgb" + LgRgbMinSide : "")}{(shared ? "s" + lv.Shared!.GetHashCode() : "")}{(LgDbgNoRings ? "nr" : "")}{(LgRingNestedOn ? "n" : LgRingMaskOn ? "k" : "c")}{(LgRingFusedOn ? "f" : "")}{(LgRingT2DOn ? "t" : "")}{(LgRingStripsOn ? "s" : "")}";
+        string ringKey = $"{p.W:0.#}x{p.H:0.#}r{p.R:0.#}l{mn:0.#}m{m}{(LgRgbOn ? "rgb" + LgRgbMinSide : "")}{(shared ? "s" + lv.Shared!.GetHashCode() : "")}{(LgDbgNoRings ? "nr" : "")}{(LgRingNestedOn ? "n" : LgRingMaskOn ? "k" : "c")}{(LgRingFusedOn ? "f" : "")}{(LgRingT2DOn ? "t" : "")}{(LgRingStripsOn ? "s" : "")}";
         if (lv.RingKey != ringKey)
         {
             lv.RingKey = ringKey;
