@@ -364,12 +364,14 @@ public sealed partial class WallStage
             {
                 ds.Clear(Colors.Transparent);
                 ds.Transform = Matrix3x2.CreateTranslation(kp, kp) * Matrix3x2.CreateScale(CsRaster);
-                SpShadow(ds, 0, 3, 56, 56, 28, 5, CocoonPalette.Current.KnobShadow);
-                using var br = new CanvasLinearGradientBrush(ds.Device, CpKnobStart, CpKnobEnd) { StartPoint = new Vector2(8, 0), EndPoint = new Vector2(48, 56) };
-                ds.FillCircle(28, 28, 28, br);
+                // 12-11：白色玻璃胶囊；暗色不画投影，亮色只一层极淡的（白钮在浅底上要看得见）
+                if (!CocoonPalette.Dark) SpShadow(ds, -4, 10, 64, 40, 20, 5, Color.FromArgb(18, 0, 0, 0));
+                ds.FillRoundedRectangle(-4, 8, 64, 40, 20, 20, Color.FromArgb(255, 0xFF, 0xFF, 0xFF));
+                ApGlassRim(ds, -4, 8, 64, 40, 20);
             }
             ((CompositionSurfaceBrush)knob.Brush).Surface = ks;
             knob.Size = new Vector2(kw, kw);
+            knob.CenterPoint = new Vector3(kw / 2, kw / 2, 0);
             knob.Offset = new Vector3(SpTrackX0 - 28 - kp, cy - 28 - kp, 0);
             var scale = G.C.CreateExpressionAnimation($"Vector3(Clamp((k.Offset.X + {F(28 + kp)} - {F(SpTrackX0)}) / {F(SpTrackW)}, 0, 1), 1, 1)");
             scale.SetReferenceParameter("k", knob);
@@ -459,6 +461,7 @@ public sealed partial class WallStage
         var stops = CocoonPalette.Dark
             ? new (float, int)[] { (0, 0x2C2D33), (400 - SpT, 0x27282D), (1000 - SpT + 120, 0x222328), (H - 10, 0x222328), (H, 0x1B1C20) }
             : new (float, int)[] { (0, 0xFAFAFA), (60 - SpT, 0xFAFAFA), (400 - SpT, 0xF6F7FA), (600 - SpT + 120, 0xF6F7FA), (1000 - SpT + 120, 0xF2F6FA), (H - 10, 0xF2F6FA), (H, 0xE7EAF1) };
+        stops = new (float, int)[] { (0, CocoonPalette.Dark ? 0x1C1C1E : 0xF2F2F7) };   // 12-11 jinyu：实色面板（和设置页同一组）
         foreach (var (y, c) in stops)
             g.ColorStops.Add(G.C.CreateColorGradientStop(Math.Clamp(y / H, 0, 1), C(c)));
         return g;
@@ -557,8 +560,7 @@ public sealed partial class WallStage
             float y = k == 0 ? SpBriY : SpVolY, cy = y + SpSlH / 2;
             foreach (var (cx, icon) in new[] { (SpBX + 38, k == 0 ? "sp.sunlo" : muted ? "qam.mute" : "sp.vol0"), (SpBX + SpBW - 38, k == 0 ? "qam.sun" : "qam.vol") })
             {
-                DkOrb(ds, cx, cy, 38);
-                SpIcon(ds, icon, cx, cy, 34, SpTileInk, 2);
+                SpIcon(ds, icon, cx, cy, 34, SpMute, 2);   // 12-11：只留图标（次要色）
             }
             DkWell(ds, SpTrackX0 - 2, cy - 5, SpTrackW + 4, 10, 5);
         }
@@ -589,16 +591,17 @@ public sealed partial class WallStage
         {
             ds.Clear(Colors.Transparent);
             ds.Transform = Matrix3x2.CreateScale(CsRaster);
-            DkOrb(ds, c, c, SpTile / 2);   // 12-09：iOS 关着的圆钮，平的
+            ds.FillCircle(c, c, SpTile / 2, ApTileOff);   // 12-11：玻璃开关（首页那套：平的底 + 45° 细高光）
+            ApGlassRim(ds, pad, pad, SpTile, SpTile, SpTile / 2);
             SpIcon(ds, icon, c, c, 46, SpTileInk, 2.2f);
         }
         using (var ds = CanvasComposition.CreateDrawingSession(t.SOn))
         {
             ds.Clear(Colors.Transparent);
             ds.Transform = Matrix3x2.CreateScale(CsRaster);
-            SpShadow(ds, pad, pad + 6, SpTile, SpTile, SpTile / 2, 8, CocoonPalette.Current.TileGlow);
             using var br = new CanvasLinearGradientBrush(ds.Device, SpOn1, SpOn2) { StartPoint = new Vector2(pad + 20, pad), EndPoint = new Vector2(pad + SpTile - 20, pad + SpTile) };
             ds.FillCircle(c, c, SpTile / 2, br);
+            ApGlassRim(ds, pad, pad, SpTile, SpTile, SpTile / 2);
             SpIcon(ds, icon, c, c, 46, Colors.White, 2.2f);
         }
     }
@@ -791,7 +794,7 @@ public sealed partial class WallStage
         var (title, _, _) = SpPick(i);
         using (var tf = new CanvasTextFormat { FontFamily = RmFont(title), FontSize = 28, FontWeight = RsWt(title), VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap })
             ds.DrawText(title, new Windows.Foundation.Rect(SpBX + 26, y, 300, h), RmInk, tf);
-        RsPaintPickPill(ds, SpPickX, y + h / 2 - SpPickH / 2, SpPickW, SpPickH, "", sp.Drop_ == i, 24, text: false);
+        RsPaintPickPill(ds, SpPickX, y + h / 2 - SpPickH / 2, SpPickW, SpPickH, "", sp.Drop_ == i, 24, text: false, glass: true);
     }
 
     /// <summary>胶囊里的当前值：dir ≠ 0 时旧值往反方向滑出、新值从这边滑进来（200 ms、40 px）。</summary>
@@ -1709,6 +1712,7 @@ public sealed partial class WallStage
             _spDrag = k == 0 ? "s:bri" : "s:vol";
             _spTouch = (pt.PointerId, _spDrag, x, y);
             if (sp.Focus != _spDrag) SpFocusTo(sp, _spDrag, move: true);
+            if (!Reduced) sp.Knob[k].StartAnimation("Scale", RwSpring(new Vector3(1.18f, 1.18f, 1), 900));   // 12-11：按住滑钮轻轻放大
             SpDragTo(sp, x);
         }
         else if (sp.SubPage == null && x >= SpMeterX - 16 && x <= SpMeterX + 30 * SpMeterPitch + 22 && y >= SpMeterBase - 48 && y <= SpMeterBase + 12)
@@ -1754,6 +1758,7 @@ public sealed partial class WallStage
     {
         if (_spTouch is not { } t || e.Pointer.PointerId != t.Id) return false;
         _spTouch = null;
+        if (_spDrag is "s:bri" or "s:vol" && _sp is { } spk) spk.Knob[_spDrag == "s:bri" ? 0 : 1].StartAnimation("Scale", RwSpring(Vector3.One, 900));
         _spDrag = null;
         _rootEl.ReleasePointerCapture(e.Pointer);
         e.Handled = true;

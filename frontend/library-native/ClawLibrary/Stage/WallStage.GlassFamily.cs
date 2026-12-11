@@ -55,6 +55,40 @@ public sealed partial class WallStage
         }
     }
 
+    // ---------------- 12-11：首页那套玻璃的控件（jinyu：「主页怎么弄你就怎么弄」）----------------
+    // 实色底上看不到折射，玻璃控件 = 平的底色 + 一根 45° 细高光（照 LiquidGlass.cs：0.5dp、白 50 %、强度 |法线 · 45°|²），没有投影、没有边缘光晕。
+    private static void ApGlassRim(CanvasDrawingSession ds, float x, float y, float w, float h, float r, float alpha = 0.5f)
+    {
+        r = MathF.Min(r, MathF.Min(w, h) / 2);
+        float cx = x + w / 2, cy = y + h / 2, hx = w / 2 - r, hy = h / 2 - r, inset = 0.6f;
+        // 沿周长走：四段直边 + 四个圆角，每小段按自己的法线算亮度
+        var segs = new List<(Vector2 A, Vector2 B, Vector2 N)>();
+        void Arc(float ox, float oy, float a0, float a1)
+        {
+            int n = Math.Max(4, (int)(r * MathF.Abs(a1 - a0) / 3));
+            for (int i = 0; i < n; i++)
+            {
+                float t0 = a0 + (a1 - a0) * i / n, t1 = a0 + (a1 - a0) * (i + 1) / n, tm = (t0 + t1) / 2;
+                segs.Add((new(ox + (r - inset) * MathF.Cos(t0), oy + (r - inset) * MathF.Sin(t0)), new(ox + (r - inset) * MathF.Cos(t1), oy + (r - inset) * MathF.Sin(t1)), new(MathF.Cos(tm), MathF.Sin(tm))));
+            }
+        }
+        void Line(Vector2 a, Vector2 b, Vector2 nrm) { int n = Math.Max(1, (int)(Vector2.Distance(a, b) / 6)); for (int i = 0; i < n; i++) segs.Add((Vector2.Lerp(a, b, (float)i / n), Vector2.Lerp(a, b, (float)(i + 1) / n), nrm)); }
+        float L = x + inset, T = y + inset, Rr = x + w - inset, B = y + h - inset;
+        Arc(cx + hx, cy - hy, -MathF.PI / 2, 0); if (hy > 0) Line(new(Rr, cy - hy), new(Rr, cy + hy), new(1, 0));
+        Arc(cx + hx, cy + hy, 0, MathF.PI / 2); if (hx > 0) Line(new(cx + hx, B), new(cx - hx, B), new(0, 1));
+        Arc(cx - hx, cy + hy, MathF.PI / 2, MathF.PI); if (hy > 0) Line(new(L, cy + hy), new(L, cy - hy), new(-1, 0));
+        Arc(cx - hx, cy - hy, MathF.PI, MathF.PI * 1.5f); if (hx > 0) Line(new(cx - hx, T), new(cx + hx, T), new(0, -1));
+        foreach (var (a, b, nrm) in segs)
+        {
+            float d = (nrm.X + nrm.Y) * 0.70710677f, it = d * d * alpha;
+            if (it < 0.01f) continue;
+            ds.DrawLine(a, b, Color.FromArgb((byte)(255 * MathF.Min(1, it)), 255, 255, 255), 1.1f);
+        }
+    }
+    /// <summary>右侧栏的玻璃底色：开关关着 = 卡片色，下拉胶囊 = 比卡片亮 / 暗一档。</summary>
+    private static Color ApTileOff => CocoonPalette.Dark ? Color.FromArgb(255, 0x2C, 0x2C, 0x2E) : Color.FromArgb(255, 0xFF, 0xFF, 0xFF);
+    private static Color ApPickFill => CocoonPalette.Dark ? Color.FromArgb(255, 0x3A, 0x3A, 0x3C) : Color.FromArgb(255, 0xF2, 0xF2, 0xF7);
+
     private void GfPill(CanvasDrawingSession ds, float x, float y, float w, float h, float r, Color? tintA = null, Color? tintB = null)
     {
         var dev = ds.Device;

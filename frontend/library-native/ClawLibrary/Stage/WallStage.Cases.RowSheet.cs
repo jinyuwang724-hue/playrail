@@ -843,10 +843,11 @@ public sealed partial class WallStage
     /// 单选：当前值用强调色字；多选：右边一个勾（选中是紫色渐变圆 + 白勾，没选是灰圈），焦点那一行垫淡紫底（照 Cocoon 视频）。
     /// </summary>
     /// <summary>下拉框的胶囊：白底、很淡的投影和细描边，当前值，右边小三角（展开时朝上）。右侧栏的选项行也用这一个。</summary>
-    private void RsPaintPickPill(CanvasDrawingSession ds, float px, float py, float pw, float ph, string val, bool open, float fontSize, bool text = true)
+    private void RsPaintPickPill(CanvasDrawingSession ds, float px, float py, float pw, float ph, string val, bool open, float fontSize, bool text = true, bool glass = false)
     {
         float cy = py + ph / 2, k = ph / 84;
-        DkRaised(ds, px, py, pw, ph, ph / 2);   // 12-09：iOS 灰色胶囊，平的
+        if (glass) { ds.FillRoundedRectangle(px, py, pw, ph, ph / 2, ph / 2, ApPickFill); ApGlassRim(ds, px, py, pw, ph, ph / 2); }   // 12-11：右侧栏的玻璃胶囊
+        else DkRaised(ds, px, py, pw, ph, ph / 2);   // 12-09：iOS 灰色胶囊，平的
         if (text) RsPaintPickText(ds, px, py, pw, ph, val, fontSize);
         float tx = px + pw - 43 * k, a = 7 * k, b = 4.5f * k;
         using var pb = new CanvasPathBuilder(ds.Device);
