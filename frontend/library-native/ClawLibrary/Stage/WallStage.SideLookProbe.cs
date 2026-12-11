@@ -22,18 +22,36 @@ public sealed partial class WallStage
                 ApplyCocoonDark(dark);
                 await Task.Delay(800);
                 Microsoft.UI.Composition.ContainerVisual? top = null;
+                var lifted = new List<(List<Microsoft.UI.Composition.Visual> Group, Microsoft.UI.Composition.ContainerVisual Parent, Microsoft.UI.Composition.Visual? Prev)>();
                 if (_cs?.Page is { Rw: { } rwb } pgb)
                 {
-                    // 12-11 jinyu「得把右顶栏提到最顶层去看」：胶囊和它的焦点框挪到整个首页最上面（卡片、按钮之上），玻璃取整页画面（含卡片）
+                    // 12-11 jinyu「得把右顶栏提到最顶层去看」：胶囊和它的焦点框挪到整个首页最上面（卡片之上），玻璃取整页画面（含卡片）
                     top = G.Container(relative: false);
                     top.Size = new System.Numerics.Vector2(CsW, CsH);
                     _cs.Root.Children.InsertAtTop(top);
                     foreach (var v in new Microsoft.UI.Composition.Visual[] { rwb.PanelR, rwb.RGlow, rwb.RLine, rwb.RRim }) { (v.Parent as Microsoft.UI.Composition.ContainerVisual)?.Children.Remove(v); top.Children.InsertAtTop(v); }
                     RwBigCapSrc = pgb.Root;
+                    // 12-11 jinyu「要记得显示成就，icon」：成就小面板和右上那排圆按钮（连同各自的玻璃底）再提到胶囊上面，不被模糊
+                    var up = new List<Microsoft.UI.Composition.SpriteVisual>();
+                    if (_ri.TryGetValue(pgb, out var ri)) up.Add(ri.Ach);
+                    if (_cg.TryGetValue(pgb, out var cg)) up.AddRange(new[] { cg.Dl, cg.Dice, cg.Sort, cg.Filter });
+                    foreach (var v in up)
+                    {
+                        if (v.Parent is not Microsoft.UI.Composition.ContainerVisual par) continue;
+                        var mine = new HashSet<Microsoft.UI.Composition.Visual> { v };
+                        if (_glass.TryGetValue(v, out var gl)) { mine.Add(gl.Wall); mine.Add(gl.Video); if (gl.Live != null) mine.Add(gl.Live.Root); if (gl.Fading != null) mine.Add(gl.Fading); }
+                        var kids = par.Children.ToList();
+                        var group = kids.Where(mine.Contains).ToList();
+                        int first = kids.IndexOf(group[0]);
+                        Microsoft.UI.Composition.Visual? prev = null;
+                        for (int i = first - 1; i >= 0; i--) if (!mine.Contains(kids[i])) { prev = kids[i]; break; }
+                        foreach (var x in group) { par.Children.Remove(x); top.Children.InsertAtTop(x); }
+                        lifted.Add((group, par, prev));
+                    }
                 }
                 RwBigCap = true;
-                // 12-11 jinyu「在这个基础上加一些模糊」：同一块胶囊按几档额外模糊各拍一张（0 = 原参数）
-                foreach (float xb in new[] { 0f, 6f, 12f, 20f })
+                // 12-11 jinyu「单独展示一下 +2 +4 +6」：同一块胶囊按几档额外模糊各拍一张
+                foreach (float xb in new[] { 2f, 4f, 6f })
                 {
                     RwBigCapBlurDp = xb;
                     if (_cs?.Page is { Rw: not null } pg) RwPaintPanels(pg);
@@ -44,6 +62,17 @@ public sealed partial class WallStage
                 RwBigCapBlurDp = 0;
                 RwBigCap = false;
                 RwBigCapSrc = null;
+                for (int k = 0; k < lifted.Count; k++)
+                {
+                    var (group, par, prev) = lifted[k];
+                    var after = prev;
+                    foreach (var x in group)
+                    {
+                        top?.Children.Remove(x);
+                        if (x.Parent != null) continue; if (after == null) par.Children.InsertAtBottom(x); else if (after.Parent == par) par.Children.InsertAbove(x, after); else par.Children.InsertAtTop(x);
+                        after = x;
+                    }
+                }
                 if (_cs?.Page is { Rw: { } rwr })
                 {
                     Microsoft.UI.Composition.Visual after = rwr.PanelL;
@@ -56,6 +85,7 @@ public sealed partial class WallStage
         }
         catch (Exception ex) { Log.Error("recbigcap", ex); }
         RwBigCap = false;
+        RwBigCapSrc = null;
         ApplyCocoonDark(was);
         Log.Info("recbigcap done");
     }
