@@ -28,6 +28,7 @@ namespace ClawLibrary.Stage;
 public sealed partial class WallStage
 {
     // ---------------- 几何（设计单位 1920×1200） ----------------
+    private const float SpBlurPlusDp = 2;
     private const float SpL1 = 1114, SpR = 1882, SpT = 23, SpH0 = 112, SpRad = 36;
     private const float SpH1 = CsH - 38 - SpT;                 // 底边留 38
     private const float SpBX = 1154, SpBW = 688;                // 面板里内容的左边和宽（左右各留 40）
@@ -174,7 +175,8 @@ public sealed partial class WallStage
             if (up) sp.Panel.Children.InsertAtBottom(v);
             else if (rw.PanelL.Parent == rw.Ui) rw.Ui.Children.InsertAbove(v, rw.PanelL);
             else rw.Ui.Children.InsertAtTop(v);
-            RwBigCap = up; RwBigCapBare = up; RwBigCapSrc = up ? sp.Page.Root : null;
+            // 12-11 jinyu「快捷面板上的 icon、容器，模糊在此基础上再加 2，增强可视度」：面板开着时这块玻璃比全局再多 SpBlurPlusDp
+            RwBigCap = up; RwBigCapBare = up; RwBigCapSrc = up ? sp.Page.Root : null; RwBigCapBlurDp = up ? SpBlurPlusDp : 0;
             if (!rw.Disposed) RwPaintPanels(sp.Page);
         }
         catch (Exception ex) { Log.Warn($"side panel capsule lift: {ex.Message}"); RwBigCap = RwBigCapBare = false; RwBigCapSrc = null; }
