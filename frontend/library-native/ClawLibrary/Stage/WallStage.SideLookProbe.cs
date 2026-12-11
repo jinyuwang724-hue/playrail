@@ -8,6 +8,7 @@ public sealed partial class WallStage
     /// <summary>12-11 实验：右顶栏胶囊本身直接画成快捷面板的大小（--state=recbigcap）。</summary>
     internal static bool RwBigCap;
     internal static Microsoft.UI.Composition.Visual? RwBigCapSrc;
+    internal static float RwBigCapBlurDp;
 
     internal async Task RecBigCapAsync()
     {
@@ -31,10 +32,16 @@ public sealed partial class WallStage
                     RwBigCapSrc = pgb.Root;
                 }
                 RwBigCap = true;
-                if (_cs?.Page is { Rw: not null } pg) RwPaintPanels(pg);
-                await Task.Delay(1500);
-                var r = new FrameRecorder { Full = true };
-                if (r.Start(HostWindow)) { await Task.Delay(250); Log.Info($"recbigcap {dark}: {await r.StopAndSaveAsync(Path.Combine(dir, "bigcap-" + (dark ? "dark" : "light")), System.Diagnostics.Stopwatch.GetTimestamp())} frames"); }
+                // 12-11 jinyu「在这个基础上加一些模糊」：同一块胶囊按几档额外模糊各拍一张（0 = 原参数）
+                foreach (float xb in new[] { 0f, 6f, 12f, 20f })
+                {
+                    RwBigCapBlurDp = xb;
+                    if (_cs?.Page is { Rw: not null } pg) RwPaintPanels(pg);
+                    await Task.Delay(1500);
+                    var r = new FrameRecorder { Full = true };
+                    if (r.Start(HostWindow)) { await Task.Delay(250); Log.Info($"recbigcap {dark} blur {xb}: {await r.StopAndSaveAsync(Path.Combine(dir, "bigcap-" + (dark ? "dark" : "light") + "-b" + xb), System.Diagnostics.Stopwatch.GetTimestamp())} frames"); }
+                }
+                RwBigCapBlurDp = 0;
                 RwBigCap = false;
                 RwBigCapSrc = null;
                 if (_cs?.Page is { Rw: { } rwr })

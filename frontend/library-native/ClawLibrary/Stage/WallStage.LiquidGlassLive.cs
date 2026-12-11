@@ -108,7 +108,9 @@ public sealed partial class WallStage
         var p = g.P;
         if (LgTraceSync) Log.Info($"lg sync {p.W:0}x{p.H:0} at {p.X:0},{p.Y:0} new={g.Live == null}");
         float mn = g.LensMin > 0 ? g.LensMin : MathF.Min(p.W, p.H), lensH = LgLensHeightFrac * mn / 2, amount = LgLensAmountFrac * mn;
-        float m = MathF.Ceiling(amount * (1 + 0.6f * LgDispersion) + 8);
+        // 12-11 实验 recbigcap：放大的胶囊额外加模糊（RwBigCapBlurDp），取样边多留 3 倍模糊半径，免得边上发暗
+        float xb = RwBigCap && g.Src != null && ReferenceEquals(g.Src, RwBigCapSrc) ? RwBigCapBlurDp : 0;
+        float m = MathF.Ceiling(amount * (1 + 0.6f * LgDispersion) + 8 + 3 * xb * RwDp);
         var lv = g.Live;
         if (lv != null && lv.Root.Parent != host) { LgDropLive(g); lv = null; }
         if (lv == null)
@@ -157,7 +159,7 @@ public sealed partial class WallStage
 
         // 模糊 + 饱和 / 压黑：按面板背后的亮度、彩度（量化一下，工厂按键复用）
         float lq = MathF.Round(g.Lum * 40) / 40, cq = MathF.Round(g.Chroma * 40) / 40;
-        string fxKey = $"{lq:0.###}|{cq:0.###}|{LgDbgFx}";
+        string fxKey = $"{lq:0.###}|{cq:0.###}|{LgDbgFx}|{xb:0.#}";
         if (LgDbgFx == 2) { lv.FxKey = fxKey; lv.Layer.Effect = null; }
         else if (lv.FxKey != fxKey || lv.Layer.Effect == null)
         {
@@ -168,7 +170,7 @@ public sealed partial class WallStage
                 {
                     ColorMatrix = LgColor(lq, cq),
                     ClampOutput = true,
-                    Source = LgDbgFx == 1 ? new CompositionEffectSourceParameter("src") : new GaussianBlurEffect { BlurAmount = MathF.Max(0.01f, LgAdapt(lq).BlurDp * RwDp), BorderMode = EffectBorderMode.Hard, Optimization = EffectOptimization.Balanced, Source = new CompositionEffectSourceParameter("src") },
+                    Source = LgDbgFx == 1 ? new CompositionEffectSourceParameter("src") : new GaussianBlurEffect { BlurAmount = MathF.Max(0.01f, (LgAdapt(lq).BlurDp + xb) * RwDp), BorderMode = EffectBorderMode.Hard, Optimization = EffectOptimization.Balanced, Source = new CompositionEffectSourceParameter("src") },
                 };
                 f = G.C.CreateEffectFactory(fx);
                 _lgFx[fxKey] = f;
