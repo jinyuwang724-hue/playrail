@@ -33,6 +33,7 @@ public sealed partial class WallStage
 
     // 12-03 jinyu 定的参数（照 AndroidLiquidGlass 玻璃游乐场的滑块）：模糊 2dp，折射带宽 0.2（× 短边一半），折射量 0.2（× 短边），色散 0.3，
     // 圆角照设计稿不变；其余沿用控制中心款：饱和度 1.5、盖 5 % 黑、0.5dp 45° 高光、无投影。
+    private const float LgBlurPlusDp = 2;
     private const float LgBlurDp = 2, LgLensHeightFrac = 0.2f, LgLensAmountFrac = 0.2f, LgDispersion = 0.3f, LgSaturation = 1.5f, LgDim = 0.05f;
     private const float LgHighlightWidth = 0.5f, LgHighlightAlpha = 0.5f, LgHighlightFalloff = 2f;
     private static readonly Vector2 LgHighlightDir = new(0.70710677f, 0.70710677f);   // 45°
@@ -177,8 +178,9 @@ public sealed partial class WallStage
         // 12-03 jinyu：亮底上不再加模糊、压对比（那样就是一块毛玻璃）——苹果的做法是玻璃照样透明，靠边缘的光影（RwPanel 里的 LgBright 部分）认出形状
         // 12-04 jinyu「暗底上玻璃压成一块黑」：照苹果 HIG（Clear 玻璃底下够暗就不加压暗层；浅字在暗底上本来就够对比）——
         // 暗底不再往下压（原来 lerp(0.1, −0.2) 在亮度 0.05 时把玻璃压到纯黑），只留一点点提亮，让玻璃比背景略亮一层、和背景分得开
-        return l > 0 ? (Lerp(0.1f, 0.03f, l), 1, LgBlurDp)
-                     : (Lerp(0.1f, 0.035f, -l), 1, LgBlurDp * Lerp(1, 0.25f, -l));
+        // 12-11 jinyu「全局的液态玻璃面板容器都 +2 模糊」：所有玻璃在原来的基础上再加 LgBlurPlusDp
+        return l > 0 ? (Lerp(0.1f, 0.03f, l), 1, LgBlurDp + LgBlurPlusDp)
+                     : (Lerp(0.1f, 0.035f, -l), 1, LgBlurDp * Lerp(1, 0.25f, -l) + LgBlurPlusDp);
     }
 
     /// <summary>首页玻璃盖在一块纯色上的颜色（纯色没东西可折射，只剩 LgColor 的调色：亮度自适应 + 饱和 1.5 + 压黑 5 %）。</summary>

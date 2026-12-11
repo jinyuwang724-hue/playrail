@@ -11,6 +11,8 @@ public sealed partial class WallStage
     internal static float RwBigCapBlurDp;
     /// <summary>成就小面板和右上圆按钮提到大玻璃上面（12-11 jinyu 否了：要它们留在底下透出来），默认关。</summary>
     internal static bool RwBigCapLiftUi;
+    /// <summary>快捷面板开着：胶囊只画玻璃，时间 / 电量 / Wi-Fi 那一行由面板自己画（能聚焦）。</summary>
+    internal static bool RwBigCapBare;
 
     internal async Task RecBigCapAsync()
     {

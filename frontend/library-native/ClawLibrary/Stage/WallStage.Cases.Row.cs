@@ -442,7 +442,7 @@ public sealed partial class WallStage
         // 只按时钟文字正后方的磨砂像素算对比度（整块面板求均值会在左亮右暗/中灰壁纸上误判成深字）
         Color? ink = !CocoonPalette.Dark && RwClockNeedsLightInk(rw, 1680 - dx, 54, clockW + 12, 46, R) ? Color.FromArgb(255, 0xF6, 0xF7, 0xFA) : null;
         if (LgOn) ink = LgInkOverride;
-        RwPanel(rw, ref rw.RSurf, rw.PanelR, panelR, R, ds => RwDrawRight(ds, rw, -dx, clock, ampm, ink));
+        RwPanel(rw, ref rw.RSurf, rw.PanelR, panelR, R, ds => { if (!(RwBigCap && RwBigCapBare)) RwDrawRight(ds, rw, -dx, clock, ampm, ink); });
         LgInkOverride = null;
         CgPaint(page);   // 排序 / 筛选胶囊是同一种磨砂，壁纸换了跟着重取
         RiRepaintAch(page);   // 右侧成就面板也是这种磨砂

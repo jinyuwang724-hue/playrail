@@ -63,6 +63,8 @@ public sealed partial class WallStage
         public SpriteVisual? GlassAnchor;
         /// <summary>打开前胶囊 / 胶囊焦点环的不透明度（关掉后放回去）。</summary>
         public float[]? CapOp;
+        /// <summary>12-11：右顶栏胶囊本身挪进面板裁剪里、画成面板大小（面板就是胶囊长出来的那块玻璃）。</summary>
+        public bool CapLifted;
         public CompositionDrawingSurface? GlassRimSurf;
         public required ContainerVisual Root, Panel, Body, Sub;
         public required SpriteVisual Fill, Status, Static, PwText, PwChev, Glow, Line, Line2, Rim, Drop;
@@ -160,6 +162,24 @@ public sealed partial class WallStage
         _ = SpRefresh(sp, first: true);
     }
 
+    /// <summary>12-11：右顶栏胶囊挪进面板（画成面板大小、取整页画面）/ 放回顶栏原处、原大小。</summary>
+    private void SpCapLift(SpState sp, bool up)
+    {
+        if (sp.Page.Rw is not { } rw || sp.CapLifted == up) return;
+        sp.CapLifted = up;
+        var v = rw.PanelR;
+        try
+        {
+            (v.Parent as ContainerVisual)?.Children.Remove(v);
+            if (up) sp.Panel.Children.InsertAtBottom(v);
+            else if (rw.PanelL.Parent == rw.Ui) rw.Ui.Children.InsertAbove(v, rw.PanelL);
+            else rw.Ui.Children.InsertAtTop(v);
+            RwBigCap = up; RwBigCapBare = up; RwBigCapSrc = up ? sp.Page.Root : null;
+            if (!rw.Disposed) RwPaintPanels(sp.Page);
+        }
+        catch (Exception ex) { Log.Warn($"side panel capsule lift: {ex.Message}"); RwBigCap = RwBigCapBare = false; RwBigCapSrc = null; }
+    }
+
     /// <summary>收好后藏起来：裁剪回到胶囊大小、子页 / 下拉还原，下次打开直接用。</summary>
     private static void SpCapRestore(SpState sp)
     {
@@ -172,6 +192,7 @@ public sealed partial class WallStage
     private void SpHide(SpState sp)
     {
         sp.Root.IsVisible = false;
+        SpCapLift(sp, false);
         SpCapRestore(sp);
         foreach (var k in new[] { "l", "h" }) sp.P.StopAnimation(k);
         sp.L0 = SpPillLeft();
@@ -200,10 +221,10 @@ public sealed partial class WallStage
         bool hidden = !sp.Root.IsVisible;
         sp.Open = true; sp.Gen++;
         // 胶囊和它的焦点光晕 / 描边一起藏掉：面板就是胶囊长出来的，不能在玻璃里再透出一块胶囊的影子
-        if (sp.Glass && p.Rw is { } rwc) { var vs = new Visual[] { rwc.PanelR, rwc.RGlow, rwc.RLine, rwc.RRim }; if (sp.CapOp == null) sp.CapOp = vs.Select(v => v.Opacity).ToArray(); foreach (var v in vs) { v.StopAnimation("Opacity"); v.Opacity = 0; } }
-        // 面板挂上页面之后再同步一次：取画面的位置跟着页面层链走，背后亮度按当前壁纸重算
-        if (sp.Glass && sp.GlassAnchor is { } ga && p.Rw is { } rwg)
-            try { GlassSync(ga, (SpL1, SpT, SpR - SpL1, SpH1, SpRad, 0), CsRaster, rwg, src: p.Root, lensMin: SpH0, lumFrom: p.Rw!.PanelR); } catch (Exception ex) { Log.Warn($"side panel glass: {ex.Message}"); }
+        // 12-11 jinyu：面板就是右顶栏胶囊本身——胶囊挪到面板裁剪最底下、画成面板大小（玻璃取整页画面，卡片 / 成就 / 图标都在底下透出来），
+        // 裁剪从胶囊大小展开；胶囊的焦点光晕 / 描边 / 圆环藏掉
+        if (sp.Glass && p.Rw is { } rwc) { var vs = new Visual[] { rwc.PanelR, rwc.RGlow, rwc.RLine, rwc.RRim }; if (sp.CapOp == null) sp.CapOp = vs.Select(v => v.Opacity).ToArray(); foreach (var v in vs.Skip(1)) { v.StopAnimation("Opacity"); v.Opacity = 0; } rwc.PanelR.StopAnimation("Opacity"); rwc.PanelR.Opacity = 1; }
+        if (sp.Glass) SpCapLift(sp, true);
         if (hidden)
         {
             if (!fresh) SpHide(sp);
@@ -251,6 +272,7 @@ public sealed partial class WallStage
         sp.Tick?.Stop();
         try
         {
+            SpCapLift(sp, false);
             SpCapRestore(sp);
             if (sp.GlassAnchor is { } ga) GlassDrop(ga);
             sp.GlassRimSurf?.Dispose();
@@ -370,7 +392,8 @@ public sealed partial class WallStage
             sp.GlassAnchor = anchor; sp.GlassRimSurf = rs;
             panel.Children.InsertAtTop(anchor);
             // 取画面 = 整页（壁纸、卡片、左上面板都在里面，面板自己在页面外面不会取到自己）；透镜弯边按顶栏胶囊的高度算，和胶囊一样
-            try { GlassSync(anchor, (SpL1, SpT, gw, gh, SpRad, 0), CsRaster, p.Rw!, src: p.Root, lensMin: SpH0, lumFrom: p.Rw!.PanelR); } catch (Exception ex) { Log.Warn($"side panel glass: {ex.Message}"); }
+            // 12-11 jinyu：面板不再另起一块玻璃，玻璃就是右顶栏胶囊本身（打开时 SpCapLift 把胶囊挪进来、画成面板大小）
+            anchor.IsVisible = false;
             // 字的淡阴影：试过 LayerVisual + DropShadow，整层内容不显示（0.1.416.44），先不加——玻璃本身最多压 12 % 暗保证对比
         }
         ink.Children.InsertAtTop(sp.Status);
