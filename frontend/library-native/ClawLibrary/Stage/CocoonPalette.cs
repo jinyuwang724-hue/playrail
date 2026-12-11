@@ -112,7 +112,13 @@ public static class CocoonPalette
     // ---------------- 暗色模式 ----------------
 
     /// <summary>暗色模式开着（UiPrefs.CocoonDark）。</summary>
-    public static bool Dark { get; private set; }
+    public static bool Dark { get => _dark || _forceDark > 0; private set => _dark = value; }
+    private static bool _dark;
+    private static int _forceDark;
+    /// <summary>12-11：右上玻璃面板上画字 / 图标时临时按暗色取色（首页玻璃统一浅字）。</summary>
+    public static bool ForcedDark => _forceDark > 0;
+    public static IDisposable ForceDarkScope() { _forceDark++; return new Undo(); }
+    private sealed class Undo : IDisposable { bool _done; public void Dispose() { if (_done) return; _done = true; _forceDark--; } }
 
     /// <summary>几乎无彩的颜色（页面、卡片、字、图标灰）才参与明暗换算。</summary>
     public static bool IsNeutral(Color c) => SrgbToOklch(Color.FromArgb(255, c.R, c.G, c.B)).C <= 0.04f;

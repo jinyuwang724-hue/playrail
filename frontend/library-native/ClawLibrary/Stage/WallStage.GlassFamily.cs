@@ -86,8 +86,9 @@ public sealed partial class WallStage
         }
     }
     /// <summary>右侧栏的玻璃底色：开关关着 = 卡片色，下拉胶囊 = 比卡片亮 / 暗一档。</summary>
-    private static Color ApTileOff => CocoonPalette.Dark ? Color.FromArgb(255, 0x2C, 0x2C, 0x2E) : Color.FromArgb(255, 0xFF, 0xFF, 0xFF);
-    private static Color ApPickFill => CocoonPalette.Dark ? Color.FromArgb(255, 0x3A, 0x3A, 0x3C) : Color.FromArgb(255, 0xF2, 0xF2, 0xF7);
+    // 12-11 右上面板整块是首页那种玻璃时（CocoonPalette.ForcedDark）：里面的控件是透明玻璃 = 白 14 % + 细高光
+    private static Color ApTileOff => CocoonPalette.ForcedDark ? Color.FromArgb(36, 255, 255, 255) : CocoonPalette.Dark ? Color.FromArgb(255, 0x2C, 0x2C, 0x2E) : Color.FromArgb(255, 0xFF, 0xFF, 0xFF);
+    private static Color ApPickFill => CocoonPalette.ForcedDark ? Color.FromArgb(36, 255, 255, 255) : CocoonPalette.Dark ? Color.FromArgb(255, 0x3A, 0x3A, 0x3C) : Color.FromArgb(255, 0xF2, 0xF2, 0xF7);
 
     private void GfPill(CanvasDrawingSession ds, float x, float y, float w, float h, float r, Color? tintA = null, Color? tintB = null)
     {

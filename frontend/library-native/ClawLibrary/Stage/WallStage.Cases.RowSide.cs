@@ -58,6 +58,10 @@ public sealed partial class WallStage
 
     private sealed class SpState
     {
+        /// <summary>12-11：面板整块是首页顶栏那种液态玻璃（设置 › 外观 › 面板 = 液态玻璃时）。</summary>
+        public bool Glass;
+        public SpriteVisual? GlassAnchor;
+        public CompositionDrawingSurface? GlassRimSurf;
         public required ContainerVisual Root, Panel, Body, Sub;
         public required SpriteVisual Fill, Status, Static, PwText, PwChev, Glow, Line, Line2, Rim, Drop;
         public required CompositionPropertySet P;
@@ -158,6 +162,7 @@ public sealed partial class WallStage
     private void SpHide(SpState sp)
     {
         sp.Root.IsVisible = false;
+        if (sp.Page.Rw is { } rwc) rwc.PanelR.Opacity = 1;
         foreach (var k in new[] { "l", "h" }) sp.P.StopAnimation(k);
         sp.L0 = SpPillLeft();
         sp.P.InsertScalar("l0", sp.L0);
@@ -184,6 +189,7 @@ public sealed partial class WallStage
         }
         bool hidden = !sp.Root.IsVisible;
         sp.Open = true; sp.Gen++;
+        if (sp.Glass && p.Rw is { } rwc) { rwc.PanelR.StopAnimation("Opacity"); rwc.PanelR.Opacity = 0; }
         if (hidden)
         {
             if (!fresh) SpHide(sp);
@@ -231,6 +237,9 @@ public sealed partial class WallStage
         sp.Tick?.Stop();
         try
         {
+            if (sp.Page.Rw is { } rwc) rwc.PanelR.Opacity = 1;
+            if (sp.GlassAnchor is { } ga) GlassDrop(ga);
+            sp.GlassRimSurf?.Dispose();
             _cs?.Root.Children.Remove(sp.Root);
             foreach (var s in sp.Owned) s.Dispose();
             foreach (var s in new[] { sp.StatusSurf, sp.StaticSurf, sp.PwTextSurf, sp.PwChevSurf, sp.SubSurf, sp.DropSurf }) s?.Dispose();
@@ -275,8 +284,13 @@ public sealed partial class WallStage
 
     // ---------------- 搭画面 ----------------
 
+    /// <summary>玻璃面板上画东西时按暗色取色（字、图标浅色）；不是玻璃时什么都不做。</summary>
+    private static IDisposable? SpInk(SpState? sp) => sp is { Glass: true } ? CocoonPalette.ForceDarkScope() : null;
+
     private SpState SpBuild(CsPage p)
     {
+        bool glass = RwGlass && p.Rw?.Sharp != null;
+        using var _ink = glass ? CocoonPalette.ForceDarkScope() : null;
         SpriteVisual Sp() => G.Sprite(G.C.CreateSurfaceBrush(), relative: false);
         var root = G.Container(relative: false);
         root.Size = new Vector2(CsW, CsH);
@@ -319,10 +333,34 @@ public sealed partial class WallStage
         geo.StartAnimation("Size", size);
         panel.Clip = G.C.CreateGeometricClip(geo);
 
+        sp.Glass = glass;
         panel.Children.InsertAtTop(fill);
-        panel.Children.InsertAtTop(sp.Status);
-        panel.Children.InsertAtTop(body);
-        panel.Children.InsertAtTop(sub);
+        ContainerVisual ink = panel;
+        if (glass)
+        {
+            fill.IsVisible = false;
+            // 12-11 jinyu：容器用右上顶栏同款液态玻璃——同一个 GlassSync（模糊 2dp、透镜 0.2、饱和 1.5、压黑 5 %），满尺寸垫在面板裁剪里，
+            // 展开时由裁剪揭开；面板精灵本身只画首页那根 0.5dp 的 45° 细高光。
+            var anchor = Sp();
+            float gw = SpR - SpL1, gh = SpH1;
+            var rs = G.Surface((int)Math.Ceiling(gw * CsRaster), (int)Math.Ceiling(gh * CsRaster));
+            using (var ds = CanvasComposition.CreateDrawingSession(rs))
+            {
+                ds.Clear(Colors.Transparent);
+                ds.Transform = Matrix3x2.CreateScale(CsRaster);
+                ApGlassRim(ds, 0, 0, gw, gh, SpRad);
+            }
+            ((CompositionSurfaceBrush)anchor.Brush).Surface = rs;
+            anchor.Size = new Vector2(gw, gh);
+            anchor.Offset = new Vector3(SpL1, SpT, 0);
+            sp.GlassAnchor = anchor; sp.GlassRimSurf = rs;
+            panel.Children.InsertAtTop(anchor);
+            try { GlassSync(anchor, (SpL1, SpT, gw, gh, SpRad, 0), CsRaster, p.Rw!); } catch (Exception ex) { Log.Warn($"side panel glass: {ex.Message}"); }
+            // 字的淡阴影：试过 LayerVisual + DropShadow，整层内容不显示（0.1.416.44），先不加——玻璃本身最多压 12 % 暗保证对比
+        }
+        ink.Children.InsertAtTop(sp.Status);
+        ink.Children.InsertAtTop(body);
+        ink.Children.InsertAtTop(sub);
         body.Children.InsertAtTop(sp.Static);
         // 快捷开关：关的样子在下、开的样子在上，切换只淡入淡出上面那层（200 ms）
         for (int i = 0; i < SpTiles.Length; i++)
@@ -403,7 +441,7 @@ public sealed partial class WallStage
             {
                 CompositionBrush brush = layer switch
                 {
-                    0 => CocoonPalette.Dark ? G.Solid(DkRgb(0x45464E)) : G.Solid(Color.FromArgb(255, 0xD6, 0xD7, 0xDD)),   // 面板换明暗时整个重建
+                    0 => glass ? G.Solid(Color.FromArgb(90, 255, 255, 255)) : CocoonPalette.Dark ? G.Solid(DkRgb(0x45464E)) : G.Solid(Color.FromArgb(255, 0xD6, 0xD7, 0xDD)),   // 面板换明暗时整个重建
                     1 => CocoonPalette.Dark ? G.Solid(DkRgb(0xE6E7EC)) : G.Solid(Color.FromArgb(255, 0x2B, 0x2B, 0x33)),
                     _ => SpVGrad(CpKnobStart, SpOn2),
                 };
@@ -532,6 +570,7 @@ public sealed partial class WallStage
     /// <summary>状态行：和首页右上胶囊一模一样的图标和时间，画在面板上（面板盖住胶囊后它原地不动）。</summary>
     private void SpPaintStatus(SpState sp)
     {
+        using var _ink = SpInk(sp);
         if (sp.Page.Rw is not { } rw) return;
         var now = DateTime.Now;
         string clock = RwClock(now), ampm = now.Hour < 12 ? "上午" : "下午";
@@ -549,6 +588,7 @@ public sealed partial class WallStage
     /// <summary>不随数值动的部分：滑块两端圆按钮和轨道、分组卡片（照二级页）、功耗单位。</summary>
     private void SpPaintStatic(SpState sp)
     {
+        using var _ink = SpInk(sp);
         float x0 = SpBX - 30, y0 = SpTileY - 30, w = SpBW + 60, h = SpGY1 - y0 + 30;
         var surf = SpSurf(ref sp.StaticSurf, sp.Static, x0, y0, w, h);
         using var ds = CanvasComposition.CreateDrawingSession(surf);
@@ -566,7 +606,13 @@ public sealed partial class WallStage
         }
         var seps = new List<float> { SpGY0 + SpPwH };
         for (int i = 1; i < 3; i++) seps.Add(SpGY0 + SpPwH + i * SpPickPitch);
-        RsPaintGroupAt(ds, SpBX, SpBW, SpGY0, SpGY1, seps, SpSepH);
+        if (sp.Glass)
+        {
+            ds.FillRoundedRectangle(SpBX, SpGY0, SpBW, SpGY1 - SpGY0, RsGroupR, RsGroupR, Color.FromArgb(16, 255, 255, 255));
+            ApGlassRim(ds, SpBX, SpGY0, SpBW, SpGY1 - SpGY0, RsGroupR);
+            foreach (var sy in seps) ds.FillRectangle(SpBX + 26, sy + SpSepH / 2 - 0.6f, SpBW - 52, 1.2f, Color.FromArgb(40, 255, 255, 255));
+        }
+        else RsPaintGroupAt(ds, SpBX, SpBW, SpGY0, SpGY1, seps, SpSepH);
         using var uf = new CanvasTextFormat { FontFamily = RwPoppins, FontSize = 26, FontWeight = new Windows.UI.Text.FontWeight(600), VerticalAlignment = CanvasVerticalAlignment.Bottom };
         ds.DrawText("W", new Windows.Foundation.Rect(SpRollX + 96, SpRollY, 40, 66 - 10), Ck(Color.FromArgb(255, 0x5F, 0x61, 0x68)), uf);
     }
@@ -582,6 +628,7 @@ public sealed partial class WallStage
 
     private void SpPaintTile(SpState sp, int i)
     {
+        using var _ink = SpInk(sp);
         var (id, icon) = SpTiles[i];
         if (id == "pad" && _spMouse) icon = "qam.mouse";
         if (id == "osd") icon = $"sp.osd{SpOsdLevel()}";
@@ -683,6 +730,7 @@ public sealed partial class WallStage
 
     private void SpPaintPwText(SpState sp)
     {
+        using var _ink = SpInk(sp);
         float x0 = SpBX + 20, y0 = SpGY0 + 8, w = 440, h = 80;
         var surf = SpSurf(ref sp.PwTextSurf, sp.PwText, x0, y0, w, h);
         using var ds = CanvasComposition.CreateDrawingSession(surf);
@@ -697,6 +745,7 @@ public sealed partial class WallStage
 
     private void SpPaintChev(SpState sp)
     {
+        using var _ink = SpInk(sp);
         float x0 = SpRollX - 40, y0 = SpRollY, w = SpBX + SpBW - x0, h = 66;
         var surf = SpSurf(ref sp.PwChevSurf, sp.PwChev, x0, y0, w, h);
         using var ds = CanvasComposition.CreateDrawingSession(surf);
@@ -724,6 +773,7 @@ public sealed partial class WallStage
     /// <summary>功耗数字：按方向上下滚动换位（220 ms，新的从下 / 上 60 % 处进来，旧的反向出去）。</summary>
     private void SpRollTo(SpState sp, int value, int dir)
     {
+        using var _ink = SpInk(sp);
         var surf = SpTextSurf(value.ToString(), 92, 66, 60, RwPoppinsB, 700, RmInk, true, out var dim);
         var v = G.Sprite(G.C.CreateSurfaceBrush(surf), relative: false);
         v.Size = dim;
@@ -786,6 +836,7 @@ public sealed partial class WallStage
 
     private void SpPaintPickBg(SpState sp, int i)
     {
+        using var _ink = SpInk(sp);
         float y = SpPickY(i), h = SpPickRowH, x0 = SpBX, pad = 12;
         var surf = SpSurf(ref sp.PickBgSurf[i], sp.PickBg[i], x0 - pad, y - pad, SpBW + pad * 2, h + pad * 2);
         using var ds = CanvasComposition.CreateDrawingSession(surf);
@@ -800,6 +851,7 @@ public sealed partial class WallStage
     /// <summary>胶囊里的当前值：dir ≠ 0 时旧值往反方向滑出、新值从这边滑进来（200 ms、40 px）。</summary>
     private void SpSetPickVal(SpState sp, int i, int dir)
     {
+        using var _ink = SpInk(sp);
         var (_, opts, cur) = SpPick(i);
         string text = cur >= 0 && cur < opts.Length ? opts[cur] : "";
         if (dir == 0 && sp.PickText[i] == text) return;
@@ -1102,6 +1154,7 @@ public sealed partial class WallStage
 
     private void SpPaintSub(SpState sp)
     {
+        using var _ink = SpInk(sp);
         if (sp.SubPage == null) return;
         {
             var v = sp.Sub.Children.OfType<SpriteVisual>().FirstOrDefault();
