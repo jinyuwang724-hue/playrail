@@ -28,7 +28,7 @@ namespace ClawLibrary.Stage;
 public sealed partial class WallStage
 {
     // ---------------- 几何（设计单位 1920×1200） ----------------
-    private const float SpBlurPlusDp = 2;
+    private const float SpBlurPlusDp = 6;   // 12-11：+2，jinyu「再加 4」→ 6
     private const float SpL1 = 1114, SpR = 1882, SpT = 23, SpH0 = 112, SpRad = 36;
     private const float SpH1 = CsH - 38 - SpT;                 // 底边留 38
     private const float SpBX = 1154, SpBW = 688;                // 面板里内容的左边和宽（左右各留 40）
