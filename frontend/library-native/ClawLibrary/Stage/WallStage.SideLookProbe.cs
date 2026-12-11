@@ -9,6 +9,8 @@ public sealed partial class WallStage
     internal static bool RwBigCap;
     internal static Microsoft.UI.Composition.Visual? RwBigCapSrc;
     internal static float RwBigCapBlurDp;
+    /// <summary>成就小面板和右上圆按钮提到大玻璃上面（12-11 jinyu 否了：要它们留在底下透出来），默认关。</summary>
+    internal static bool RwBigCapLiftUi;
 
     internal async Task RecBigCapAsync()
     {
@@ -33,8 +35,10 @@ public sealed partial class WallStage
                     RwBigCapSrc = pgb.Root;
                     // 12-11 jinyu「要记得显示成就，icon」：成就小面板和右上那排圆按钮（连同各自的玻璃底）再提到胶囊上面，不被模糊
                     var up = new List<Microsoft.UI.Composition.SpriteVisual>();
+                    if (RwBigCapLiftUi) {
                     if (_ri.TryGetValue(pgb, out var ri)) up.Add(ri.Ach);
                     if (_cg.TryGetValue(pgb, out var cg)) up.AddRange(new[] { cg.Dl, cg.Dice, cg.Sort, cg.Filter });
+                    }
                     foreach (var v in up)
                     {
                         if (v.Parent is not Microsoft.UI.Composition.ContainerVisual par) continue;
