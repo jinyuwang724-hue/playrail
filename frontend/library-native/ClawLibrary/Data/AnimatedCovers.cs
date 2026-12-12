@@ -3,6 +3,8 @@
 //   2. SteamGridDB 公开接口里这款游戏的动态横幅（1920×620 / 3840×1240，和 Steam 横幅同比例；非 NSFW / 恶搞 / 闪烁警告），取收藏最多的。
 // 动图（webp 动辄几十 MB、几百帧）下好后转一次 H.264 mp4（系统转码器，硬件编码），以后播 mp4：硬件解码，几乎不占 CPU 和内存。
 // 文件在 CacheDir\anim\；查过没有的记 .none（7 天后再查）。
+// 12-12 jinyu「封面管理和实际用的要对齐」：封面管理 › 背景里选的就是最终的——<key>.hero.pick 里写选中的动图地址（固定用这张）
+// 或 off（选了静态图，不再自动放动图）；没有这个文件 = 自动挑。<key>.hero.src 记着这个 mp4 是从哪张图转来的（封面管理打勾用）。
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -31,9 +33,40 @@ public static class AnimatedCovers
     private static string Dir => Path.Combine(App.CacheDir, "anim");
     private static string KeyOf(string? platform, string id) => (platform ?? "") + "_" + string.Concat(id.Select(c => char.IsLetterOrDigit(c) ? c : '_'));
 
+    /// <summary>封面管理里的选择：动图地址、"off"，或 null（自动）。</summary>
+    public static string? HeroPick(string? platform, string id)
+    {
+        try { var f = Path.Combine(Dir, KeyOf(platform, id) + ".hero.pick"); return File.Exists(f) ? File.ReadAllText(f).Trim() is { Length: > 0 } t ? t : null : null; }
+        catch { return null; }
+    }
+
+    /// <summary>这个 mp4 转自哪张图（SteamGridDB 地址或 Steam 自定义横幅路径）。</summary>
+    public static string? HeroSrc(string? platform, string id)
+    {
+        try { var f = Path.Combine(Dir, KeyOf(platform, id) + ".hero.src"); return File.Exists(f) ? File.ReadAllText(f).Trim() : null; }
+        catch { return null; }
+    }
+
+    /// <summary>封面管理保存：pick = 动图地址 / "off" / null（回到自动）。清掉旧的 mp4、首帧图和「没找到」记录，下次（或马上 HeroAsync）按新选择取。</summary>
+    public static void SetPick(string? platform, string id, string? pick)
+    {
+        string key = KeyOf(platform, id);
+        try
+        {
+            Directory.CreateDirectory(Dir);
+            var pf = Path.Combine(Dir, key + ".hero.pick");
+            if (pick == HeroPick(platform, id) && (pick == "off" || HeroCached(platform, id) != null)) return;
+            if (pick == null) File.Delete(pf); else File.WriteAllText(pf, pick);
+            foreach (var ext in new[] { ".hero.mp4", ".hero.jpg", ".hero.none", ".hero.src" })
+                try { File.Delete(Path.Combine(Dir, key + ext)); } catch { }
+        }
+        catch (Exception ex) { Log.Warn($"animated hero pick {key}: {ex.Message}"); }
+    }
+
     /// <summary>已经转好的动态横幅 mp4（不联网、不转码）；没有返回 null。</summary>
     public static string? HeroCached(string? platform, string id)
     {
+        if (HeroPick(platform, id) == "off") return null;
         var f = Path.Combine(Dir, KeyOf(platform, id) + ".hero.mp4");
         return File.Exists(f) && new FileInfo(f).Length > 0 ? f : null;
     }
@@ -93,6 +126,39 @@ public static class AnimatedCovers
         catch (Exception ex) { Log.Warn($"animated hero poster {mp4}: {ex.Message}"); return null; }
     }
 
+    /// <summary>
+    /// 动图候选的预览：SteamGridDB 给动图的缩略图是 webm 小视频，图片解码器读不了——下下来取 0.5 秒处一帧存 jpg（同一个地址只做一次）。
+    /// 不是视频就原样返回；取不到返回 null。
+    /// </summary>
+    public static async Task<string?> ThumbStillAsync(string url)
+    {
+        string ext = Path.GetExtension(new Uri(url).AbsolutePath).ToLowerInvariant();
+        if (ext is not (".webm" or ".mp4")) return url;
+        var dir = Path.Combine(Dir, "thumbs");
+        var name = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(Encoding.UTF8.GetBytes(url)))[..20];
+        var jpg = Path.Combine(dir, name + ".jpg");
+        if (File.Exists(jpg) && new FileInfo(jpg).Length > 0) return jpg;
+        var vid = Path.Combine(dir, name + ext);
+        try
+        {
+            Directory.CreateDirectory(dir);
+            if (!File.Exists(vid) || new FileInfo(vid).Length == 0) await File.WriteAllBytesAsync(vid, await Http.GetByteArrayAsync(url));
+            var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(vid);
+            var clip = await Windows.Media.Editing.MediaClip.CreateFromFileAsync(file);
+            var comp = new Windows.Media.Editing.MediaComposition();
+            comp.Clips.Add(clip);
+            var props = clip.GetVideoEncodingProperties();
+            using var img = await comp.GetThumbnailAsync(PosterAt(clip.OriginalDuration), (int)props.Width, (int)props.Height, Windows.Media.Editing.VideoFramePrecision.NearestKeyFrame);
+            await using (var d = File.Create(jpg + ".part"))
+            await using (var s = img.AsStreamForRead())
+                await s.CopyToAsync(d);
+            File.Move(jpg + ".part", jpg, overwrite: true);
+            try { File.Delete(vid); } catch { }
+            return jpg;
+        }
+        catch (Exception ex) { Log.Warn($"animated thumb {url}: {ex.Message}"); return null; }
+    }
+
     /// <summary>启动时把已经转好、还没首帧图的都补上（一次一个，后台）。</summary>
     public static void EnsurePosters()
     {
@@ -102,6 +168,13 @@ public static class AnimatedCovers
             {
                 await Task.Delay(6000);   // 让开启动那几秒
                 if (!Directory.Exists(Dir)) return;
+                // 12-12：以前转出来的 mp4 有的上下颠倒（编码器把 Bgra8 当成自下而上）。那时还没有 .hero.src，删掉重转（转时会检查方向）
+                foreach (var old in Directory.EnumerateFiles(Dir, "*.hero.mp4").ToList())
+                    if (!File.Exists(old[..^".mp4".Length] + ".src"))
+                    {
+                        Log.Info($"animated hero {Path.GetFileName(old)}: no .src, re-transcode with orientation check");
+                        foreach (var f in new[] { old, PosterOf(old) }) try { File.Delete(f); } catch { }
+                    }
                 foreach (var mp4 in Directory.EnumerateFiles(Dir, "*.hero.mp4"))
                     if (PosterCached(mp4) == null) await PosterAsync(mp4);
             }
@@ -113,7 +186,9 @@ public static class AnimatedCovers
     public static Task<string?> HeroAsync(string? platform, string id, string? sgdbId)
     {
         if (HeroCached(platform, id) is { } hit) return Task.FromResult<string?>(hit);
-        if (platform != "steam" && string.IsNullOrEmpty(sgdbId)) return Task.FromResult<string?>(null);
+        var pick = HeroPick(platform, id);
+        if (pick == "off") return Task.FromResult<string?>(null);
+        if (platform != "steam" && string.IsNullOrEmpty(sgdbId) && pick == null) return Task.FromResult<string?>(null);
         string key = KeyOf(platform, id);
         lock (Pending)
         {
@@ -130,17 +205,20 @@ public static class AnimatedCovers
         Directory.CreateDirectory(Dir);
         var none = Path.Combine(Dir, key + ".hero.none");
         var mp4 = Path.Combine(Dir, key + ".hero.mp4");
-        var own = platform == "steam" ? UserHero(id) : null;
-        if (own == null && File.Exists(none) && DateTime.UtcNow - File.GetLastWriteTimeUtc(none) < TimeSpan.FromDays(7)) return null;
+        var pick = HeroPick(platform, id);
+        if (pick == "off") return null;
+        bool picked = pick != null && pick.StartsWith("http", StringComparison.OrdinalIgnoreCase);
+        var own = picked ? null : platform == "steam" ? UserHero(id) : null;
+        if (own == null && !picked && File.Exists(none) && DateTime.UtcNow - File.GetLastWriteTimeUtc(none) < TimeSpan.FromDays(7)) return null;
         await Gate.WaitAsync();   // 一次只转一个
         try
         {
             if (HeroCached(platform, id) is { } done) return done;
-            string? src = own;
+            string? src = own, srcUrl = own;
             if (src == null)
             {
-                if (string.IsNullOrEmpty(sgdbId) && platform == "steam") sgdbId = await SgdbIdForSteam(id);
-                var url = string.IsNullOrEmpty(sgdbId) ? null : await PickAnimatedHero(sgdbId);
+                if (!picked && string.IsNullOrEmpty(sgdbId) && platform == "steam") sgdbId = await SgdbIdForSteam(id);
+                var url = picked ? pick : string.IsNullOrEmpty(sgdbId) ? null : await PickAnimatedHero(sgdbId);
                 if (url == null) { Touch(none); return null; }
                 src = Path.Combine(Dir, key + ".hero.webp");
                 var part = src + ".part";
@@ -153,11 +231,19 @@ public static class AnimatedCovers
                 }
                 File.Move(part, src, overwrite: true);
                 Log.Info($"animated hero {key}: {url} ({new FileInfo(src).Length / 1024} KB)");
+                srcUrl = url;
             }
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            if (!await TranscodeAsync(src, mp4)) { Touch(none); return null; }
+            if (!await TranscodeAsync(src, mp4, false)) { Touch(none); return null; }
+            // 12-12：系统编码器有时把 Bgra8 输入当成自下而上，出来的视频上下颠倒——和原图比一帧，倒了就把每帧翻过来重转
+            if (await IsFlippedAsync(src, mp4))
+            {
+                Log.Info($"animated hero {key}: mp4 came out upside down, re-transcoding flipped");
+                if (!await TranscodeAsync(src, mp4, true)) { Touch(none); return null; }
+            }
             Log.Info($"animated hero {key}: mp4 {new FileInfo(mp4).Length / 1024} KB in {sw.ElapsedMilliseconds} ms");
             if (src != own) try { File.Delete(src); } catch { }
+            try { if (srcUrl != null) File.WriteAllText(Path.Combine(Dir, key + ".hero.src"), srcUrl); } catch { }
             await MakePosterAsync(mp4);   // 首帧图一起做好：首页第一次换上动图时底图就是这一帧
             return mp4;
         }
@@ -184,9 +270,28 @@ public static class AnimatedCovers
         return m.Success ? m.Groups[1].Value : null;
     }
 
-    private static async Task<string?> PickAnimatedHero(string sgdbId)
+    /// <summary>封面管理 › 背景的动图候选：这款游戏在 SteamGridDB 上所有能用的动态横幅（和自动挑时同一套筛选），收藏多的在前。</summary>
+    public static async Task<List<(string Url, string Thumb, int W, int H)>> AnimatedHeroesAsync(string? sgdbId, string? steamAppId)
     {
-        if (!int.TryParse(sgdbId, out int gid)) return null;
+        var outp = new List<(string, string, int, int)>();
+        try
+        {
+            if (string.IsNullOrEmpty(sgdbId) && !string.IsNullOrEmpty(steamAppId)) sgdbId = await SgdbIdForSteam(steamAppId);
+            if (string.IsNullOrEmpty(sgdbId)) return outp;
+            foreach (var a in await AnimatedHeroAssets(sgdbId))
+                if (a["url"]?.GetValue<string>() is { } u)
+                    outp.Add((u, a["thumb"]?.GetValue<string>() is { Length: > 0 } t ? t : u, (int?)a["width"] ?? 0, (int?)a["height"] ?? 0));
+        }
+        catch (Exception ex) { Log.Warn($"animated hero list {sgdbId}: {ex.Message}"); }
+        return outp;
+    }
+
+    private static async Task<string?> PickAnimatedHero(string sgdbId)
+        => (await AnimatedHeroAssets(sgdbId)).FirstOrDefault()?["url"]?.GetValue<string>();
+
+    private static async Task<List<JsonNode>> AnimatedHeroAssets(string sgdbId)
+    {
+        if (!int.TryParse(sgdbId, out int gid)) return new();
         var body = new JsonObject
         {
             ["asset_type"] = "hero", ["game_id"] = new JsonArray(gid), ["page"] = 0, ["limit"] = 48,
@@ -197,7 +302,7 @@ public static class AnimatedCovers
             Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"),
         };
         using var resp = await Http.SendAsync(req);
-        if (!resp.IsSuccessStatusCode) return null;
+        if (!resp.IsSuccessStatusCode) return new();
         var root = JsonNode.Parse(await resp.Content.ReadAsStringAsync());
         static bool B(JsonNode? n) => n is JsonValue v && v.TryGetValue<bool>(out var b) && b;
         static int I(JsonNode? n) => n is JsonValue v && v.TryGetValue<int>(out var i) ? i : 0;
@@ -205,8 +310,8 @@ public static class AnimatedCovers
             .Where(a => a != null && B(a["is_animated"]) && !B(a["nsfw"]) && !B(a["humor"]) && !B(a["epilepsy"]) && !B(a["is_deleted"])
                 && (string?)a["mime"] == "image/webp" && I(a["height"]) > 0 && Math.Abs(I(a["width"]) / (double)I(a["height"]) - 3.097) < 0.08)
             .OrderByDescending(a => I(a!["hearts"]) + I(a!["upvotes"]) - I(a!["downvotes"]))
-            .FirstOrDefault();
-        return best?["url"]?.GetValue<string>();
+            .Select(a => a!).ToList();
+        return best;
     }
 
     /// <summary>用户在 Steam 里给这款游戏设的自定义横幅，是 webp / gif 动图才算。</summary>
@@ -249,7 +354,50 @@ public static class AnimatedCovers
     /// 动图 → H.264 mp4：WIC 逐帧解（增量帧它自己合成成整帧），喂给 MediaStreamSource，系统转码器编码。
     /// 宽高取偶数、最宽 1920；时间戳按每帧自己的时长。
     /// </summary>
-    private static async Task<bool> TranscodeAsync(string src, string dst)
+    /// <summary>mp4 在 PosterAt 那一帧和原动图同一时刻的帧缩成 96×32 比：上下翻过来更像就是倒了。</summary>
+    private static async Task<bool> IsFlippedAsync(string src, string mp4)
+    {
+        try
+        {
+            const int W = 96, H = 32;
+            var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(mp4);
+            var clip = await Windows.Media.Editing.MediaClip.CreateFromFileAsync(file);
+            var comp = new Windows.Media.Editing.MediaComposition();
+            comp.Clips.Add(clip);
+            var at = PosterAt(clip.OriginalDuration);
+            var tf = new BitmapTransform { ScaledWidth = W, ScaledHeight = H, InterpolationMode = BitmapInterpolationMode.Fant };
+            byte[] vid;
+            using (var img = await comp.GetThumbnailAsync(at, W, H, Windows.Media.Editing.VideoFramePrecision.NearestFrame))
+            {
+                var d = await BitmapDecoder.CreateAsync(img);
+                vid = (await d.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, tf, ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage)).DetachPixelData();
+            }
+            byte[] orig;
+            using (var input = File.OpenRead(src).AsRandomAccessStream())
+            {
+                var dec = await BitmapDecoder.CreateAsync(input);
+                uint idx = 0; double t = 0;
+                while (idx + 1 < dec.FrameCount && t + FrameMs(await dec.GetFrameAsync(idx)) <= at.TotalMilliseconds) { t += FrameMs(await dec.GetFrameAsync(idx)); idx++; }
+                var fr = await dec.GetFrameAsync(idx);
+                orig = (await fr.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, tf, ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage)).DetachPixelData();
+            }
+            if (vid.Length != W * H * 4 || orig.Length != W * H * 4) return false;
+            long same = 0, flip = 0;
+            for (int y = 0; y < H; y++)
+                for (int x = 0; x < W * 4; x++)
+                {
+                    if (x % 4 == 3) continue;
+                    int o = orig[y * W * 4 + x];
+                    same += Math.Abs(o - vid[y * W * 4 + x]);
+                    flip += Math.Abs(o - vid[(H - 1 - y) * W * 4 + x]);
+                }
+            Log.Info($"animated hero orientation {Path.GetFileName(mp4)}: same {same} flipped {flip}");
+            return flip * 10 < same * 7;
+        }
+        catch (Exception ex) { Log.Warn($"animated hero orientation {mp4}: {ex.Message}"); return false; }
+    }
+
+    private static async Task<bool> TranscodeAsync(string src, string dst, bool flip)
     {
         using var input = File.OpenRead(src).AsRandomAccessStream();
         var dec = await BitmapDecoder.CreateAsync(input);
@@ -274,8 +422,16 @@ public static class AnimatedCovers
                 int ms = FrameMs(frame);
                 using var sb = frame.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, tf, ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage)
                     .AsTask().GetAwaiter().GetResult();
-                var buf = new Windows.Storage.Streams.Buffer((uint)frameBytes) { Length = (uint)frameBytes };
+                Windows.Storage.Streams.IBuffer buf = new Windows.Storage.Streams.Buffer((uint)frameBytes) { Length = (uint)frameBytes };
                 sb.CopyToBuffer(buf);
+                if (flip)
+                {
+                    var px = buf.ToArray();
+                    var outp = new byte[px.Length];
+                    int row = (int)w * 4;
+                    for (int y = 0; y < h; y++) System.Buffer.BlockCopy(px, y * row, outp, ((int)h - 1 - y) * row, row);
+                    buf = outp.AsBuffer();
+                }
                 var sample = MediaStreamSample.CreateFromBuffer(buf, ts);
                 sample.Duration = TimeSpan.FromMilliseconds(ms);
                 sample.KeyFrame = true;

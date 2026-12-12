@@ -96,6 +96,41 @@ public sealed partial class WallStage
         Log.Info("recbigcap done");
     }
 
+    /// <summary>12-12 封面管理 › 背景截图（--state=recart）：挑一款有动态背景的 Steam 游戏，亮 / 暗各拍一张，帧存 rec/art-{light|dark}。</summary>
+    internal async Task RecArtAsync()
+    {
+        await Task.Delay(3000);
+        string dir = Path.Combine(App.CacheDir, "rec");
+        bool was = _prefs.CocoonDark;
+        try
+        {
+            foreach (bool dark in new[] { false, true })
+            {
+                ApplyCocoonDark(dark);
+                await Task.Delay(800);
+                if (_cs?.Page is not { } p) break;
+                var item = p.Items.FirstOrDefault(x => x.Platform == "steam" && x.Id == "1172470") ?? p.Items.FirstOrDefault(x => x.Platform == "steam" && ClawLibrary.Data.AnimatedCovers.HeroCached(x.Platform, x.Id) != null);
+                if (item != null) await ClawLibrary.Data.AnimatedCovers.HeroAsync(item.Platform, item.Id, null);
+                if (item == null) { Log.Info("recart: no animated game"); break; }
+                RsOpen(item, p, RsEditPage(item, p)); await Task.Delay(1200);
+                var art = RaPage(item);
+                RsPush(art); await Task.Delay(1200);
+                art.Tab?.Invoke(2); RsPaintSoon();
+                MarkInput();
+                await Task.Delay(14000);
+                MarkInput();
+                var r = new FrameRecorder { Full = true };
+                if (r.Start(HostWindow)) { await Task.Delay(250); await r.StopAndSaveAsync(Path.Combine(dir, "art-" + (dark ? "dark" : "light")), System.Diagnostics.Stopwatch.GetTimestamp()); }
+                RsCloseAll(instant: true);
+                await Task.Delay(800);
+            }
+        }
+        catch (Exception ex) { Log.Error("recart", ex); }
+        RsCloseAll(instant: true);
+        ApplyCocoonDark(was);
+        Log.Info("recart done");
+    }
+
     /// <summary>12-12 电量图标逐个状态截图（--state=recbattery）：亮 / 暗各一遍，帧存 rec/bat-{light|dark}-{名字}。</summary>
     internal async Task RecBatteryAsync()
     {

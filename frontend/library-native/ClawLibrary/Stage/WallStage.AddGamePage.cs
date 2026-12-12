@@ -389,7 +389,7 @@ public sealed partial class WallStage
     }
 
     /// <summary>嵌在游戏设置里换了一张：只存这一种图（Steam 游戏设成 Steam 的自定义图，本地游戏存进本地游戏再同步到 Steam）。</summary>
-    private void AgEmbedSave(AgDraft d, string kind)
+    private void AgEmbedSave(AgDraft d, string kind, Action? done = null)
     {
         var list = d.Cands[kind];
         int pick = d.Pick[kind];
@@ -402,7 +402,7 @@ public sealed partial class WallStage
             var req = new JsonObject { ["id"] = d.Id, ["platform"] = "steam", ["title"] = d.Name };
             _ = Task.Run(async () =>
             {
-                try { _agent ??= new AgentClient(); await _agent.CallLong("game_art_save", 180, req, art); }
+                try { _agent ??= new AgentClient(); await _agent.CallLong("game_art_save", 180, req, art); if (done != null) _dq.TryEnqueue(() => done()); }
                 catch (Exception ex) { _dq.TryEnqueue(() => Toast($"「{title}」的{AgKindTitle(kind)}没有换上：{ex.Message}")); }
             });
             return;
@@ -419,7 +419,7 @@ public sealed partial class WallStage
             {
                 _agent ??= new AgentClient();
                 await _agent.CallLong("local_games_save", 180, game);
-                _dq.TryEnqueue(() => { _ = LgRefresh(); });
+                _dq.TryEnqueue(() => { _ = LgRefresh(); done?.Invoke(); });
             }
             catch (Exception ex) { _dq.TryEnqueue(() => Toast($"「{title}」的{AgKindTitle(kind)}没有存上：{ex.Message}")); }
         });
