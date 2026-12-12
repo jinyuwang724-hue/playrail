@@ -53,6 +53,9 @@ public sealed partial class WallStage
         /// <summary>静态部分（左栏、底卡、静态图、角标）画好的整张图：动画帧只在它上面画会动的（动图、流光）。</summary>
         public CanvasRenderTarget? Cache;
         public bool InTick;
+        public LibraryItem? G;
+        /// <summary>进度条画出来的值（往真实进度追，不跳）。</summary>
+        public double ShownProg = -1;
     }
 
     private const int RaFrameSets = 8;
@@ -90,6 +93,7 @@ public sealed partial class WallStage
             NoY = true,
         };
         a.Page = page;
+        a.G = g;
         foreach (var old in _raFrames) old.Dispose();
         _raFrames.Clear();
         _ = RaLoad(a, g);
@@ -328,6 +332,26 @@ public sealed partial class WallStage
     }
 
     /// <summary>
+    /// 12-12 jinyu「下载的时候加一个很细的进度条，放在封面底部」：动态背景下载 + 转码的进度，压在预览图底边上一条 4 像素的紫蓝细线。
+    /// 显示值每帧往真实进度追一点，不一跳一跳；还没开始下载（排队、查地址）时不画。
+    /// </summary>
+    private static void RaProgress(CanvasDrawingSession ds, RaState a, float x, float y, float w, float h)
+    {
+        if (a.G is not { } g || AnimatedCovers.Progress(g.Platform, g.Id) is not { } p) { a.ShownProg = -1; return; }
+        a.ShownProg = a.ShownProg < 0 || p < a.ShownProg ? p : a.ShownProg + (p - a.ShownProg) * 0.18;
+        a.NeedTick = true;
+        float bx = x + 16, bw = w - 32, by = y + h - 12, bh = 4;
+        ds.FillRoundedRectangle(bx, by, bw, bh, 2, 2, Color.FromArgb(90, 255, 255, 255));
+        float fw = (float)(bw * Math.Clamp(a.ShownProg, 0, 1));
+        if (fw < 1) return;
+        bool dark = CocoonPalette.Dark;
+        Color c0 = dark ? Color.FromArgb(255, 0x6C, 0xC4, 0xFF) : Color.FromArgb(255, 0x4F, 0xB3, 0xFF);
+        Color c1 = dark ? Color.FromArgb(255, 0xA5, 0x8B, 0xFF) : Color.FromArgb(255, 0x7B, 0x5C, 0xFF);
+        using var br = new CanvasLinearGradientBrush(ds.Device, c0, c1) { StartPoint = new Vector2(bx, 0), EndPoint = new Vector2(bx + bw, 0) };
+        ds.FillRoundedRectangle(bx, by, fw, bh, 2, 2, br);
+    }
+
+    /// <summary>
     /// 等待动画（12-12 jinyu 在 demo 里选了「流光边框」）：不挡画面，沿圆角框跑一段紫蓝流光（尾巴淡出、带一层柔光），1.8 秒一圈。
     /// phase 让几个框错开。
     /// </summary>
@@ -530,6 +554,7 @@ public sealed partial class WallStage
                     if (kind == "hero" && (a.CurAnim && d.Cands[kind][pick].Url == null || d.Cands[kind][pick].Url is { } pu && a.Anim.Contains(pu))) RaAnimBadge(ds, ix + 14, iy + 14);
                 }
                 if (pass == 1 && a.Saving.Contains(kind)) RaFlow(ds, ix - 4, iy - 4, iw + 8, ih + 8, kind == "logo" ? 10 : 22);
+                if (pass == 1 && kind == "hero" && a.Saving.Contains("hero")) RaProgress(ds, a, ix, iy, iw, ih);
             }
             else if (pass == 1 && a.Saving.Contains(kind))
             {

@@ -52,6 +52,11 @@ public static class AnimatedCovers
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> Gen = new();
     private static int GenOf(string key) => Gen.TryGetValue(key, out var g) ? g : 0;
 
+    // 12-12 jinyu：下载时封面底部一条细进度条。下载占前 40 %，转码占后 60 %
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, double> Prog = new();
+    /// <summary>这款游戏的动态背景正在下载 / 转码的进度（0–1）；没在做返回 null。</summary>
+    public static double? Progress(string? platform, string id) => Prog.TryGetValue(KeyOf(platform, id), out var p) ? p : null;
+
     public static void SetPick(string? platform, string id, string? pick)
     {
         string key = KeyOf(platform, id);
@@ -271,7 +276,9 @@ public static class AnimatedCovers
         for (int round = 0; round < 4; round++)
         {
             int g0 = GenOf(key);
-            var mp4 = await FetchOnceAsync(platform, id, sgdbId, key, () => GenOf(key) != g0);
+            string? mp4;
+            try { mp4 = await FetchOnceAsync(platform, id, sgdbId, key, () => GenOf(key) != g0); }
+            finally { Prog.TryRemove(key, out _); }
             if (GenOf(key) != g0) { Log.Info($"animated hero {key}: choice changed, switching"); continue; }
             var pick = HeroPick(platform, id);
             if (pick == "off")
@@ -320,11 +327,15 @@ public static class AnimatedCovers
                     await using var s = await resp.Content.ReadAsStreamAsync();
                     await using var d = File.Create(part);
                     var chunk = new byte[1 << 16];
+                    long total = resp.Content.Headers.ContentLength ?? 0, have = 0;
+                    Prog[key] = 0;
                     int got;
                     while ((got = await s.ReadAsync(chunk)) > 0)
                     {
                         if (cancelled()) break;
                         await d.WriteAsync(chunk.AsMemory(0, got));
+                        have += got;
+                        if (total > 0) Prog[key] = 0.4 * Math.Min(1, have / (double)total);
                     }
                 }
                 if (cancelled()) { try { File.Delete(part); } catch { } return null; }
@@ -336,13 +347,14 @@ public static class AnimatedCovers
             // 12-12：系统编码器把 Bgra8 输入当成自下而上，出来的视频上下颠倒。这台机器上每次都这样，所以记住上次的结论、直接按它翻着转，
             // 转完再和原图比一帧核对，不对才反过来重转（以前每张都先正着转一遍、发现倒了再转一遍，慢一倍）
             bool flip = EncoderFlips;
-            if (!await TranscodeAsync(src, mp4, flip, cancelled)) { if (!cancelled()) Touch(none); return null; }
+            Action<double> step = f => Prog[key] = 0.4 + 0.6 * f;
+            if (!await TranscodeAsync(src, mp4, flip, cancelled, step)) { if (!cancelled()) Touch(none); return null; }
             if (await IsFlippedAsync(src, mp4))
             {
                 flip = !flip;
                 EncoderFlips = flip;
                 Log.Info($"animated hero {key}: came out upside down, re-transcoding with flip={flip}");
-                if (!await TranscodeAsync(src, mp4, flip, cancelled)) { if (!cancelled()) Touch(none); return null; }
+                if (!await TranscodeAsync(src, mp4, flip, cancelled, step)) { if (!cancelled()) Touch(none); return null; }
             }
             Log.Info($"animated hero {key}: mp4 {new FileInfo(mp4).Length / 1024} KB in {sw.ElapsedMilliseconds} ms");
             if (src != own) try { File.Delete(src); } catch { }
@@ -514,7 +526,7 @@ public static class AnimatedCovers
         set { _encFlips = value; try { File.WriteAllText(Path.Combine(Dir, "encflip.txt"), value ? "1" : "0"); } catch { } }
     }
 
-    private static async Task<bool> TranscodeAsync(string src, string dst, bool flip, Func<bool>? cancelled = null)
+    private static async Task<bool> TranscodeAsync(string src, string dst, bool flip, Func<bool>? cancelled = null, Action<double>? step = null)
     {
         using var input = File.OpenRead(src).AsRandomAccessStream();
         var dec = await BitmapDecoder.CreateAsync(input);
@@ -556,6 +568,7 @@ public static class AnimatedCovers
                 e.Request.Sample = sample;
                 ts += sample.Duration;
                 index++;
+                step?.Invoke(index / (double)n);
             }
             catch (Exception ex) { Log.Warn($"animated hero frame {index}: {ex.Message}"); e.Request.Sample = null; }
             finally { deferral.Complete(); }
