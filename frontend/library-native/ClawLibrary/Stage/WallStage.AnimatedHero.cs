@@ -28,6 +28,7 @@ public sealed partial class WallStage
         public CanvasRenderTarget? Raw;
         public CompositionDrawingSurface? Surf;
         public int Pending, Frames, PostSeek;
+        public long StatT0, StatTicks; public int StatN;
         public Vector2 VSize;
         public bool Shown, Disposed;
         /// <summary>底图就是动图的首帧图：动图直接显示（不淡入），从同一帧开始播。</summary>
@@ -123,6 +124,25 @@ public sealed partial class WallStage
     }
 
     private void AhFrame(AhState st, CompositionSurfaceBrush brush)
+    {
+        if (st.Disposed) return;
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        try { AhFrameCore(st, brush); }
+        finally
+        {
+            long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
+            st.StatTicks += t1 - t0; st.StatN++;
+            if (st.StatT0 == 0) st.StatT0 = t1;
+            double span = (t1 - st.StatT0) / (double)System.Diagnostics.Stopwatch.Frequency;
+            if (span >= 5)
+            {
+                Log.Info($"animated hero fps {st.StatN / span:F1}, frame {st.StatTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / st.StatN:F1} ms");
+                st.StatT0 = t1; st.StatTicks = 0; st.StatN = 0;
+            }
+        }
+    }
+
+    private void AhFrameCore(AhState st, CompositionSurfaceBrush brush)
     {
         if (st.Disposed) return;
         try

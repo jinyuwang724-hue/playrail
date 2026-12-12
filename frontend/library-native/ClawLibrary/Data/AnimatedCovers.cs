@@ -48,9 +48,14 @@ public static class AnimatedCovers
     }
 
     /// <summary>封面管理保存：pick = 动图地址 / "off" / null（回到自动）。清掉旧的 mp4、首帧图和「没找到」记录，下次（或马上 HeroAsync）按新选择取。</summary>
+    // 12-12 jinyu「加载背景太慢」：每次换选择记一代；还在下载 / 转码旧选择的任务看到换代就立刻停下，改转新选的那张，不用排队等它转完
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> Gen = new();
+    private static int GenOf(string key) => Gen.TryGetValue(key, out var g) ? g : 0;
+
     public static void SetPick(string? platform, string id, string? pick)
     {
         string key = KeyOf(platform, id);
+        Gen.AddOrUpdate(key, 1, (_, g) => g + 1);
         try
         {
             Directory.CreateDirectory(Dir);
@@ -166,7 +171,7 @@ public static class AnimatedCovers
     /// 封面管理里动图的动态预览（12-12 jinyu「动态封面要直接加载出动态的预览」）：从小视频（SteamGridDB 的 webm 缩略图，或已经转好的 mp4）
     /// 按 PreviewFps 抽前 PreviewSec 秒的帧，宽 width，存成 jpg 序列（同一个来源只抽一次）。返回帧文件，取不到返回 null。
     /// </summary>
-    public const double PreviewFps = 10, PreviewSec = 4;
+    public const double PreviewFps = 20, PreviewSec = 3;
     public static async Task<List<string>?> PreviewFramesAsync(string src, int width = 480)
     {
         var name = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(Encoding.UTF8.GetBytes(src + "|" + width)))[..20];
@@ -263,9 +268,11 @@ public static class AnimatedCovers
     /// </summary>
     private static async Task<string?> FetchAsync(string? platform, string id, string? sgdbId, string key)
     {
-        for (int round = 0; round < 3; round++)
+        for (int round = 0; round < 4; round++)
         {
-            var mp4 = await FetchOnceAsync(platform, id, sgdbId, key);
+            int g0 = GenOf(key);
+            var mp4 = await FetchOnceAsync(platform, id, sgdbId, key, () => GenOf(key) != g0);
+            if (GenOf(key) != g0) { Log.Info($"animated hero {key}: choice changed, switching"); continue; }
             var pick = HeroPick(platform, id);
             if (pick == "off")
             {
@@ -283,19 +290,21 @@ public static class AnimatedCovers
         return null;
     }
 
-    private static async Task<string?> FetchOnceAsync(string? platform, string id, string? sgdbId, string key)
+    private static async Task<string?> FetchOnceAsync(string? platform, string id, string? sgdbId, string key, Func<bool> cancelled)
     {
         Directory.CreateDirectory(Dir);
         var none = Path.Combine(Dir, key + ".hero.none");
         var mp4 = Path.Combine(Dir, key + ".hero.mp4");
-        var pick = HeroPick(platform, id);
-        if (pick == "off") return null;
-        bool picked = pick != null && pick.StartsWith("http", StringComparison.OrdinalIgnoreCase);
-        var own = picked ? null : platform == "steam" ? UserHero(id) : null;
-        if (own == null && !picked && File.Exists(none) && DateTime.UtcNow - File.GetLastWriteTimeUtc(none) < TimeSpan.FromDays(7)) return null;
         await Gate.WaitAsync();   // 一次只转一个
         try
         {
+            if (cancelled()) return null;
+            // 选择在拿到转码位之后再读（排队期间可能又换了）
+            var pick = HeroPick(platform, id);
+            if (pick == "off") return null;
+            bool picked = pick != null && pick.StartsWith("http", StringComparison.OrdinalIgnoreCase);
+            var own = picked ? null : platform == "steam" ? UserHero(id) : null;
+            if (own == null && !picked && File.Exists(none) && DateTime.UtcNow - File.GetLastWriteTimeUtc(none) < TimeSpan.FromDays(7)) return null;
             if (HeroCached(platform, id) is { } done) return done;
             string? src = own, srcUrl = own;
             if (src == null)
@@ -310,19 +319,30 @@ public static class AnimatedCovers
                     if (!resp.IsSuccessStatusCode) return null;
                     await using var s = await resp.Content.ReadAsStreamAsync();
                     await using var d = File.Create(part);
-                    await s.CopyToAsync(d);
+                    var chunk = new byte[1 << 16];
+                    int got;
+                    while ((got = await s.ReadAsync(chunk)) > 0)
+                    {
+                        if (cancelled()) break;
+                        await d.WriteAsync(chunk.AsMemory(0, got));
+                    }
                 }
+                if (cancelled()) { try { File.Delete(part); } catch { } return null; }
                 File.Move(part, src, overwrite: true);
                 Log.Info($"animated hero {key}: {url} ({new FileInfo(src).Length / 1024} KB)");
                 srcUrl = url;
             }
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            if (!await TranscodeAsync(src, mp4, false)) { Touch(none); return null; }
-            // 12-12：系统编码器有时把 Bgra8 输入当成自下而上，出来的视频上下颠倒——和原图比一帧，倒了就把每帧翻过来重转
+            // 12-12：系统编码器把 Bgra8 输入当成自下而上，出来的视频上下颠倒。这台机器上每次都这样，所以记住上次的结论、直接按它翻着转，
+            // 转完再和原图比一帧核对，不对才反过来重转（以前每张都先正着转一遍、发现倒了再转一遍，慢一倍）
+            bool flip = EncoderFlips;
+            if (!await TranscodeAsync(src, mp4, flip, cancelled)) { if (!cancelled()) Touch(none); return null; }
             if (await IsFlippedAsync(src, mp4))
             {
-                Log.Info($"animated hero {key}: mp4 came out upside down, re-transcoding flipped");
-                if (!await TranscodeAsync(src, mp4, true)) { Touch(none); return null; }
+                flip = !flip;
+                EncoderFlips = flip;
+                Log.Info($"animated hero {key}: came out upside down, re-transcoding with flip={flip}");
+                if (!await TranscodeAsync(src, mp4, flip, cancelled)) { if (!cancelled()) Touch(none); return null; }
             }
             Log.Info($"animated hero {key}: mp4 {new FileInfo(mp4).Length / 1024} KB in {sw.ElapsedMilliseconds} ms");
             if (src != own) try { File.Delete(src); } catch { }
@@ -480,7 +500,21 @@ public static class AnimatedCovers
         catch (Exception ex) { Log.Warn($"animated hero orientation {mp4}: {ex.Message}"); return false; }
     }
 
-    private static async Task<bool> TranscodeAsync(string src, string dst, bool flip)
+    private static bool? _encFlips;
+    /// <summary>系统 mp4 编码器会不会把画面上下颠倒（试出来的，存在 anim\encflip.txt）。</summary>
+    private static bool EncoderFlips
+    {
+        get
+        {
+            if (_encFlips is { } v) return v;
+            try { var f = Path.Combine(Dir, "encflip.txt"); _encFlips = !File.Exists(f) || File.ReadAllText(f).Trim() != "0"; }
+            catch { _encFlips = true; }
+            return _encFlips.Value;
+        }
+        set { _encFlips = value; try { File.WriteAllText(Path.Combine(Dir, "encflip.txt"), value ? "1" : "0"); } catch { } }
+    }
+
+    private static async Task<bool> TranscodeAsync(string src, string dst, bool flip, Func<bool>? cancelled = null)
     {
         using var input = File.OpenRead(src).AsRandomAccessStream();
         var dec = await BitmapDecoder.CreateAsync(input);
@@ -490,6 +524,7 @@ public static class AnimatedCovers
         uint w = (uint)(dec.PixelWidth * k) & ~1u, h = (uint)(dec.PixelHeight * k) & ~1u;
         var tf = new BitmapTransform { ScaledWidth = w, ScaledHeight = h, InterpolationMode = BitmapInterpolationMode.Fant };
         int frameBytes = (int)(w * h * 4);
+        Log.Info($"animated hero transcode: {n} frames, {w}x{h}, first frame {FrameMs(await dec.GetFrameAsync(0))} ms");
 
         var props = VideoEncodingProperties.CreateUncompressed(MediaEncodingSubtypes.Bgra8, w, h);
         var mss = new MediaStreamSource(new VideoStreamDescriptor(props)) { BufferTime = TimeSpan.Zero };
@@ -500,7 +535,7 @@ public static class AnimatedCovers
             var deferral = e.Request.GetDeferral();
             try
             {
-                if (index >= n) { e.Request.Sample = null; return; }
+                if (index >= n || cancelled?.Invoke() == true) { e.Request.Sample = null; return; }
                 var frame = dec.GetFrameAsync((uint)index).AsTask().GetAwaiter().GetResult();
                 int ms = FrameMs(frame);
                 using var sb = frame.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, tf, ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage)
@@ -531,7 +566,7 @@ public static class AnimatedCovers
         profile.Video.Width = w;
         profile.Video.Height = h;
         profile.Video.Bitrate = 8_000_000;
-        profile.Video.FrameRate.Numerator = 30;
+        profile.Video.FrameRate.Numerator = 60;   // 12-12：源图常是 50 帧/秒，以前按 30 封顶
         profile.Video.FrameRate.Denominator = 1;
         var part = dst + ".part";
         bool ok;

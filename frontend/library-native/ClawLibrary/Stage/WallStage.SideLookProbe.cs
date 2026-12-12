@@ -97,6 +97,94 @@ public sealed partial class WallStage
     }
 
     /// <summary>12-12 封面管理 › 背景截图（--state=recart）：挑一款有动态背景的 Steam 游戏，亮 / 暗各拍一张，帧存 rec/art-{light|dark}。</summary>
+    /// <summary>
+    /// --state=recuse（12-12 jinyu「你实际去使用一下」）：在封面管理里像人一样用一遍——背景页等自动搜索、选一张动图、
+    /// 转码中途换另一张、等它转好；竖封面页换一张、关掉看首页卡面；最后恢复原来的竖封面和背景。每步拍一张 rec/use-*。
+    /// </summary>
+    internal async Task RecUseAsync()
+    {
+        await Task.Delay(3000);
+        string dir = Path.Combine(App.CacheDir, "rec");
+        Directory.CreateDirectory(dir);
+        async Task Shot(string name)
+        {
+            MarkInput();
+            var r = new FrameRecorder { Full = true };
+            if (r.Start(HostWindow)) { await Task.Delay(250); await r.StopAndSaveAsync(Path.Combine(dir, name), System.Diagnostics.Stopwatch.GetTimestamp()); }
+        }
+        try
+        {
+            if (_cs?.Page is not { } p) { Log.Info("recuse: no page"); return; }
+            var item = p.Items.FirstOrDefault(x => x.Platform == "steam" && x.Id == "1938090") ?? p.Items.FirstOrDefault(x => x.Platform == "steam");
+            if (item == null) { Log.Info("recuse: no steam game"); return; }
+            string id = item.Id;
+            string? grid = _steamUser == null ? null : new[] { ".png", ".jpg" }.Select(e => Path.Combine(_steamUser, "config", "grid", id + "p" + e)).FirstOrDefault(File.Exists);
+            string? backup = null;
+            if (grid != null) { backup = Path.Combine(dir, "use-backup-p" + Path.GetExtension(grid)); File.Copy(grid, backup, true); }
+            var oldPick = ClawLibrary.Data.AnimatedCovers.HeroPick(item.Platform, id);
+            Log.Info($"recuse start {id} {item.Title}: grid p {grid ?? "none"}, hero pick {oldPick ?? "auto"}");
+            // 选中这款（首页焦点挪过去），再开封面管理
+            int at = p.Items.IndexOf(item);
+            if (at >= 0 && p.Sel != at && p.Tab == 0) { p.Prev = p.Sel; p.Sel = at; p.Ai = at; p.InRecent = false; CsLayoutRow(p, animate: false); CsNoteSpot(); await Task.Delay(2500); }
+            RsOpen(item, p, RsEditPage(item, p)); await Task.Delay(1000);
+            var art = RaPage(item);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            RsPush(art); await Task.Delay(300);
+            art.Tab?.Invoke(2); RsPaintSoon();
+            await Shot("use-0-opening");
+            await Task.Delay(12000);
+            await Shot("use-1-hero");
+            // 选第 2 张动图，转码中途换成第 4 张
+            art.Move?.Invoke(Direction.Right); art.Move?.Invoke(Direction.Right); RsPaintSoon(); await Task.Delay(500);
+            art.Activate?.Invoke(); RsPaintSoon();
+            var pick1 = ClawLibrary.Data.AnimatedCovers.HeroPick(item.Platform, id);
+            await Task.Delay(1500);
+            await Shot("use-2-saving");
+            art.Move?.Invoke(Direction.Down); RsPaintSoon(); await Task.Delay(500);
+            art.Activate?.Invoke(); RsPaintSoon();
+            var pick2 = ClawLibrary.Data.AnimatedCovers.HeroPick(item.Platform, id);
+            sw.Restart();
+            Log.Info($"recuse hero pick {pick1} then switched to {pick2}");
+            while (sw.Elapsed.TotalSeconds < 180 && ClawLibrary.Data.AnimatedCovers.HeroCached(item.Platform, id) == null) { MarkInput(); await Task.Delay(500); }
+            Log.Info($"recuse hero ready {ClawLibrary.Data.AnimatedCovers.HeroSrc(item.Platform, id)} after {sw.ElapsedMilliseconds} ms (wanted {pick2})");
+            await Task.Delay(2000);
+            await Shot("use-3-hero-done");
+            // 竖封面：换第 2 张
+            string kitP = Path.Combine(ArtDirectory(id), "p.jpg");
+            var kitT0 = File.Exists(kitP) ? File.GetLastWriteTimeUtc(kitP) : DateTime.MinValue;
+            art.Tab?.Invoke(-2); RsPaintSoon(); await Task.Delay(2500);
+            await Shot("use-4-portrait");
+            art.Move?.Invoke(Direction.Right); RsPaintSoon(); await Task.Delay(500);
+            art.Activate?.Invoke(); RsPaintSoon();
+            sw.Restart();
+            await Task.Delay(800);
+            await Shot("use-5-p-saving");
+            while (sw.Elapsed.TotalSeconds < 60 && Path.Combine(ArtDirectory(id), "p.jpg") == kitP) { MarkInput(); await Task.Delay(300); }
+            kitP = Path.Combine(ArtDirectory(id), "p.jpg");
+            Log.Info($"recuse portrait kit rebuilt after {sw.ElapsedMilliseconds} ms (changed={File.Exists(kitP) && File.GetLastWriteTimeUtc(kitP) != kitT0})");
+            await Task.Delay(1500);
+            await Shot("use-6-p-saved");
+            RsCloseAll(); await Task.Delay(2500);
+            await Shot("use-7-home");
+            // 恢复
+            ClawLibrary.Data.AnimatedCovers.SetPick(item.Platform, id, oldPick);
+            RwLoadWallpaper(p, entry: false);
+            _agent ??= new ClawLibrary.Data.AgentClient();
+            await _agent.CallLong("game_art_save", 180, new System.Text.Json.Nodes.JsonObject { ["id"] = id, ["platform"] = "steam", ["title"] = item.Title },
+                new System.Text.Json.Nodes.JsonObject { ["p"] = backup != null ? "file:" + backup : "" });
+            var done = new TaskCompletionSource();
+            RaRebuildKit(item, () => done.TrySetResult());
+            await done.Task;
+            await ClawLibrary.Data.AnimatedCovers.HeroAsync(item.Platform, id, null);
+            RwLoadWallpaper(p, entry: false);
+            await Task.Delay(3000);
+            await Shot("use-8-restored");
+        }
+        catch (Exception ex) { Log.Error("recuse", ex); }
+        RsCloseAll(instant: true);
+        Log.Info("recuse done");
+    }
+
     internal async Task RecArtAsync()
     {
         await Task.Delay(3000);
