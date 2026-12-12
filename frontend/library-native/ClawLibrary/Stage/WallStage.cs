@@ -237,6 +237,7 @@ public sealed partial class WallStage : IDisposable
         if (Program.Args.Contains("--bench")) _ = Bench.RunAsync(this);
         if (Program.Args.Contains("--hud")) ToggleHud();
         if (Program.Args.FirstOrDefault(a => a.StartsWith("--state=")) is { } state) _ = Bench.StateAsync(this, state[8..]);
+        if (Program.Args.Contains("--resume=updates")) _ = ResumeUpdatesAsync();
     }
 
     private void Measure()

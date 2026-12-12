@@ -68,6 +68,7 @@ public sealed partial class WallStage
         _sy.StartAnimation("Opacity", ToScalar(1, 240, EaseOutCss, 80));
         _syTimer ??= MakeSyTimer();
         _syTimer.Start();
+        GpuLost.ResumeArg = "--resume=updates";
         _ = SyRefresh();
         Log.Info("system page open");
     }
@@ -78,6 +79,7 @@ public sealed partial class WallStage
         if (!instant) { Cue(Sfx.ModalHide); LsPageClosed(); }
         _syOpen = false;
         _syUpdatesOpen = false;
+        GpuLost.ResumeArg = "";
         SettingsResetPointer();
         _syTimer?.Stop();
         int v = ++_syVersion;
@@ -407,6 +409,22 @@ public sealed partial class WallStage
     /// <summary>更新状态卡上选中的按钮：-1 = 默认（有「全部更新」时选它）。</summary>
     private int _syHeadSel = -1;
 
+    /// <summary>刚按下、后台还没回话的更新项（id → 按下时间）：先显示「准备中…」，别让人以为没按上（12-13 实测按下后约 3 秒才开始）。</summary>
+    private readonly Dictionary<string, long> _syStarting = new();
+
+    /// <summary>显卡驱动换驱动时游戏库会被迫重开（GpuLost），重开后直接回到系统页「更新」，看得到结果。</summary>
+    private async Task ResumeUpdatesAsync()
+    {
+        await Task.Delay(1500);
+        Log.Info("resume to system › updates after GPU loss");
+        _ccLight = true; CpReset(); OpenControlCenter(quiet: true); LtApplyBg(); _lsFrom = "sys";
+        OpenSystem();
+        // 等第一次读到系统状态再定焦点：读到之前「电池」那几行还没有，行号会错位
+        for (int i = 0; i < 20 && _syView == null; i++) { await SyRefresh(); if (_syView == null) await Task.Delay(500); }
+        int at = _syRows.FindIndex(r => r.Buttons != null);
+        if (at >= 0) { _cpZone = 1; _syFocus = at; _syScrollY = float.NaN; PaintSy(); }
+    }
+
     /// <summary>
     /// 12-13 jinyu：「检查更新」「全部更新」不能和更新项一个分量。
     /// 顶上一张状态卡：大字「N 个可更新 / 已是最新」，下面一行检查时间或正在更新哪一项，右边两个胶囊按钮
@@ -432,11 +450,15 @@ public sealed partial class WallStage
         var wuBatch = wuBusy ? Array.Empty<JsonObject>() : wuItems;
         int total = pending.Length + wuItems.Length;
         bool failed = state == "error" && Str(w?["state"]) == "error";
+        foreach (var k in _syStarting.Where(p => p.Key == active || queued.Contains(p.Key) || NowMs - p.Value > 20000
+                     || items.Any(i => Str(i["id"]) == p.Key && Str(i["result"]) is string res && res != "")).Select(p => p.Key).ToList())
+            _syStarting.Remove(k);
 
         // ---- 状态卡 ----
         string headline = v == null ? "更新" : checking && total == 0 ? "正在检查…" : failed ? "没查成" : total > 0 ? $"{total} 个可更新" : "已是最新";
         string activeTitle = items.FirstOrDefault(i => Str(i["id"]) == active) is { } ai ? Str(ai["title"]) ?? "" : "";
         string sub = activeTitle.Length > 0 ? $"正在更新 {activeTitle}" + (queued.Count > 0 ? $"，还有 {queued.Count} 项排队" : "")
+            : _syStarting.Count > 0 ? "正在准备…"
             : wuBusy ? "正在安装 Windows 更新"
             : checking ? "正在检查…"
             : jobState == "done" && Bool(job?["reboot"]) ? "Windows 更新已安装，重启后生效"
@@ -461,6 +483,8 @@ public sealed partial class WallStage
             {
                 if (!SyConfirm("all")) { Cue(Sfx.Nav); return; }
                 Cue(Sfx.Positive);
+                foreach (var i in batch) _syStarting[Str(i["id"]) ?? ""] = NowMs;
+                BuildSyRows(); PaintSy();
                 if (batch.Length > 0)
                     _ = SyRun("install_updates", _ => $"开始更新 {all} 项", new JsonArray(batch.Select(i => (JsonNode?)JsonValue.Create(Str(i["id"]))).ToArray()));
                 if (wuBatch.Length > 0)
@@ -518,18 +542,20 @@ public sealed partial class WallStage
             if (js == "downloading" && total > 0) progress = bytes / (double)total;
             value = js switch
             {
-                "downloading" => total > 0 ? $"下载中 {bytes * 100 / total} %" : $"下载中 {bytes >> 20} MB",
+                // 12-13：不写百分比，进度看行底的细条——文字每变一次整张列表要重画（约 35 ms），下载时每秒卡一下
+                "downloading" => "下载中",
                 "verifying" => "校验中…",
                 "installing" => "安装中…",
                 _ => "收尾中…",
             };
         }
         else if (queued.Contains(id)) value = "排队中";
+        else if (_syStarting.ContainsKey(id)) value = "准备中…";
         else if (result == "done") value = "已更新";
         else if (result == "restart") value = "重启后生效";
         else if (result.StartsWith("failed")) value = "失败：" + result[(result.IndexOf(':') + 1)..].Trim();
         else if (_syArmed == key) value = "再按一次确认";
-        bool busy = id == active || queued.Contains(id);
+        bool busy = id == active || queued.Contains(id) || _syStarting.ContainsKey(id);
         return new PerfRow
         {
             Title = Str(item["title"]) ?? id, Note = note, Value = value, Progress = progress,
@@ -537,6 +563,8 @@ public sealed partial class WallStage
             {
                 if (busy || result is "done" or "restart") return;
                 if (Bool(item["confirm"]) && !SyConfirm(key)) return;
+                _syStarting[id] = NowMs;
+                BuildSyRows(); PaintSy();
                 _ = SyRun("install_updates", _ => $"开始更新{Str(item["title"])}", new JsonArray(JsonValue.Create(id)));
             },
         };

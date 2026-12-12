@@ -60,6 +60,7 @@ public sealed partial class App : Application, Microsoft.UI.Xaml.Markup.IXamlMet
             {
                 Log.Error($"xaml unhandled 0x{e.Exception?.HResult:X8} {e.Message}", e.Exception);
                 if (e.Exception?.HResult == unchecked((int)0x88990013)) e.Handled = true;
+                if (GpuLost.Is(e.Exception)) e.Handled = true;   // 12-13：GPU 设备没了（换显卡驱动）：别崩，等 GpuLost 重开
             };
             if (StartupNote != null) Log.Info(StartupNote);
             Log.Info($"start pid={Environment.ProcessId} packaged={Packaged} args=[{string.Join(' ', Program.Args)}] since-process-start={SinceProcessStartMs():F0}ms");

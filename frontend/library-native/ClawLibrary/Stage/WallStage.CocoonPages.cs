@@ -58,6 +58,12 @@ public sealed partial class WallStage
         public List<(int I, float Y, float H, string? Sub)> Lay = new();
         public List<(string Name, string? Sub, int First)> Cats = new();
         public float Slot;
+        /// <summary>更新项的下载进度条（单独一层，见 CpPaintProgress）。</summary>
+        public ShapeVisual? Prog;
+        public CompositionRoundedRectangleGeometry? ProgTrack, ProgFill;
+        public CompositionSpriteShape? ProgTrackShape, ProgFillShape;
+        public string ProgTheme = "";
+        public int ProgRow = -1;
     }
 
     private readonly Dictionary<ContainerVisual, CpView> _cpViews = new();
@@ -286,6 +292,7 @@ public sealed partial class WallStage
             CpPaintList(v, rows, groups);
         }
         else v.Lay = CpLayout(rows, vis, out _);
+        CpPaintProgress(v, rows);
         CpScrollAndFocus(v, rows, cats, cat);
         return true;
     }
@@ -299,7 +306,7 @@ public sealed partial class WallStage
         {
             var r = rows[i];
             sb.Append(r.Section ? '#' : '-').Append(r.Title).Append('\u0001').Append(r.Value).Append('\u0001').Append(r.Choice).Append('\u0001').Append(r.Number)
-              .Append(r.Disabled ? 'd' : ' ').Append(r.Changed ? 'c' : ' ').Append(r.Indent).Append(r.Note).Append(r.Progress.ToString("0.000"));
+              .Append(r.Disabled ? 'd' : ' ').Append(r.Changed ? 'c' : ' ').Append(r.Indent).Append(r.Note).Append(r.Progress >= 0 ? 'p' : ' ');
             // 状态卡：选中按钮的描边跟焦点走，焦点进出这张卡也要重画
             if (r.Buttons != null) sb.Append(string.Join(",", r.Buttons)).Append(i == SettingsFocus && CpZone == 1 && !_cpTouchMode ? 'F' : 'n');
             sb.Append('\u0002');
@@ -492,6 +499,58 @@ public sealed partial class WallStage
         }
     }
 
+    /// <summary>
+    /// 更新项下载的细进度条（12-13 实测：画进列表的话进度每变一次整张列表重画约 60 ms，下载时半秒卡一下）：
+    /// 单独一层形状叠在列表上，跟列表一起滚；宽度用 600 ms 线性动画追真实进度，看着是连续往前走的。
+    /// </summary>
+    private void CpPaintProgress(CpView v, List<PerfRow> rows)
+    {
+        int at = v.Lay.FindIndex(l => l.I < rows.Count && rows[l.I].Progress >= 0);
+        if (at < 0) { if (v.Prog != null) v.Prog.IsVisible = false; v.ProgRow = -1; return; }
+        var (i, y, _, sub) = v.Lay[at];
+        var r = rows[i];
+        const float pad = 16, bh = 6;
+        float tx = 44 + r.Indent * 1.5f, pw = CpListW - 34 - tx, py = y + CpBaseH(r, sub) - 16;
+        var c = G.C;
+        if (v.Prog == null)
+        {
+            v.Prog = c.CreateShapeVisual();
+            v.ProgTrack = c.CreateRoundedRectangleGeometry();
+            v.ProgFill = c.CreateRoundedRectangleGeometry();
+            v.ProgTrack.CornerRadius = v.ProgFill.CornerRadius = new Vector2(bh / 2);
+            v.ProgTrackShape = c.CreateSpriteShape(v.ProgTrack);
+            v.ProgFillShape = c.CreateSpriteShape(v.ProgFill);
+            v.Prog.Shapes.Add(v.ProgTrackShape);
+            v.Prog.Shapes.Add(v.ProgFillShape);
+            v.List.Children.InsertAtTop(v.Prog);
+        }
+        if (v.ProgTheme != CocoonThemeStamp)
+        {
+            v.ProgTheme = CocoonThemeStamp;
+            v.ProgTrackShape!.FillBrush = c.CreateColorBrush(GfFill);
+            var g = c.CreateLinearGradientBrush();
+            g.ColorStops.Add(c.CreateColorGradientStop(0, RwC1));
+            g.ColorStops.Add(c.CreateColorGradientStop(1, CpAccentDeep));
+            v.ProgFillShape!.FillBrush = g;
+        }
+        v.Prog.Size = new Vector2(CpListW + pad * 2, v.ListH + pad * 2 + 40);
+        v.Prog.IsVisible = true;
+        var off = new Vector2(pad + tx, pad + py);
+        v.ProgTrack!.Offset = off;
+        v.ProgTrack.Size = new Vector2(pw, bh);
+        v.ProgFill!.Offset = off;
+        var to = new Vector2(Math.Max(bh, pw * (float)Math.Clamp(r.Progress, 0, 1)), bh);
+        if (v.ProgRow != i || Reduced) { v.ProgFill.StopAnimation("Size"); v.ProgFill.Size = to; }
+        else
+        {
+            var a = c.CreateVector2KeyFrameAnimation();
+            a.InsertKeyFrame(1, to, c.CreateLinearEasingFunction());
+            a.Duration = TimeSpan.FromMilliseconds(600);
+            v.ProgFill.StartAnimation("Size", a);
+        }
+        v.ProgRow = i;
+    }
+
     private static float CpBaseH(PerfRow r, string? sub) =>
         r.Buttons != null ? CpHeadH : CpIsSwatchGrid(r) ? CpSwatchRowH : CpIsColorPickerEntry(r) ? CpRowH : CpIsSlider(r) ? CpRowSliderH : sub != null ? CpRowSubH : CpRowH;
 
@@ -535,18 +594,7 @@ public sealed partial class WallStage
         h = CpBaseH(r, sub);   // 展开的下拉：行变高了，但标题和胶囊还在原来的高度里
         float cy = y + h / 2, R = CpListW - 34, tx = 44 + r.Indent * 1.5f;
         using var layer = r.Disabled ? ds.CreateLayer(0.4f) : null;
-        if (r.Progress >= 0)
-        {
-            // 行底一条细进度条（下载中的更新项）
-            float px = tx, pw = R - tx, py = y + h - 16;
-            CpTrackBg(ds, px, py, pw, 6);
-            float fw = pw * (float)Math.Clamp(r.Progress, 0, 1);
-            if (fw > 1)
-            {
-                using var pb = new CanvasLinearGradientBrush(ds.Device, RwC1, CpAccentDeep) { StartPoint = new Vector2(px, 0), EndPoint = new Vector2(px + pw, 0) };
-                ds.FillRoundedRectangle(px, py, fw, 6, 3, 3, pb);
-            }
-        }
+
         if (r.Changed) ds.FillCircle(24, cy, 6, CpAccentInk);
         float right = CpIsSlider(r) ? R : CpIsPick(r) ? R - 420 : CpIsToggle(r) ? R - 150 : R - 380;
         if (CpIsSlider(r))
@@ -719,7 +767,12 @@ public sealed partial class WallStage
             return $"{cat}|{pkg:0}|{Num(v?["fan"]?["rpm1"]):0}|{Num(v?["live"]?["cpuTemp"]):0}|{_cpuFreq?.Mhz:0}|{_perfPowerSeq}|{last:0.0}|{_perfCurveEdit}|{_perfPoint}|{(_perfS == null ? "" : PerfPresetText())}|{string.Join(",", PerfCurve(Str(_perfS?["fan"]?["mode"]) ?? "balanced"))}";
         }
         if (_dsOpen) return _dsView?.ToJsonString() ?? "";
-        if (_syOpen) { var b = SystemInfo.Battery(); return $"{b.Percent}|{b.OnAc}|{_syView?["battery"]?.ToJsonString()}"; }
+        if (_syOpen)
+        {
+            // 只放左边读数卡真画出来的东西（以前整段电池 JSON 带着每次都变的 sampleId / 功率，半秒重画一次左列，约 20 ms）
+            var b = SystemInfo.Battery(); var j = _syView?["battery"];
+            return $"{b.Percent}|{b.OnAc}|{b.HasBattery}|{j?[b.OnAc ? "chargeMinutes" : "minutes"]}|{j?["design"]}|{j?["full"]}|{j?["cycles"]}";
+        }
         return "";
     }
 

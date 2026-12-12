@@ -34,6 +34,8 @@ INTEL_HOST = "downloadmirror.intel.com"
 INTEL_INSTALLER = Path(__file__).with_name("bin") / "ClawSignedInstall.exe"
 # Silent switches of Intel's installers, by file name.
 INTEL_SWITCHES = (("gfx_win_", "-s"), ("WiFi-", "-q"), ("BT-", "-q"), ("npu_win_", "-s"))
+# 12-13 实测：换显卡驱动时屏幕黑几秒，游戏库的画面设备丢了会自己重开
+GRAPHICS_NOTE = "更新时会黑屏几秒"
 CHINESE = {"Graphics": "显卡驱动", "Network": "网络驱动", "Wireless": "无线网卡驱动", "Bluetooth": "蓝牙驱动", "Chipset": "芯片组驱动"}
 
 # Representative hardware IDs on MSI Claw 8 EX (MS-1T91).
@@ -150,7 +152,8 @@ def msi_updates(rows_by_kind, drivers, bios, pad_firmware):
                 d = _device(drivers, hwid)
                 if d and newer(latest, d["version"]):
                     found.append({**item, "hwid": hwid.upper(), "title": title.replace("Driver", "驱动").replace("driver", "驱动"),
-                                  "current": d["version"], "kind": "driver"})
+                                  "current": d["version"], "kind": "driver",
+                                  **({"note": GRAPHICS_NOTE} if title == "Intel Graphics Driver" else {})})
     return found
 
 
@@ -208,6 +211,7 @@ def intel_updates(catalog, drivers):
                         "current": d["version"], "latest": version, "date": (sw.get("DisplayReleaseDate") or "")[:10],
                         "url": f["Url"], "size": f.get("Size"), "sha1": f["Hash"],
                         "kind": "exe", "args": " ".join(x for x in (switch, options) if x), "silent": True,
+                        **({"note": GRAPHICS_NOTE} if name.startswith("gfx_win_") else {}),
                     }
     return list(best.values())
 
@@ -380,6 +384,9 @@ class Updates:
                     raise RuntimeError(f"{item['title']}要插着电、电量 30 % 以上才能更新")
         self.dry_run = dry_run is True
         queued = [i for i in dict.fromkeys(ids) if i not in self.queue and i != self.active]
+        # 12-13: the Wi-Fi driver drops the network while it installs; anything after it would fail to download
+        wifi = MSI_DRIVERS["Intel Wireless LAN Driver"].upper()
+        queued.sort(key=lambda i: known[i].get("hwid") == wifi)
         self.queue.extend(queued)
         self.results.update({i: None for i in queued})
         if self.active is None:

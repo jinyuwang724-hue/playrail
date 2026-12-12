@@ -133,6 +133,115 @@ public sealed partial class WallStage
         Log.Info("recsys done");
     }
 
+    /// <summary>
+    /// --state=recgfx（12-13 jinyu 让我实际走一遍显卡驱动更新）：系统页里像用户那样选中「Intel Graphics 驱动」按 A，
+    /// 之后每秒记一次这一行和状态卡的文字、UI 线程有没有卡（两次记录的间隔），下载每 20 s、安装每 4 s 截一张，到装完或 40 分钟。
+    /// </summary>
+    internal async Task RecGfxAsync()
+    {
+        await Task.Delay(3000);
+        string dir = Path.Combine(App.CacheDir, "rec");
+        Directory.CreateDirectory(dir);
+        int shot = 0;
+        async Task Shot(string name)
+        {
+            MarkInput();
+            var r = new FrameRecorder { Full = true };
+            if (r.Start(HostWindow)) { await Task.Delay(250); await r.StopAndSaveAsync(Path.Combine(dir, name), System.Diagnostics.Stopwatch.GetTimestamp()); }
+        }
+        _ccLight = true; CpReset(); OpenControlCenter(quiet: true); LtApplyBg(); _lsFrom = "sys";
+        OpenSystem();
+        await Task.Delay(1500);
+        for (int i = 0; i < 60; i++)
+        {
+            await SyRefresh();
+            string st = (_syView?["vendorUpdates"] as System.Text.Json.Nodes.JsonObject)?["state"]?.ToString() ?? "";
+            if (st is "done" or "partial" or "error") break;
+            await Task.Delay(2000);
+        }
+        int at = _syRows.FindIndex(r => r.Title == "Intel Graphics 驱动");
+        if (at < 0) { Log.Info("recgfx: no graphics row"); return; }
+        _cpZone = 1; _syFocus = at; _syScrollY = float.NaN; PaintSy();
+        await Task.Delay(1000);
+        await Shot($"gfx-{shot++:00}-before");
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        Log.Info("recgfx press");
+        CpActivate();
+        long last = sw.ElapsedMilliseconds, nextShot = 0;
+        string lastLine = "";
+        while (sw.Elapsed.TotalMinutes < 40)
+        {
+            await Task.Delay(1000);
+            long now = sw.ElapsedMilliseconds, gap = now - last - 1000;
+            last = now;
+            var row = _syRows.FirstOrDefault(r => r.Title == "Intel Graphics 驱动");
+            var head = _syRows.FirstOrDefault(r => r.Buttons != null);
+            string line = $"{row?.Value} | {head?.Title} / {head?.Value}";
+            if (line != lastLine || gap > 200) Log.Info($"recgfx {now / 1000.0:0.0}s{(gap > 200 ? $" STALL {gap} ms" : "")}: {line}");
+            lastLine = line;
+            bool installing = row?.Value.StartsWith("安装") == true || row?.Value.StartsWith("校验") == true;
+            if (now >= nextShot) { await Shot($"gfx-{shot++:00}-{now / 1000}s"); nextShot = now + (installing ? 4000 : 20000); }
+            if (row == null || row.Value is "已更新" or "重启后生效" || row.Value.StartsWith("失败")) { await Task.Delay(3000); await Shot($"gfx-{shot++:00}-end"); break; }
+        }
+        Log.Info($"recgfx done after {sw.Elapsed.TotalSeconds:0} s");
+    }
+
+    /// <summary>
+    /// --state=recupd：改进后的复测（12-13）。NPU 驱动用「只下载 + 校验、不安装」跑一遍：按下 0.3 s 截图（应是「准备中…」）、
+    /// 下载中截两张（细进度条）；记 cp paint 耗时。然后假装 GPU 设备没了（记一条 0x887A0005），看游戏库会不会自己重开回到「更新」。
+    /// </summary>
+    internal async Task RecUpdAsync()
+    {
+        await Task.Delay(3000);
+        string dir = Path.Combine(App.CacheDir, "rec");
+        Directory.CreateDirectory(dir);
+        async Task Shot(string name)
+        {
+            MarkInput();
+            var r = new FrameRecorder { Full = true };
+            if (r.Start(HostWindow)) { await Task.Delay(250); await r.StopAndSaveAsync(Path.Combine(dir, name), System.Diagnostics.Stopwatch.GetTimestamp()); }
+        }
+        _ccLight = true; CpReset(); OpenControlCenter(quiet: true); LtApplyBg(); _lsFrom = "sys";
+        OpenSystem();
+        await Task.Delay(1500);
+        for (int i = 0; i < 60; i++)
+        {
+            await SyRefresh();
+            string st = (_syView?["vendorUpdates"] as System.Text.Json.Nodes.JsonObject)?["state"]?.ToString() ?? "";
+            if (st is "done" or "partial" or "error") break;
+            await Task.Delay(2000);
+        }
+        var items = (_syView?["vendorUpdates"]?["items"] as System.Text.Json.Nodes.JsonArray)?.OfType<System.Text.Json.Nodes.JsonObject>().ToList() ?? new();
+        var npu = items.FirstOrDefault(i => i["title"]?.ToString() == "Intel NPU 驱动");
+        if (npu == null) { Log.Info("recupd: no NPU row"); return; }
+        string id = npu["id"]!.ToString();
+        int at = _syRows.FindIndex(r => r.Title == "Intel NPU 驱动");
+        _cpZone = 1; _syFocus = at; _syScrollY = float.NaN; PaintSy();
+        await Task.Delay(800);
+        Log.Info("recupd press (dry run)");
+        _syStarting[id] = NowMs; BuildSyRows(); PaintSy();
+        _ = SyRun("install_updates", _ => "开始更新Intel NPU 驱动", new System.Text.Json.Nodes.JsonArray(System.Text.Json.Nodes.JsonValue.Create(id)), System.Text.Json.Nodes.JsonValue.Create(true));
+        await Task.Delay(300);
+        await Shot("upd-0-pressed");
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        int shots = 0;
+        string last = "";
+        while (sw.Elapsed.TotalSeconds < 120)
+        {
+            await Task.Delay(500);
+            var row = _syRows.FirstOrDefault(r => r.Title == "Intel NPU 驱动");
+            string line = $"{row?.Value} p={row?.Progress:0.00}";
+            if (line != last) Log.Info($"recupd {sw.Elapsed.TotalSeconds:0.0}s: {line}");
+            last = line;
+            if (row?.Progress is > 0.3 && shots == 0) { shots++; await Shot("upd-1-download"); }
+            if (row?.Progress is > 0.7 && shots == 1) { shots++; await Shot("upd-2-download"); }
+            if (row != null && row.Progress < 0 && sw.Elapsed.TotalSeconds > 5 && !(row.Value.StartsWith("准备") || row.Value.StartsWith("下载") || row.Value.StartsWith("校验"))) break;
+        }
+        await Shot("upd-3-after");
+        Log.Info("recupd: simulating GPU device loss");
+        Log.Error("probe gpu loss", new System.Runtime.InteropServices.COMException("probe", unchecked((int)0x887A0005)));
+    }
+
     internal async Task RecUseAsync()
     {
         await Task.Delay(3000);
