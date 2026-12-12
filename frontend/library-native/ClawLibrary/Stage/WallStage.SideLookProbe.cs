@@ -126,9 +126,10 @@ public sealed partial class WallStage
         }
         int at = _syRows.FindIndex(r => r.Section && r.Title == "更新");
         Log.Info("recsys rows: " + string.Join(" | ", _syRows.Skip(Math.Max(0, at)).Select(r => (r.Section ? "#" : "") + r.Title + (string.IsNullOrEmpty(r.Value) ? "" : " = " + r.Value))));
-        if (at >= 0) { _syFocus = at + 1; _syScrollY = float.NaN; PaintSy(); }
+        if (at >= 0) { _cpZone = 1; _syFocus = at + 1; _syScrollY = float.NaN; PaintSy(); }
         await Task.Delay(1200);
         await Shot("sys-updates");
+        if (at >= 0 && at + 4 < _syRows.Count) { _syFocus = at + 4; PaintSy(); await Task.Delay(1000); await Shot("sys-updates-2"); }
         Log.Info("recsys done");
     }
 

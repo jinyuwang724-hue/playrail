@@ -185,7 +185,7 @@ public sealed partial class WallStage
     }
 
     /// <summary>开关行后面跟的状态说明（「抑制自动唤醒」之类）放到标题下面一行。</summary>
-    private static string? CpSub(PerfRow r) => CpIsToggle(r) && r.Value.Length > 0 ? r.Value : null;
+    private static string? CpSub(PerfRow r) => r.Note is { Length: > 0 } n ? n : CpIsToggle(r) && r.Value.Length > 0 ? r.Value : null;
 
     // ---------------- 画 ----------------
 
@@ -299,7 +299,10 @@ public sealed partial class WallStage
         {
             var r = rows[i];
             sb.Append(r.Section ? '#' : '-').Append(r.Title).Append('\u0001').Append(r.Value).Append('\u0001').Append(r.Choice).Append('\u0001').Append(r.Number)
-              .Append(r.Disabled ? 'd' : ' ').Append(r.Changed ? 'c' : ' ').Append(r.Indent).Append('\u0002');
+              .Append(r.Disabled ? 'd' : ' ').Append(r.Changed ? 'c' : ' ').Append(r.Indent).Append(r.Note).Append(r.Progress.ToString("0.000"));
+            // 状态卡：选中按钮的描边跟焦点走，焦点进出这张卡也要重画
+            if (r.Buttons != null) sb.Append(string.Join(",", r.Buttons)).Append(i == SettingsFocus && CpZone == 1 && !_cpTouchMode ? 'F' : 'n');
+            sb.Append('\u0002');
         }
         return sb.ToString();
     }
@@ -393,6 +396,7 @@ public sealed partial class WallStage
             else { var g = groups[^1]; g.Seps.Add(y - CpSep); groups[^1] = (g.Y0, y + h, g.Seps); }
             lay.Add((i, y, h, sub));
             y += h + CpSep;
+            if (r.Buttons != null) { y += CpGap - CpSep; open = false; }   // 状态卡自己一张卡片
         }
         return lay;
     }
@@ -451,8 +455,45 @@ public sealed partial class WallStage
         v.SelOn = sel;
     }
 
+    private const float CpHeadH = 214, CpBtnW = 250, CpBtnH = 84, CpBtnGap = 20;
+
+    /// <summary>状态卡第 k 个按钮的左边（列表内坐标），一排右对齐。</summary>
+    private static float CpBtnX(PerfRow r, int k) => CpListW - 34 - (r.Buttons!.Length - k) * CpBtnW - (r.Buttons.Length - 1 - k) * CpBtnGap;
+
+    /// <summary>
+    /// 状态卡（12-13 jinyu：「检查更新」「全部更新」不能和更新项一个分量）：左边大字结论 + 下面一行说明，
+    /// 右边一排胶囊按钮（灰色次按钮、主题色渐变主按钮）。焦点在这张卡上时，选中的按钮外面一圈描边。
+    /// </summary>
+    private void CpPaintButtonsRow(CanvasDrawingSession ds, PerfRow r, int index, float y, float h)
+    {
+        var bs = r.Buttons!;
+        float left = CpBtnX(r, 0) - 30, cy = y + h / 2;
+        using (var tf = new CanvasTextFormat { FontFamily = RmFont(r.Title), FontSize = 56, FontWeight = RsWt(r.Title, 700), WordWrapping = CanvasWordWrapping.NoWrap, TrimmingGranularity = CanvasTextTrimmingGranularity.Character, TrimmingSign = CanvasTrimmingSign.Ellipsis })
+            ds.DrawText(r.Title, new Windows.Foundation.Rect(44, y + 40, left - 44, 76), RmInk, tf);
+        if (r.Value.Length > 0)
+            using (var sf = new CanvasTextFormat { FontFamily = RmFont(r.Value), FontSize = 28, FontWeight = RsWt(r.Value, 500), WordWrapping = CanvasWordWrapping.NoWrap, TrimmingGranularity = CanvasTextTrimmingGranularity.Character, TrimmingSign = CanvasTrimmingSign.Ellipsis })
+                ds.DrawText(r.Value, new Windows.Foundation.Rect(44, y + 128, left - 44, 44), RsSub, sf);
+        bool focused = index == SettingsFocus && CpZone == 1 && !_cpTouchMode;
+        for (int k = 0; k < bs.Length; k++)
+        {
+            float bx = CpBtnX(r, k), by = cy - CpBtnH / 2;
+            bool primary = k == bs.Length - 1 && bs.Length > 1;
+            if (primary)
+            {
+                RsSoftShadow(ds, bx, by + 4, CpBtnW, CpBtnH, CpBtnH / 2, 8, 0.28f);
+                using var br = new CanvasLinearGradientBrush(ds.Device, RwC1, RwC2) { StartPoint = new Vector2(bx, by), EndPoint = new Vector2(bx + CpBtnW, by + CpBtnH) };
+                ds.FillRoundedRectangle(bx, by, CpBtnW, CpBtnH, CpBtnH / 2, CpBtnH / 2, br);
+            }
+            else ds.FillRoundedRectangle(bx, by, CpBtnW, CpBtnH, CpBtnH / 2, CpBtnH / 2, Ck(Color.FromArgb(255, 0xE6, 0xE7, 0xEC)));
+            if (focused && k == r.Choice)
+                ds.DrawRoundedRectangle(bx - 7, by - 7, CpBtnW + 14, CpBtnH + 14, CpBtnH / 2 + 7, CpBtnH / 2 + 7, RmInk, 4);
+            using var bf = new CanvasTextFormat { FontFamily = RmFont(bs[k]), FontSize = 32, FontWeight = RsWt(bs[k], 600), HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap };
+            ds.DrawText(bs[k], new Windows.Foundation.Rect(bx, by, CpBtnW, CpBtnH), primary ? Colors.White : RmInk, bf);
+        }
+    }
+
     private static float CpBaseH(PerfRow r, string? sub) =>
-        CpIsSwatchGrid(r) ? CpSwatchRowH : CpIsColorPickerEntry(r) ? CpRowH : CpIsSlider(r) ? CpRowSliderH : sub != null ? CpRowSubH : CpRowH;
+        r.Buttons != null ? CpHeadH : CpIsSwatchGrid(r) ? CpSwatchRowH : CpIsColorPickerEntry(r) ? CpRowH : CpIsSlider(r) ? CpRowSliderH : sub != null ? CpRowSubH : CpRowH;
 
     private const float CpOptH = 88, CpPickW = 400;
 
@@ -490,9 +531,22 @@ public sealed partial class WallStage
     {
         if (CpIsSwatchGrid(r)) { CpPaintSwatchGalleryRow(ds, r, y); return; }
         if (CpIsColorPickerEntry(r)) { CpPaintColorPickerEntryRow(ds, r, y, CpBaseH(r, sub)); return; }
+        if (r.Buttons != null) { CpPaintButtonsRow(ds, r, index, y, CpBaseH(r, sub)); return; }
         h = CpBaseH(r, sub);   // 展开的下拉：行变高了，但标题和胶囊还在原来的高度里
         float cy = y + h / 2, R = CpListW - 34, tx = 44 + r.Indent * 1.5f;
         using var layer = r.Disabled ? ds.CreateLayer(0.4f) : null;
+        if (r.Progress >= 0)
+        {
+            // 行底一条细进度条（下载中的更新项）
+            float px = tx, pw = R - tx, py = y + h - 16;
+            CpTrackBg(ds, px, py, pw, 6);
+            float fw = pw * (float)Math.Clamp(r.Progress, 0, 1);
+            if (fw > 1)
+            {
+                using var pb = new CanvasLinearGradientBrush(ds.Device, RwC1, CpAccentDeep) { StartPoint = new Vector2(px, 0), EndPoint = new Vector2(px + pw, 0) };
+                ds.FillRoundedRectangle(px, py, fw, 6, 3, 3, pb);
+            }
+        }
         if (r.Changed) ds.FillCircle(24, cy, 6, CpAccentInk);
         float right = CpIsSlider(r) ? R : CpIsPick(r) ? R - 420 : CpIsToggle(r) ? R - 150 : R - 380;
         if (CpIsSlider(r))
@@ -573,7 +627,7 @@ public sealed partial class WallStage
             if (v.Length > 0)
             {
                 using var vf = new CanvasTextFormat { FontFamily = RmFont(v), FontSize = 32, FontWeight = RsWt(v, 500), HorizontalAlignment = CanvasHorizontalAlignment.Right, VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap, TrimmingGranularity = CanvasTextTrimmingGranularity.Character, TrimmingSign = CanvasTrimmingSign.Ellipsis };
-                ds.DrawText(v, new Windows.Foundation.Rect(R - 620, y, 620 - (nav ? 44 : 0), h), RsSub, vf);
+                ds.DrawText(v, new Windows.Foundation.Rect(R - 620, y, 620 - (nav ? 44 : 0), h), v.StartsWith("失败") ? Ck(Color.FromArgb(255, 0xE0, 0x45, 0x4A)) : RsSub, vf);
             }
             if (nav)
             {
@@ -951,6 +1005,13 @@ public sealed partial class WallStage
         }
         if (r != null && !r.Disabled && CpIsSlider(r)) { CpStep(r, d); return true; }
         if (r != null && !r.Disabled && CpIsStepper(r)) { Cue(d > 0 ? Sfx.SliderUp : Sfx.SliderDown); r.Step!(d); return true; }
+        if (r != null && !r.Disabled && r.Buttons is { } bs && r.Choice + d >= 0 && r.Choice + d < bs.Length)
+        {
+            Cue(Sfx.Nav, pan: d < 0 ? 0.35f : 0.65f);
+            r.Step?.Invoke(d);
+            CpRepaint();
+            return true;
+        }
         if (dir == Direction.Left) { CpLeaveList(); return true; }
         Cue(Sfx.Bump);
         return true;
@@ -1247,6 +1308,17 @@ public sealed partial class WallStage
                 float R = CpListW - 34;
                 Cue(Sfx.Nav);
                 if (lx > R - 90) r.Step!(1); else if (lx > R - 400) r.Step!(-1);
+                CpRepaint();
+                return;
+            }
+            if (r.Buttons is { } tb)
+            {
+                // 状态卡：只有点在按钮上才算
+                int k = Enumerable.Range(0, tb.Length).FirstOrDefault(j => lx >= CpBtnX(r, j) && lx <= CpBtnX(r, j) + CpBtnW, -1);
+                if (k < 0) { CpRepaint(); return; }
+                v.Manual = true;
+                r.Select?.Invoke(k);
+                CpActivate();
                 CpRepaint();
                 return;
             }

@@ -404,10 +404,14 @@ public sealed partial class WallStage
         return vendor + windows > 0 ? $"{vendor + windows} 个可更新" : "已是最新";
     }
 
+    /// <summary>更新状态卡上选中的按钮：-1 = 默认（有「全部更新」时选它）。</summary>
+    private int _syHeadSel = -1;
+
     /// <summary>
-    /// 三级页面：顶上「检查更新」和「全部更新」；下面 Windows 更新、微星、Intel 三节，各自列出要更新的项。
-    /// 微星和 Intel 直接从官网找（第一次打开系统页时自动查一次），每项 A 下载并静默安装；
-    /// BIOS、手柄固件不进「全部更新」，要单独按两下确认。
+    /// 12-13 jinyu：「检查更新」「全部更新」不能和更新项一个分量。
+    /// 顶上一张状态卡：大字「N 个可更新 / 已是最新」，下面一行检查时间或正在更新哪一项，右边两个胶囊按钮
+    /// （灰「检查更新」、主题色「全部更新」，←→ 切换）。下面一张卡逐项列出：名字 / 版本变化和大小两行，
+    /// 右边只放状态，下载时行底一条细进度条。「全部更新」装驱动和 Windows 更新；BIOS、手柄固件不在里面，要单独按两下确认。
     /// </summary>
     private void SyUpdateRows(JsonObject? v)
     {
@@ -419,69 +423,83 @@ public sealed partial class WallStage
         var queued = (u?["queued"] as JsonArray)?.Select(n => Str(n) ?? "").ToHashSet() ?? new HashSet<string>();
         var pending = items.Where(i => Str(i["result"]) is not ("done" or "restart")).ToArray();
         bool checking = state == "checking" || Str(w?["state"]) == "checking";
-
-        int wuCount = ((w?["items"] as JsonArray)?.Count ?? 0);
-        bool failed = state == "error" && Str(w?["state"]) == "error";
-        string checkText = checking ? "正在检查…" : failed ? "没查成" : v == null ? "—"
-            : pending.Length + wuCount == 0 ? (state is "done" or "partial" ? $"已是最新 · {Str(u!["checked"])}" : "已是最新")
-            : state is "done" or "partial" ? $"{Str(u!["checked"])} 检查" : "";
-        _syRows.Add(SyAct("检查更新", "check", checkText, () =>
-        {
-            if (checking) return;
-            if (u != null) u["state"] = "checking";
-            BuildSyRows(); PaintSy();
-            _ = SyRun("check_driver_updates", _ => "正在检查更新");
-            _ = SyRun("check_updates", null);
-        }));
-        var batch = pending.Where(i => !Bool(i["confirm"]) && Str(i["id"]) != active && !queued.Contains(Str(i["id"]) ?? "")).ToArray();
-        if (batch.Length > 0)
-            _syRows.Add(SyAct($"全部更新（{batch.Length} 项）", "all", "", () =>
-            {
-                if (!SyConfirm("all")) return;
-                var ids = new JsonArray(batch.Select(i => (JsonNode?)JsonValue.Create(Str(i["id"]))).ToArray());
-                _ = SyRun("install_updates", _ => $"开始更新 {batch.Length} 项", ids);
-            }));
-
-        // ---- Windows 更新：每一项单独装，另有「安装全部 Windows 更新」；不进上面的「全部更新」 ----
         var wuItems = (w?["items"] as JsonArray)?.OfType<JsonObject>().ToArray() ?? Array.Empty<JsonObject>();
         var job = w?["job"] as JsonObject;
         string jobState = Str(job?["state"]) ?? "";
         bool wuBusy = jobState is "searching" or "downloading" or "installing";
         var jobIds = (job?["ids"] as JsonArray)?.Select(n => Str(n) ?? "").ToHashSet() ?? new HashSet<string>();
-        if (jobState == "done" && Bool(job?["reboot"]))
-            _syRows.Add(new PerfRow { Title = "Windows 更新已安装（重启后生效）", Disabled = true });
-        else if (jobState == "failed")
-            _syRows.Add(new PerfRow { Title = "Windows 更新没装成", Value = Str(job?["error"]) ?? "", Disabled = true });
-        if (wuItems.Length > 0)
-        {
-            if (wuItems.Length >= 2)
-                _syRows.Add(SyAct($"安装全部 Windows 更新（{wuItems.Length} 项）" + (wuItems.Any(i => Bool(i["reboot"])) ? "（可能需重启）" : ""), "wu-all", wuBusy ? "正在安装…" : "", () =>
-                {
-                    if (wuBusy || !SyConfirm("wu-all")) return;
-                    var ids = new JsonArray(wuItems.Select(i => (JsonNode?)JsonValue.Create(Str(i["id"]))).ToArray());
-                    _ = SyRun("install_windows_updates", _ => $"开始安装 {wuItems.Length} 个 Windows 更新", ids);
-                }));
-            foreach (var it in wuItems)
-            {
-                string id = Str(it["id"]) ?? "", key = "wu:" + id;
-                string kb = Str(it["kb"]) is string k && k.Length > 0 ? "KB" + k.Split(',')[0] : "";
-                long size = (long)(Num(it["size"]) ?? 0);
-                string value = wuBusy && jobIds.Contains(id)
-                    ? jobState switch { "searching" => "准备中…", "downloading" => "下载中…", _ => "安装中…" }
-                    : _syArmed == key ? "再按一次确认" : string.Join(" · ", new[] { kb, size > 0 && size < (4L << 30) ? $"{Math.Max(1, size >> 20)} MB" : "" }.Where(x => x.Length > 0));
-                _syRows.Add(new PerfRow
-                {
-                    Title = (Str(it["title"]) ?? id) + (Bool(it["reboot"]) ? "（可能需重启）" : ""), Value = value,
-                    Press = () =>
-                    {
-                        if (wuBusy) { Toast("Windows 更新正在安装，等它装完"); return; }
-                        if (!SyConfirm(key)) return;
-                        _ = SyRun("install_windows_updates", _ => "开始安装这个 Windows 更新", new JsonArray(JsonValue.Create(id)));
-                    },
-                });
-            }
-        }
+        var batch = pending.Where(i => !Bool(i["confirm"]) && Str(i["id"]) != active && !queued.Contains(Str(i["id"]) ?? "")).ToArray();
+        var wuBatch = wuBusy ? Array.Empty<JsonObject>() : wuItems;
+        int total = pending.Length + wuItems.Length;
+        bool failed = state == "error" && Str(w?["state"]) == "error";
 
+        // ---- 状态卡 ----
+        string headline = v == null ? "更新" : checking && total == 0 ? "正在检查…" : failed ? "没查成" : total > 0 ? $"{total} 个可更新" : "已是最新";
+        string activeTitle = items.FirstOrDefault(i => Str(i["id"]) == active) is { } ai ? Str(ai["title"]) ?? "" : "";
+        string sub = activeTitle.Length > 0 ? $"正在更新 {activeTitle}" + (queued.Count > 0 ? $"，还有 {queued.Count} 项排队" : "")
+            : wuBusy ? "正在安装 Windows 更新"
+            : checking ? "正在检查…"
+            : jobState == "done" && Bool(job?["reboot"]) ? "Windows 更新已安装，重启后生效"
+            : jobState == "failed" ? "Windows 更新没装成：" + (Str(job?["error"]) ?? "")
+            : failed ? Str(u?["error"]) ?? "检查失败"
+            : state is "done" or "partial" ? $"{Str(u!["checked"])} 检查过" : "";
+        var buttons = new List<(string Label, Action Run)>
+        {
+            (checking ? "检查中…" : "检查更新", () =>
+            {
+                if (checking) { Cue(Sfx.Bump); return; }
+                Cue(Sfx.Positive);
+                if (u != null) u["state"] = "checking";
+                BuildSyRows(); PaintSy();
+                _ = SyRun("check_driver_updates", _ => "正在检查更新");
+                _ = SyRun("check_updates", null);
+            }),
+        };
+        int all = batch.Length + wuBatch.Length;
+        if (all > 0)
+            buttons.Add((_syArmed == "all" ? "再按一次确认" : "全部更新", () =>
+            {
+                if (!SyConfirm("all")) { Cue(Sfx.Nav); return; }
+                Cue(Sfx.Positive);
+                if (batch.Length > 0)
+                    _ = SyRun("install_updates", _ => $"开始更新 {all} 项", new JsonArray(batch.Select(i => (JsonNode?)JsonValue.Create(Str(i["id"]))).ToArray()));
+                if (wuBatch.Length > 0)
+                    _ = SyRun("install_windows_updates", batch.Length > 0 ? null : _ => $"开始安装 {wuBatch.Length} 个 Windows 更新",
+                        new JsonArray(wuBatch.Select(i => (JsonNode?)JsonValue.Create(Str(i["id"]))).ToArray()));
+            }));
+        int sel = _syHeadSel < 0 || _syHeadSel >= buttons.Count ? buttons.Count - 1 : _syHeadSel;
+        _syRows.Add(new PerfRow
+        {
+            Title = headline, Value = sub, Buttons = buttons.Select(b => b.Label).ToArray(), Choice = sel,
+            Step = d => { _syHeadSel = Math.Clamp(sel + d, 0, buttons.Count - 1); _syArmed = null; BuildSyRows(); PaintSy(); },
+            Select = k => { _syHeadSel = k; BuildSyRows(); },
+            Press = () => buttons[sel].Run(),
+        });
+
+        // ---- 逐项：Windows 更新，然后驱动和固件 ----
+        foreach (var it in wuItems)
+        {
+            string id = Str(it["id"]) ?? "", key = "wu:" + id;
+            string title = Str(it["title"]) ?? id;
+            int cut = title.IndexOf(" - KB", StringComparison.Ordinal);
+            if (cut > 0) title = title[..cut];
+            string kb = Str(it["kb"]) is string k && k.Length > 0 ? "KB" + k.Split(',')[0] : "";
+            long size = (long)(Num(it["size"]) ?? 0);
+            string note = string.Join(" · ", new[] { "Windows 更新", kb, size > 0 && size < (4L << 30) ? $"{Math.Max(1, size >> 20)} MB" : "", Bool(it["reboot"]) ? "可能需重启" : "" }.Where(x => x.Length > 0));
+            string value = wuBusy && jobIds.Contains(id)
+                ? jobState switch { "searching" => "准备中…", "downloading" => "下载中…", _ => "安装中…" }
+                : _syArmed == key ? "再按一次确认" : "";
+            _syRows.Add(new PerfRow
+            {
+                Title = title, Note = note, Value = value,
+                Press = () =>
+                {
+                    if (wuBusy) { Toast("Windows 更新正在安装，等它装完"); return; }
+                    if (!SyConfirm(key)) return;
+                    _ = SyRun("install_windows_updates", _ => "开始安装这个 Windows 更新", new JsonArray(JsonValue.Create(id)));
+                },
+            });
+        }
         foreach (var item in items) _syRows.Add(SyUpdateItem(item, u, active, queued));
     }
 
@@ -489,13 +507,18 @@ public sealed partial class WallStage
     {
         string id = Str(item["id"]) ?? "", key = "u:" + id;
         string result = Str(item["result"]) ?? "";
-        string value;
+        long size = (long)(Num(item["size"]) ?? 0);
+        string note = string.Join(" · ", new[] { $"{Str(item["current"])} → {Str(item["latest"])}", size > 0 ? $"{Math.Max(1, size >> 20)} MB" : "", Str(item["note"]) ?? "" }.Where(x => x.Length > 0));
+        string value = "";
+        double progress = -1;
         if (id == active && u?["job"] is JsonObject job)
         {
             long bytes = (long)(Num(job["bytes"]) ?? 0), total = (long)(Num(job["total"]) ?? 0);
-            value = Str(job["state"]) switch
+            string js = Str(job["state"]) ?? "";
+            if (js == "downloading" && total > 0) progress = bytes / (double)total;
+            value = js switch
             {
-                "downloading" => total > 0 ? $"下载中 {bytes * 100 / total} % · {bytes >> 20} / {total >> 20} MB" : $"下载中 {bytes >> 20} MB",
+                "downloading" => total > 0 ? $"下载中 {bytes * 100 / total} %" : $"下载中 {bytes >> 20} MB",
                 "verifying" => "校验中…",
                 "installing" => "安装中…",
                 _ => "收尾中…",
@@ -503,18 +526,13 @@ public sealed partial class WallStage
         }
         else if (queued.Contains(id)) value = "排队中";
         else if (result == "done") value = "已更新";
-        else if (result == "restart") value = "已更新";
+        else if (result == "restart") value = "重启后生效";
         else if (result.StartsWith("failed")) value = "失败：" + result[(result.IndexOf(':') + 1)..].Trim();
-        else
-        {
-            long size = (long)(Num(item["size"]) ?? 0);
-            value = $"{Str(item["current"])} → {Str(item["latest"])}" + (size > 0 ? $" · {Math.Max(1, size >> 20)} MB" : "");
-            if (_syArmed == key) value = "再按一次确认" + (Str(item["note"]) is string note && !note.Contains("重启") ? $"（{note}）" : "");
-        }
+        else if (_syArmed == key) value = "再按一次确认";
         bool busy = id == active || queued.Contains(id);
         return new PerfRow
         {
-            Title = (Str(item["title"]) ?? id) + (result == "restart" ? "（重启后生效）" : (Str(item["note"]) ?? "").Contains("重启") ? "（更新后自动重启）" : ""), Value = value,
+            Title = Str(item["title"]) ?? id, Note = note, Value = value, Progress = progress,
             Press = () =>
             {
                 if (busy || result is "done" or "restart") return;

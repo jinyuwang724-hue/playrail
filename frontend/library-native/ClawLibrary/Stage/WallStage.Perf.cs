@@ -44,6 +44,12 @@ public sealed partial class WallStage
         public bool Changed;
         public Action? Reset;
         public Action? Secondary;
+        /// <summary>状态卡（12-13 系统页更新）：右边一排胶囊按钮，最后一个是主按钮；Choice = 选中哪个，←→ 走 Step，点按走 Select。</summary>
+        public string[]? Buttons;
+        /// <summary>标题下面第二行（Cocoon 页面画成两行的行）。</summary>
+        public string? Note;
+        /// <summary>0–1：行底一条细进度条；负数不画。</summary>
+        public double Progress = -1;
     }
 
     // 设计 px（× _ccK），1280×800 舞台：左栏 348、右栏 812、中间 40
