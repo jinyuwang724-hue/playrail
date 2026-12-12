@@ -1,10 +1,15 @@
-"""Model-matched driver, BIOS and controller updates from MSI China.
+"""Model-matched driver, BIOS and controller updates from MSI China, plus Intel's own drivers.
 
 The elevated helper installs signed INF packages through Windows PnPUtil.
 BIOS and controller firmware use their own installers.
+Intel: the catalogue Intel's own assistant reads (dsadata.intel.com, a zip holding
+software-configurations.json). Its installers are downloaded here and run by bin/ClawSignedInstall.exe,
+started elevated, which checks the SHA1 and Intel's Authenticode signature first (12-13).
 """
 import asyncio
+import ctypes
 import html
+import io
 import json
 import logging
 import os
@@ -13,6 +18,8 @@ import re
 import subprocess
 import time
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
+import urllib.request
+import zipfile
 
 MSI_PRODUCT = "Claw-8-EX-AI-Plus-CG3EMX"
 MSI_API = "https://www.msi.cn/api/v1/product/support/panel?product={}&type={}"
@@ -21,6 +28,13 @@ MSI_CATALOG = Path(__file__).with_name("claw_msi_cn_catalog.json")
 MSI_KINDS = ("bios", "driver", "firmware")
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0"
+
+INTEL_CATALOG = "https://dsadata.intel.com/data/zh-CN"
+INTEL_HOST = "downloadmirror.intel.com"
+INTEL_INSTALLER = Path(__file__).with_name("bin") / "ClawSignedInstall.exe"
+# Silent switches of Intel's installers, by file name.
+INTEL_SWITCHES = (("gfx_win_", "-s"), ("WiFi-", "-q"), ("BT-", "-q"), ("npu_win_", "-s"))
+CHINESE = {"Graphics": "显卡驱动", "Network": "网络驱动", "Wireless": "无线网卡驱动", "Bluetooth": "蓝牙驱动", "Chipset": "芯片组驱动"}
 
 # Representative hardware IDs on MSI Claw 8 EX (MS-1T91).
 MSI_DRIVERS = {
@@ -140,6 +154,127 @@ def msi_updates(rows_by_kind, drivers, bios, pad_firmware):
     return found
 
 
+# ---------------- Intel ----------------
+
+def intel_catalog(url=INTEL_CATALOG):
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=60) as r:
+        data = r.read()
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        return json.loads(z.read("software-configurations.json").decode("utf-8-sig"))
+
+
+def _clean(name):
+    return re.sub(r"\s+", " ", (name or "").replace("®", "").replace("™", "").replace("(R)", "").replace("(TM)", "")).strip()
+
+
+def intel_updates(catalog, drivers):
+    """Intel drivers newer than what this device runs. Same title and hwid as MSI's item for the same device,
+    so the two merge into one line (the newer one stays)."""
+    best = {}
+    for sw in catalog:
+        if sw.get("IsBeta"):
+            continue
+        files = [f for f in sw.get("Files") or [] if f.get("Url", "").lower().endswith(".exe")
+                 and urlsplit(f["Url"]).netloc == INTEL_HOST and len(f.get("Hash") or "") == 40
+                 and any(o.startswith("windows-11") and o.endswith("-64") for o in f.get("OperatingSystems") or [])]
+        if not files:
+            continue
+        for comp in sw.get("Components") or []:
+            if comp.get("DetectionType") != "Default":
+                continue
+            # Some components carry no version of their own (the NPU driver): the package's version counts.
+            version = comp.get("Version") or (sw.get("Version") or "").split(" ")[0]
+            for value in comp.get("DetectionValues") or []:
+                # "VEN_8086&DEV_E440&SUBSYS_*8086": * stands for any characters
+                pattern = re.compile(".*".join(re.escape(part) for part in value.upper().split("*")))
+                for d in drivers:
+                    hw = d["hwid"].upper()
+                    if not pattern.search(hw) or not newer(version, d["version"]):
+                        continue
+                    msi = next(((t, h) for t, h in MSI_DRIVERS.items() if hw.startswith(h.upper())), None)
+                    key = msi[1].upper() if msi else hw.split("&REV_")[0]
+                    if key in best and not newer(version, best[key]["latest"]):
+                        continue
+                    f = files[0]
+                    name = f["Url"].rsplit("/", 1)[-1]
+                    switch = next((s for p, s in INTEL_SWITCHES if name.startswith(p)), "")
+                    if not switch:
+                        continue  # no known silent switch: would pop up a wizard
+                    options = (sw.get("InstallOptions") or "").strip()
+                    title = (msi[0].replace("Driver", "驱动").replace("driver", "驱动") if msi
+                             else f"{_clean(d['name'])} {CHINESE.get(comp.get('Category'), '驱动')}")
+                    best[key] = {
+                        "id": f"intel:{sw['Id']}", "vendor": "intel", "hwid": key, "title": title,
+                        "current": d["version"], "latest": version, "date": (sw.get("DisplayReleaseDate") or "")[:10],
+                        "url": f["Url"], "size": f.get("Size"), "sha1": f["Hash"],
+                        "kind": "exe", "args": " ".join(x for x in (switch, options) if x), "silent": True,
+                    }
+    return list(best.values())
+
+
+def _run_elevated(exe, args, timeout):
+    """Start exe with "runas" (no prompt on this device: ConsentPromptBehaviorAdmin=0), wait, exit code."""
+    from ctypes import wintypes as W
+
+    class ShellExecuteInfo(ctypes.Structure):
+        _fields_ = [("cbSize", W.DWORD), ("fMask", ctypes.c_ulong), ("hwnd", W.HWND), ("lpVerb", W.LPCWSTR),
+                    ("lpFile", W.LPCWSTR), ("lpParameters", W.LPCWSTR), ("lpDirectory", W.LPCWSTR),
+                    ("nShow", ctypes.c_int), ("hInstApp", W.HINSTANCE), ("lpIDList", ctypes.c_void_p),
+                    ("lpClass", W.LPCWSTR), ("hkeyClass", W.HKEY), ("dwHotKey", W.DWORD),
+                    ("hIconOrMonitor", W.HANDLE), ("hProcess", W.HANDLE)]
+
+    shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    shell32.ShellExecuteExW.argtypes = [ctypes.POINTER(ShellExecuteInfo)]
+    kernel32.WaitForSingleObject.argtypes = [W.HANDLE, W.DWORD]
+    kernel32.WaitForSingleObject.restype = W.DWORD
+    kernel32.GetExitCodeProcess.argtypes = [W.HANDLE, ctypes.POINTER(W.DWORD)]
+    kernel32.CloseHandle.argtypes = [W.HANDLE]
+    info = ShellExecuteInfo(cbSize=ctypes.sizeof(ShellExecuteInfo), fMask=0x40 | 0x400,  # NOCLOSEPROCESS | FLAG_NO_UI
+                            lpVerb="runas", lpFile=str(exe), lpParameters=subprocess.list2cmdline(args),
+                            lpDirectory=str(Path(exe).parent), nShow=0)
+    if not shell32.ShellExecuteExW(ctypes.byref(info)) or not info.hProcess:
+        raise RuntimeError("没能以管理员身份运行（%d）" % ctypes.get_last_error())
+    try:
+        if kernel32.WaitForSingleObject(info.hProcess, int(timeout * 1000)) != 0:
+            raise RuntimeError("安装程序太久没结束")
+        code = W.DWORD()
+        kernel32.GetExitCodeProcess(info.hProcess, ctypes.byref(code))
+        return code.value
+    finally:
+        kernel32.CloseHandle(info.hProcess)
+
+
+def intel_install(item, folder, job, dry_run):
+    """Download Intel's installer (progress into job), then hand it to ClawSignedInstall elevated. Runs in a thread."""
+    folder.mkdir(parents=True, exist_ok=True)
+    name = item["url"].rsplit("/", 1)[-1]
+    if not re.fullmatch(r"[\w.\-]+\.exe", name, re.I):
+        raise RuntimeError("安装程序文件名不对")
+    file, result = folder / name, folder / "result.txt"
+    request = urllib.request.Request(item["url"], headers={"User-Agent": UA})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(request, timeout=60) as r, open(file, "wb") as out:
+        job["total"] = int(r.headers.get("Content-Length") or item.get("size") or 0)
+        while chunk := r.read(1 << 20):
+            out.write(chunk)
+            job["bytes"] += len(chunk)
+    try:
+        job["state"] = "verifying" if dry_run else "installing"
+        result.unlink(missing_ok=True)
+        args = [str(result), str(file), item["sha1"]] + (["--dry"] if dry_run else []) + item.get("args", "").split()
+        code = _run_elevated(INTEL_INSTALLER, args, 95 * 60)
+        try:
+            message = result.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            message = ""
+        if code == 90001:
+            return {"state": "failed", "error": message or "安装没有完成"}
+        return {"state": "done", "exitCode": code, **({"dryRun": True} if dry_run else {})}
+    finally:
+        file.unlink(missing_ok=True)
+
+
 # ---------------- the update list and the install queue ----------------
 
 class Updates:
@@ -147,6 +282,8 @@ class Updates:
         """call: the helper. battery(): (percent, on charger). firmware(): the pad's firmware as the pad reports it ('0419')."""
         self.call, self.battery, self.firmware = call, battery, firmware
         self.profile = Path(home) / "edge-msi-cn"
+        self.downloads = Path(home) / "updates-download"
+        self.intel_task = None
         self.catalog_path = Path(home) / "msi-cn-catalog.json"
         self.install_lock = asyncio.Lock()
         self.state = {"state": "idle"}
@@ -206,6 +343,11 @@ class Updates:
         except (RuntimeError, OSError, ValueError) as error:
             self.state = {"state": "error", "error": str(error)}
             return
+        try:
+            # After MSI's: on a tie MSI's package stays (it is the one made for this device).
+            found += intel_updates(await asyncio.to_thread(intel_catalog), drivers)
+        except Exception as error:  # Intel's site is optional: MSI's list still shows
+            logging.warning("Intel catalogue: %s", error)
         by_target = {}
         for item in found:
             key = item.get("hwid", item["title"])
@@ -260,6 +402,12 @@ class Updates:
                 if item.get("hwid") and not self.dry_run and await self._driver_installed(item):
                     self.results[i] = "done"
                     continue
+                if item.get("vendor") == "intel":
+                    self.job = {"state": "downloading", "id": i, "bytes": 0, "total": item.get("size") or 0}
+                    self.intel_task = asyncio.create_task(self._intel(item, self.job, self.dry_run))
+                    self.active = i
+                    logging.info("Update %s started: %s", i, item["url"])
+                    return
                 self.job = await self.call("update_start", job=i, **request)
                 self.active = i
                 logging.info("Update %s started: %s", i, item["url"])
@@ -267,6 +415,13 @@ class Updates:
             except RuntimeError as e:
                 self.results[i] = f"failed: {e}"
         self.active = None
+
+    async def _intel(self, item, job, dry_run):
+        try:
+            job.update(await asyncio.to_thread(intel_install, item, self.downloads, job, dry_run))
+        except Exception as error:
+            logging.warning("Intel update %s failed", item["id"], exc_info=True)
+            job.update({"state": "failed", "error": str(error) or type(error).__name__})
 
     async def _driver_installed(self, item):
         device = _device(await self.call("pnp_drivers"), item["hwid"])
@@ -297,10 +452,11 @@ class Updates:
         while self.active:
             await asyncio.sleep(1.5)
             async with self.install_lock:
-                try:
-                    self.job = await self.call("update_status")
-                except RuntimeError:
-                    continue
+                if not str(self.active).startswith("intel:"):
+                    try:
+                        self.job = await self.call("update_status")
+                    except RuntimeError:
+                        continue
                 if self.job.get("state") in ("done", "failed"):
                     item = next(item for item in self.items if item["id"] == self.active)
                     self.results[self.active] = await self._result(item, self.job)

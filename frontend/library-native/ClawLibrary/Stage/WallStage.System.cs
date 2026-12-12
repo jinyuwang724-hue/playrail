@@ -357,9 +357,9 @@ public sealed partial class WallStage
             else _syRows.Add(Later("只允许电源键唤醒", Str(v["wakeError"]) ?? "读不到唤醒设备"));
         }
 
-        // ---- 更新与维护：只留一行，进三级页面「全部更新」 ----
+        // ---- 更新：12-13 jinyu 不要二级页面、不分来源，有更新的内容直接列在这里 ----
         _syRows.Add(new PerfRow { Section = true, Title = "更新" });
-        _syRows.Add(StSub(SyAct("系统与驱动更新", "updates", SyUpdateSummary(v) + "  ›", () => SyOpenUpdates(true))));
+        SyUpdateRows(v);
         if (_syFocus >= _syRows.Count || (_syFocus >= 0 && (_syRows[_syFocus].Skip || _syRows[_syFocus].Section)))
         {
             int f = Math.Min(_syFocus, _syRows.Count - 1);
@@ -420,7 +420,11 @@ public sealed partial class WallStage
         var pending = items.Where(i => Str(i["result"]) is not ("done" or "restart")).ToArray();
         bool checking = state == "checking" || Str(w?["state"]) == "checking";
 
-        string checkText = checking ? "正在检查…" : state is "done" or "partial" ? $"{Str(u!["checked"])} 检查" : state == "error" ? "没查成" : v == null ? "—" : "";
+        int wuCount = ((w?["items"] as JsonArray)?.Count ?? 0);
+        bool failed = state == "error" && Str(w?["state"]) == "error";
+        string checkText = checking ? "正在检查…" : failed ? "没查成" : v == null ? "—"
+            : pending.Length + wuCount == 0 ? (state is "done" or "partial" ? $"已是最新 · {Str(u!["checked"])}" : "已是最新")
+            : state is "done" or "partial" ? $"{Str(u!["checked"])} 检查" : "";
         _syRows.Add(SyAct("检查更新", "check", checkText, () =>
         {
             if (checking) return;
@@ -439,7 +443,6 @@ public sealed partial class WallStage
             }));
 
         // ---- Windows 更新：每一项单独装，另有「安装全部 Windows 更新」；不进上面的「全部更新」 ----
-        _syRows.Add(new PerfRow { Section = true, Title = "Windows 更新" });
         var wuItems = (w?["items"] as JsonArray)?.OfType<JsonObject>().ToArray() ?? Array.Empty<JsonObject>();
         var job = w?["job"] as JsonObject;
         string jobState = Str(job?["state"]) ?? "";
@@ -449,18 +452,7 @@ public sealed partial class WallStage
             _syRows.Add(new PerfRow { Title = "Windows 更新已安装（重启后生效）", Disabled = true });
         else if (jobState == "failed")
             _syRows.Add(new PerfRow { Title = "Windows 更新没装成", Value = Str(job?["error"]) ?? "", Disabled = true });
-        if (wuItems.Length == 0)
-        {
-            string wuText = Str(w?["state"]) switch
-            {
-                "checking" => "正在检查…",
-                "error" => "检查失败",
-                "done" => "已是最新",
-                _ => v == null ? "—" : "还没检查",
-            };
-            _syRows.Add(new PerfRow { Title = "Windows", Value = wuText, Disabled = true });
-        }
-        else
+        if (wuItems.Length > 0)
         {
             if (wuItems.Length >= 2)
                 _syRows.Add(SyAct($"安装全部 Windows 更新（{wuItems.Length} 项）" + (wuItems.Any(i => Bool(i["reboot"])) ? "（可能需重启）" : ""), "wu-all", wuBusy ? "正在安装…" : "", () =>
@@ -476,7 +468,7 @@ public sealed partial class WallStage
                 long size = (long)(Num(it["size"]) ?? 0);
                 string value = wuBusy && jobIds.Contains(id)
                     ? jobState switch { "searching" => "准备中…", "downloading" => "下载中…", _ => "安装中…" }
-                    : _syArmed == key ? "再按一次确认" : string.Join(" · ", new[] { kb, size > 0 ? $"{Math.Max(1, size >> 20)} MB" : "" }.Where(x => x.Length > 0));
+                    : _syArmed == key ? "再按一次确认" : string.Join(" · ", new[] { kb, size > 0 && size < (4L << 30) ? $"{Math.Max(1, size >> 20)} MB" : "" }.Where(x => x.Length > 0));
                 _syRows.Add(new PerfRow
                 {
                     Title = (Str(it["title"]) ?? id) + (Bool(it["reboot"]) ? "（可能需重启）" : ""), Value = value,
@@ -490,20 +482,6 @@ public sealed partial class WallStage
             }
         }
 
-        _syRows.Add(new PerfRow { Section = true, Title = "微星中国区" });
-        if (Bool(u?["catalogCached"]))
-            _syRows.Add(new PerfRow { Title = "当前使用已保存的驱动目录", Disabled = true });
-        if (items.Length == 0)
-        {
-            string why = checking ? "正在检查…" : state switch
-            {
-                "done" => "已是最新",
-                "partial" => "目录内暂无可用更新",
-                "error" => Str(u?["error"]) ?? "检查失败",
-                _ => "—",
-            };
-            _syRows.Add(new PerfRow { Title = "驱动和固件", Value = why, Disabled = true });
-        }
         foreach (var item in items) _syRows.Add(SyUpdateItem(item, u, active, queued));
     }
 

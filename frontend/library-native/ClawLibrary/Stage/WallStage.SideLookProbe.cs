@@ -101,6 +101,37 @@ public sealed partial class WallStage
     /// --state=recuse（12-12 jinyu「你实际去使用一下」）：在封面管理里像人一样用一遍——背景页等自动搜索、选一张动图、
     /// 转码中途换另一张、等它转好；竖封面页换一张、关掉看首页卡面；最后恢复原来的竖封面和背景。每步拍一张 rec/use-*。
     /// </summary>
+    /// <summary>--state=recsys：打开系统页，等更新检查完，焦点挪到「更新」下第一行，截图（12-13 更新直接列在系统页）。</summary>
+    internal async Task RecSysAsync()
+    {
+        await Task.Delay(3000);
+        string dir = Path.Combine(App.CacheDir, "rec");
+        Directory.CreateDirectory(dir);
+        async Task Shot(string name)
+        {
+            MarkInput();
+            var r = new FrameRecorder { Full = true };
+            if (r.Start(HostWindow)) { await Task.Delay(250); await r.StopAndSaveAsync(Path.Combine(dir, name), System.Diagnostics.Stopwatch.GetTimestamp()); }
+        }
+        _ccLight = true; CpReset(); OpenControlCenter(quiet: true); LtApplyBg(); _lsFrom = "sys";
+        OpenSystem();
+        await Task.Delay(1500);
+        for (int i = 0; i < 60; i++)
+        {
+            await SyRefresh();
+            var u = _syView?["vendorUpdates"] as System.Text.Json.Nodes.JsonObject;
+            string st = u?["state"]?.ToString() ?? "";
+            if (st is "done" or "partial" or "error") break;
+            await Task.Delay(2000);
+        }
+        int at = _syRows.FindIndex(r => r.Section && r.Title == "更新");
+        Log.Info("recsys rows: " + string.Join(" | ", _syRows.Skip(Math.Max(0, at)).Select(r => (r.Section ? "#" : "") + r.Title + (string.IsNullOrEmpty(r.Value) ? "" : " = " + r.Value))));
+        if (at >= 0) { _syFocus = at + 1; _syScrollY = float.NaN; PaintSy(); }
+        await Task.Delay(1200);
+        await Shot("sys-updates");
+        Log.Info("recsys done");
+    }
+
     internal async Task RecUseAsync()
     {
         await Task.Delay(3000);

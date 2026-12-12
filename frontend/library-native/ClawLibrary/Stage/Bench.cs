@@ -596,6 +596,7 @@ public static class Bench
                 case "recbattery": await s.RecBatteryAsync(); break;
                 case "recart": await s.RecArtAsync(); break;
                 case "recuse": await s.RecUseAsync(); break;
+                case "recsys": await s.RecSysAsync(); break;
                 case "recanim": await s.RecAnimAsync(); break;
                 case "recaccent": await s.RecAccentAsync(); break;
                 case "recdarkmenu": await s.RecDarkMenuAsync(); break;
