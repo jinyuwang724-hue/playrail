@@ -201,7 +201,48 @@ public sealed partial class WallStage
         return fr[(int)(ms * AnimatedCovers.PreviewFps / 1000 % fr.Count)];
     }
 
-    /// <summary>转圈：压暗一层 + 白色缺口圆弧，0.9 秒一圈。</summary>
+    /// <summary>
+    /// 等待动画（12-12 jinyu 在 demo 里选了「流光边框」）：不挡画面，沿圆角框跑一段紫蓝流光（尾巴淡出、带一层柔光），1.8 秒一圈。
+    /// phase 让几个框错开。
+    /// </summary>
+    private void RaFlow(CanvasDrawingSession ds, float x, float y, float w, float h, float r, float phase = 0)
+    {
+        var dev = ds.Device;
+        using var rr = CanvasGeometry.CreateRoundedRectangle(dev, x, y, w, h, r, r);
+        float len = rr.ComputePathLength();
+        if (len <= 0) return;
+        bool dark = CocoonPalette.Dark;
+        Color c0 = dark ? Color.FromArgb(255, 0x6C, 0xC4, 0xFF) : Color.FromArgb(255, 0x4F, 0xB3, 0xFF);
+        Color c1 = dark ? Color.FromArgb(255, 0xA5, 0x8B, 0xFF) : Color.FromArgb(255, 0x7B, 0x5C, 0xFF);
+        ds.DrawGeometry(rr, Color.FromArgb(dark ? (byte)46 : (byte)38, c1.R, c1.G, c1.B), 3);
+        float head = (float)((Environment.TickCount64 % 1800 / 1800.0 + phase) % 1.0) * len;
+        // 尾巴：一串采样点；叠 L 层越来越短的整条折线（每层一次合成，不会一节一节起珠子），越靠头叠得越多 → 越亮越紫
+        const int M = 64, L = 12;
+        float tail = len * 0.32f;
+        var pts = new Vector2[M + 1];
+        for (int i = 0; i <= M; i++)
+        {
+            float d = head - tail * (1 - i / (float)M);
+            d = ((d % len) + len) % len;
+            pts[i] = rr.ComputePointOnPath(d);
+        }
+        var flat = new CanvasStrokeStyle { StartCap = CanvasCapStyle.Flat, EndCap = CanvasCapStyle.Round, LineJoin = CanvasLineJoin.Round };
+        for (int pass = 0; pass < 2; pass++)
+            for (int k = 0; k < L; k++)
+            {
+                int from = k * M / L;
+                using var pb = new CanvasPathBuilder(dev);
+                pb.BeginFigure(pts[from]);
+                for (int i = from + 1; i <= M; i++) pb.AddLine(pts[i]);
+                pb.EndFigure(CanvasFigureLoop.Open);
+                using var line = CanvasGeometry.CreatePath(pb);
+                float t = (k + 1) / (float)L;
+                var c = Color.FromArgb(pass == 0 ? (byte)14 : (byte)70, (byte)(c0.R + (c1.R - c0.R) * t), (byte)(c0.G + (c1.G - c0.G) * t), (byte)(c0.B + (c1.B - c0.B) * t));
+                ds.DrawGeometry(line, c, pass == 0 ? 14 : 5, flat);
+            }
+    }
+
+    /// <summary>转圈：压暗一层 + 白色缺口圆弧，0.9 秒一圈。（已不用，留作对照）</summary>
     private static void RaSpinner(CanvasDrawingSession ds, float cx, float cy, float r)
     {
         ds.FillCircle(cx, cy, r + 14, Color.FromArgb(150, 0, 0, 0));
@@ -301,9 +342,13 @@ public sealed partial class WallStage
                 using var rr = CanvasGeometry.CreateRoundedRectangle(dev, ix, iy, iw, ih, kind == "logo" ? 0 : 18, kind == "logo" ? 0 : 18);
                 using (ds.CreateLayer(1, rr)) ds.DrawImage(bmp, new Windows.Foundation.Rect(ix, iy, iw, ih), bmp.Bounds, 1, CanvasImageInterpolation.HighQualityCubic);
                 if (kind == "hero" && (a.CurAnim && d.Cands[kind][pick].Url == null || d.Cands[kind][pick].Url is { } pu && a.Anim.Contains(pu))) RaAnimBadge(ds, ix + 14, iy + 14);
-                if (a.Saving.Contains(kind)) RaSpinner(ds, ix + iw / 2, iy + ih / 2, 26);
+                if (a.Saving.Contains(kind)) RaFlow(ds, ix - 4, iy - 4, iw + 8, ih + 8, kind == "logo" ? 10 : 22);
             }
-            else if (a.Saving.Contains(kind)) RaSpinner(ds, RaRightX + RaRightW / 2, RaTop - 10 + RaPrevH / 2, 26);
+            else if (a.Saving.Contains(kind))
+            {
+                float fw = RaRightW - 220, fh = Math.Min(RaPrevH - 50, fw * 0.32f);
+                RaFlow(ds, RaRightX + RaRightW / 2 - fw / 2, RaTop - 10 + RaPrevH / 2 - fh / 2, fw, fh, 22);
+            }
         }
         else RaEmpty(ds, RaRightX + RaRightW / 2, RaTop - 10 + RaPrevH / 2, "还没有" + RaKinds[a.Tab].Title, 0.7f);
         // 候选网格
@@ -315,7 +360,19 @@ public sealed partial class WallStage
         int rowsVisible = Math.Max(1, (int)((RaBottom - 20 - gy) / (cellH + 20)));
         if (cands.Count == 0)
         {
-            if (a.Busy) RaSpinner(ds, RaRightX + RaRightW / 2, (gy + RaBottom) / 2 - 20, 30);
+            if (a.Busy)
+            {
+                // 还在搜：空位占格子，每格一段流光（错开）
+                int n = 0;
+                for (int row = 0; row < rowsVisible; row++)
+                    for (int col = 0; col < RaCols; col++, n++)
+                    {
+                        float sx = gx + col * (cellW + 20), sy = gy + row * (cellH + 20);
+                        using (var sk = CanvasGeometry.CreateRoundedRectangle(ds.Device, sx, sy, cellW, cellH, 14, 14))
+                            ds.FillGeometry(sk, Ck(Color.FromArgb(255, 0xEC, 0xED, 0xF1)));
+                        RaFlow(ds, sx, sy, cellW, cellH, 14, n * 0.13f);
+                    }
+            }
             else RaEmpty(ds, RaRightX + RaRightW / 2, (gy + RaBottom) / 2, a.Status, 1);
             return;
         }
