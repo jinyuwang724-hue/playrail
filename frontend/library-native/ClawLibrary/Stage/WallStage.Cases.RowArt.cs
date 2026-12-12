@@ -536,6 +536,18 @@ public sealed partial class WallStage
                 d.Matches.Add(new JsonObject { ["source"] = "sgdb", ["id"] = sgId, ["name"] = g.Title });
                 d.Match = 0;
             }
+            // 12-12：Steam 游戏按 appid 对到 SteamGridDB 那一款（和首页自动挑动图同一个）——按名字搜会对错，比如 COD 搜到 2003 年那款
+            if (d.Matches.Count == 0 && d.Match < 0 && g.Platform == "steam")
+            {
+                string? sgSteam = null;
+                try { sgSteam = await AnimatedCovers.SgdbIdForSteam(g.Id); } catch (Exception ex) { Log.Warn($"art page sgdb for steam {g.Id}: {ex.Message}"); }
+                if (sgSteam != null)
+                {
+                    d.Matches.Add(new JsonObject { ["source"] = "sgdb", ["id"] = sgSteam, ["name"] = g.Title, ["steamAppId"] = g.Id });
+                    d.Match = 0;
+                    Log.Info($"art page {g.Id}: steamgriddb game {sgSteam}");
+                }
+            }
             if (d.Matches.Count == 0 && d.Match < 0)
             {
                 d.Query = g.Title;

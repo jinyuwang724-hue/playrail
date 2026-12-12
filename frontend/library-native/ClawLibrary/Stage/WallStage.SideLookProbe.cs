@@ -109,7 +109,7 @@ public sealed partial class WallStage
                 ApplyCocoonDark(dark);
                 await Task.Delay(800);
                 if (_cs?.Page is not { } p) break;
-                var item = p.Items.FirstOrDefault(x => x.Platform == "steam" && x.Id == "1172470") ?? p.Items.FirstOrDefault(x => x.Platform == "steam" && ClawLibrary.Data.AnimatedCovers.HeroCached(x.Platform, x.Id) != null);
+                var item = p.Items.FirstOrDefault(x => x.Platform == "steam" && x.Id == "1938090") ?? p.Items.FirstOrDefault(x => x.Platform == "steam" && ClawLibrary.Data.AnimatedCovers.HeroCached(x.Platform, x.Id) != null);
                 if (item != null) await ClawLibrary.Data.AnimatedCovers.HeroAsync(item.Platform, item.Id, null);
                 if (item == null) { Log.Info("recart: no animated game"); break; }
                 RsOpen(item, p, RsEditPage(item, p)); await Task.Delay(1200);

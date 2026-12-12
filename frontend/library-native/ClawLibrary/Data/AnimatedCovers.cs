@@ -66,7 +66,10 @@ public static class AnimatedCovers
     /// <summary>已经转好的动态横幅 mp4（不联网、不转码）；没有返回 null。</summary>
     public static string? HeroCached(string? platform, string id)
     {
-        if (HeroPick(platform, id) == "off") return null;
+        var pk = HeroPick(platform, id);
+        if (pk == "off") return null;
+        // 选了某张动图、但转好的还是别的那张（旧任务转的）：当作没有，让 HeroAsync 去转选的那张
+        if (pk != null && pk.StartsWith("http", StringComparison.OrdinalIgnoreCase) && HeroSrc(platform, id) is { } hs && hs != pk) return null;
         var f = Path.Combine(Dir, KeyOf(platform, id) + ".hero.mp4");
         return File.Exists(f) && new FileInfo(f).Length > 0 ? f : null;
     }
@@ -254,7 +257,33 @@ public static class AnimatedCovers
         }
     }
 
+    /// <summary>
+    /// 12-12 jinyu「换了封面首页没变」：首页先按自动挑的那张在下 / 转，同时封面管理里换了选择，旧任务转完还是旧图，新请求又并进了旧任务。
+    /// 现在每转完一张都对一下选择：选的动图不是这张就删掉重来，选了静态（off）就不要了。
+    /// </summary>
     private static async Task<string?> FetchAsync(string? platform, string id, string? sgdbId, string key)
+    {
+        for (int round = 0; round < 3; round++)
+        {
+            var mp4 = await FetchOnceAsync(platform, id, sgdbId, key);
+            var pick = HeroPick(platform, id);
+            if (pick == "off")
+            {
+                if (mp4 != null) foreach (var ext in new[] { ".hero.mp4", ".hero.jpg", ".hero.src" }) try { File.Delete(Path.Combine(Dir, key + ext)); } catch { }
+                return null;
+            }
+            if (mp4 != null && pick != null && pick.StartsWith("http", StringComparison.OrdinalIgnoreCase) && HeroSrc(platform, id) != pick)
+            {
+                Log.Info($"animated hero {key}: picked {pick} while {HeroSrc(platform, id)} was being made, redo");
+                foreach (var ext in new[] { ".hero.mp4", ".hero.jpg", ".hero.src" }) try { File.Delete(Path.Combine(Dir, key + ext)); } catch { }
+                continue;
+            }
+            return mp4;
+        }
+        return null;
+    }
+
+    private static async Task<string?> FetchOnceAsync(string? platform, string id, string? sgdbId, string key)
     {
         Directory.CreateDirectory(Dir);
         var none = Path.Combine(Dir, key + ".hero.none");
@@ -316,7 +345,7 @@ public static class AnimatedCovers
     }
 
     /// <summary>Steam appid → SteamGridDB 游戏编号：网站的 /steam/&lt;appid&gt; 会 302 到 /game/&lt;id&gt;。</summary>
-    private static async Task<string?> SgdbIdForSteam(string appid)
+    public static async Task<string?> SgdbIdForSteam(string appid)
     {
         if (!uint.TryParse(appid, out _)) return null;
         using var resp = await NoRedirect.GetAsync($"https://www.steamgriddb.com/steam/{appid}");
