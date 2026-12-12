@@ -159,6 +159,60 @@ public static class AnimatedCovers
         catch (Exception ex) { Log.Warn($"animated thumb {url}: {ex.Message}"); return null; }
     }
 
+    /// <summary>
+    /// 封面管理里动图的动态预览（12-12 jinyu「动态封面要直接加载出动态的预览」）：从小视频（SteamGridDB 的 webm 缩略图，或已经转好的 mp4）
+    /// 按 PreviewFps 抽前 PreviewSec 秒的帧，宽 width，存成 jpg 序列（同一个来源只抽一次）。返回帧文件，取不到返回 null。
+    /// </summary>
+    public const double PreviewFps = 10, PreviewSec = 4;
+    public static async Task<List<string>?> PreviewFramesAsync(string src, int width = 480)
+    {
+        var name = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(Encoding.UTF8.GetBytes(src + "|" + width)))[..20];
+        var dir = Path.Combine(Dir, "previews", name);
+        var done = Path.Combine(dir, "frames.txt");
+        try
+        {
+            if (File.Exists(done))
+            {
+                var list = File.ReadAllLines(done).Where(File.Exists).ToList();
+                if (list.Count > 1) return list;
+            }
+            Directory.CreateDirectory(dir);
+            string vid = src;
+            bool remote = src.StartsWith("http", StringComparison.OrdinalIgnoreCase);
+            if (remote)
+            {
+                string ext = Path.GetExtension(new Uri(src).AbsolutePath).ToLowerInvariant();
+                if (ext is not (".webm" or ".mp4")) return null;
+                vid = Path.Combine(dir, "src" + ext);
+                if (!File.Exists(vid) || new FileInfo(vid).Length == 0) await File.WriteAllBytesAsync(vid, await Http.GetByteArrayAsync(src));
+            }
+            var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(vid);
+            var clip = await Windows.Media.Editing.MediaClip.CreateFromFileAsync(file);
+            var comp = new Windows.Media.Editing.MediaComposition();
+            comp.Clips.Add(clip);
+            var props = clip.GetVideoEncodingProperties();
+            int h = Math.Max(2, (int)(width * (double)props.Height / Math.Max(1, props.Width)) & ~1);
+            double sec = Math.Min(PreviewSec, clip.OriginalDuration.TotalSeconds - 0.05);
+            int n = Math.Max(2, (int)(sec * PreviewFps));
+            var times = Enumerable.Range(0, n).Select(i => TimeSpan.FromSeconds(i / PreviewFps)).ToList();
+            var imgs = await comp.GetThumbnailsAsync(times, width, h, Windows.Media.Editing.VideoFramePrecision.NearestFrame);
+            var outp = new List<string>();
+            for (int i = 0; i < imgs.Count; i++)
+            {
+                var f = Path.Combine(dir, $"f{i:000}.jpg");
+                using var img = imgs[i];
+                await using (var d = File.Create(f))
+                await using (var s = img.AsStreamForRead())
+                    await s.CopyToAsync(d);
+                outp.Add(f);
+            }
+            File.WriteAllLines(done, outp);
+            if (remote) try { File.Delete(vid); } catch { }
+            return outp.Count > 1 ? outp : null;
+        }
+        catch (Exception ex) { Log.Warn($"animated preview {src}: {ex.Message}"); return null; }
+    }
+
     /// <summary>启动时把已经转好、还没首帧图的都补上（一次一个，后台）。</summary>
     public static void EnsurePosters()
     {

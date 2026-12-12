@@ -121,6 +121,23 @@ public sealed partial class WallStage
                 MarkInput();
                 var r = new FrameRecorder { Full = true };
                 if (r.Start(HostWindow)) { await Task.Delay(250); await r.StopAndSaveAsync(Path.Combine(dir, "art-" + (dark ? "dark" : "light")), System.Diagnostics.Stopwatch.GetTimestamp()); }
+                if (!dark)
+                {
+                    // 选另一张动图：看转圈和立即生效，拍完恢复原来的选择
+                    var old = ClawLibrary.Data.AnimatedCovers.HeroPick(item.Platform, item.Id);
+                    art.Move?.Invoke(Direction.Right); art.Move?.Invoke(Direction.Right); RsPaintSoon();
+                    await Task.Delay(400);
+                    art.Activate?.Invoke(); RsPaintSoon();
+                    await Task.Delay(700);
+                    var r2 = new FrameRecorder { Full = true };
+                    if (r2.Start(HostWindow)) { await Task.Delay(250); await r2.StopAndSaveAsync(Path.Combine(dir, "art-saving"), System.Diagnostics.Stopwatch.GetTimestamp()); }
+                    await Task.Delay(12000);
+                    var r3 = new FrameRecorder { Full = true };
+                    if (r3.Start(HostWindow)) { await Task.Delay(250); await r3.StopAndSaveAsync(Path.Combine(dir, "art-saved"), System.Diagnostics.Stopwatch.GetTimestamp()); }
+                    Log.Info($"recart pick {old} -> {ClawLibrary.Data.AnimatedCovers.HeroPick(item.Platform, item.Id)}");
+                    ClawLibrary.Data.AnimatedCovers.SetPick(item.Platform, item.Id, old);
+                    await ClawLibrary.Data.AnimatedCovers.HeroAsync(item.Platform, item.Id, null);
+                }
                 RsCloseAll(instant: true);
                 await Task.Delay(800);
             }

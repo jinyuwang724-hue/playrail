@@ -394,7 +394,7 @@ public sealed partial class WallStage
         var list = d.Cands[kind];
         int pick = d.Pick[kind];
         string? url = pick >= 0 && pick < list.Count ? list[pick].Url : "";
-        if (url == null) return;   // 换回了本来那张
+        if (url == null) { done?.Invoke(); return; }   // 换回了本来那张
         var art = new JsonObject { [kind] = url };
         string title = d.Name;
         if (d.SteamArt)
@@ -403,7 +403,7 @@ public sealed partial class WallStage
             _ = Task.Run(async () =>
             {
                 try { _agent ??= new AgentClient(); await _agent.CallLong("game_art_save", 180, req, art); if (done != null) _dq.TryEnqueue(() => done()); }
-                catch (Exception ex) { _dq.TryEnqueue(() => Toast($"「{title}」的{AgKindTitle(kind)}没有换上：{ex.Message}")); }
+                catch (Exception ex) { _dq.TryEnqueue(() => { Toast($"「{title}」的{AgKindTitle(kind)}没有换上：{ex.Message}"); done?.Invoke(); }); }
             });
             return;
         }
@@ -421,7 +421,7 @@ public sealed partial class WallStage
                 await _agent.CallLong("local_games_save", 180, game);
                 _dq.TryEnqueue(() => { _ = LgRefresh(); done?.Invoke(); });
             }
-            catch (Exception ex) { _dq.TryEnqueue(() => Toast($"「{title}」的{AgKindTitle(kind)}没有存上：{ex.Message}")); }
+            catch (Exception ex) { _dq.TryEnqueue(() => { Toast($"「{title}」的{AgKindTitle(kind)}没有存上：{ex.Message}"); done?.Invoke(); }); }
         });
     }
 

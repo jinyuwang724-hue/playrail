@@ -37,13 +37,22 @@ public sealed partial class WallStage
         /// <summary>首页现在放的是动态背景：「现在用的」那张就是它的首帧图；CurAnimSrc = 它转自哪张图。</summary>
         public bool CurAnim;
         public string? CurAnimSrc;
+        public string? CurAnimMp4;
+        /// <summary>动图的动态预览帧（键 = 候选地址；"cur" = 首页正在放的那个 mp4）。</summary>
+        public readonly Dictionary<string, List<CanvasBitmap>> Frames = new();
+        /// <summary>还在保存 / 下载转码的图种（预览上转圈）。</summary>
+        public readonly HashSet<string> Saving = new();
+        public bool Ticking, NeedTick;
+        public int HeroSeq;
     }
 
     // 11-29：统一 Steam 标准五种图（竖封面 600×900、横封面 920×430、背景 3840×1240、标志、图标），页签下写标准尺寸
     private static readonly (string Kind, string Title)[] RaKinds = { ("p", "竖封面"), ("header", "横封面"), ("hero", "背景"), ("logo", "标志"), ("icon", "图标") };
     private const float RaLeftX = 124, RaLeftW = 584, RaRightX = 728, RaRightW = 1068, RaTop = 196, RaBottom = 1100;
     private const float RaPrevH = 250;
-    private const int RaCols = 5;
+    // 12-12 jinyu「封面预览的尺寸太小了」：每种图一行放几张按比例定，背景两张一行、横封面 / 标志三张
+    private static int RaCols = 5;
+    private static int RaColsFor(string kind) => kind switch { "hero" => 2, "header" => 3, "logo" => 3, _ => 5 };
 
     private List<string> RaSources(RaState a)
     {
@@ -66,16 +75,11 @@ public sealed partial class WallStage
             Move = dir => RaMove(a, dir),
             Activate = () => RaActivate(a, g),
             Tab = delta => { a.Tab = (a.Tab + delta + RaKinds.Length) % RaKinds.Length; a.Idx = 0; a.Scroll = 0; a.Src = Math.Min(a.Src, RaSources(a).Count - 1); },
-            Dirty = () => a.D is { } d && RaKinds.Any(k => d.Pick.GetValueOrDefault(k.Kind, -1) != a.Orig.GetValueOrDefault(k.Kind, -1)),
-            Save = () =>
-            {
-                if (a.D is not { } d) return;
-                int n = 0;
-                foreach (var (kind, _) in RaKinds)
-                    if (d.Pick.GetValueOrDefault(kind, -1) != a.Orig.GetValueOrDefault(kind, -1)) { if (kind == "hero") RaSaveHero(a, d, g); else AgEmbedSave(d, kind); n++; }
-                if (n > 0) Toast($"「{g.Title}」的封面在后台换上了");
-            },
+            // 12-12 jinyu：按 A 选中就静默保存、马上生效，不再按 Y 保存
+            NoY = true,
         };
+        foreach (var old in _raFrames) old.Dispose();
+        _raFrames.Clear();
         _ = RaLoad(a, g);
         return page;
     }
@@ -111,6 +115,8 @@ public sealed partial class WallStage
                     d.Pick["hero"] = 0;
                     a.CurAnim = true;
                     a.CurAnimSrc = AnimatedCovers.HeroSrc(item.Platform, item.Id);
+                    a.CurAnimMp4 = mp4;
+                    RaLoadFrames(a, "cur", mp4);
                 }
             }
             foreach (var (kind, _) in RaKinds) a.Orig[kind] = d.Pick.GetValueOrDefault(kind, -1);
@@ -131,23 +137,81 @@ public sealed partial class WallStage
     {
         int pick = d.Pick.GetValueOrDefault("hero", -1);
         string? url = pick >= 0 && pick < d.Cands["hero"].Count ? d.Cands["hero"][pick].Url : null;
-        if (url != null && a.Anim.Contains(url))
+        bool anim = url != null && a.Anim.Contains(url) || url == null && a.CurAnim;
+        int seq = ++a.HeroSeq;
+        a.Saving.Add("hero");
+        void Done() { if (seq != a.HeroSeq) return; a.Saving.Remove("hero"); RaRefreshHome(g); RsPaintSoon(); }
+        if (anim)
         {
-            AnimatedCovers.SetPick(g.Platform, g.Id, url);
+            // 动图：固定用这张（换回原来那张 = 原来的来源，没记来源就回到自动）；下载 + 转码期间预览上转圈
+            AnimatedCovers.SetPick(g.Platform, g.Id, url ?? a.CurAnimSrc);
             string? sgdb = d.Sgdb;
+            RaRefreshHome(g);
             _ = Task.Run(async () =>
             {
                 string? mp4 = null;
                 try { mp4 = await AnimatedCovers.HeroAsync(g.Platform, g.Id, sgdb); } catch (Exception ex) { Log.Warn($"art page anim {g.Id}: {ex.Message}"); }
-                _dq.TryEnqueue(() => { if (mp4 == null) Toast($"「{g.Title}」的动态背景没有换上"); RaRefreshHome(g); });
+                _dq.TryEnqueue(() => { if (mp4 == null && seq == a.HeroSeq) Toast($"「{g.Title}」的动态背景没有换上"); Done(); });
             });
         }
         else
         {
             AnimatedCovers.SetPick(g.Platform, g.Id, "off");
-            AgEmbedSave(d, "hero", () => RaRefreshHome(g));
+            RaRefreshHome(g);
+            AgEmbedSave(d, "hero", Done);
         }
-        RaRefreshHome(g);
+    }
+
+    /// <summary>按 A 换上的那张马上保存（12-12）：背景走 RaSaveHero；其它图设进 Steam / 本地游戏，存好前预览上转圈。</summary>
+    private void RaSaveKind(RaState a, AgDraft d, LibraryItem g, string kind)
+    {
+        if (kind == "hero") { RaSaveHero(a, d, g); return; }
+        a.Saving.Add(kind);
+        AgEmbedSave(d, kind, () => { a.Saving.Remove(kind); RsPaintSoon(); });
+    }
+
+    private static readonly List<CanvasBitmap> _raFrames = new();
+
+    /// <summary>后台抽好动态预览帧、读成位图，好了挂到 a.Frames[key]。</summary>
+    private void RaLoadFrames(RaState a, string key, string src)
+    {
+        _ = Task.Run(async () =>
+        {
+            var files = await AnimatedCovers.PreviewFramesAsync(src);
+            if (files == null) return;
+            var bmps = new List<CanvasBitmap>();
+            foreach (var f in files)
+                try { bmps.Add(await CanvasBitmap.LoadAsync(G.Device, f)); } catch { }
+            _dq.TryEnqueue(() =>
+            {
+                if (_servicesDisposed || bmps.Count < 2) { foreach (var b in bmps) b.Dispose(); return; }
+                a.Frames[key] = bmps;
+                _raFrames.AddRange(bmps);
+                RsPaintSoon();
+            });
+        });
+    }
+
+    /// <summary>这一刻该画的动态预览帧（循环播）；有就记下要继续重画。</summary>
+    private static CanvasBitmap? RaFrame(RaState a, string? key)
+    {
+        if (key == null || !a.Frames.TryGetValue(key, out var fr) || fr.Count == 0) return null;
+        a.NeedTick = true;
+        long ms = Environment.TickCount64;
+        return fr[(int)(ms * AnimatedCovers.PreviewFps / 1000 % fr.Count)];
+    }
+
+    /// <summary>转圈：压暗一层 + 白色缺口圆弧，0.9 秒一圈。</summary>
+    private static void RaSpinner(CanvasDrawingSession ds, float cx, float cy, float r)
+    {
+        ds.FillCircle(cx, cy, r + 14, Color.FromArgb(150, 0, 0, 0));
+        float a0 = (float)(Environment.TickCount64 % 900 / 900.0 * Math.PI * 2);
+        using var pb = new CanvasPathBuilder(ds.Device);
+        pb.BeginFigure(cx + r * MathF.Cos(a0), cy + r * MathF.Sin(a0));
+        pb.AddArc(new Vector2(cx, cy), r, r, a0, MathF.PI * 1.5f);
+        pb.EndFigure(CanvasFigureLoop.Open);
+        using var arc = CanvasGeometry.CreatePath(pb);
+        ds.DrawGeometry(arc, Colors.White, 5, RwRoundStroke);
     }
 
     private void RaRefreshHome(LibraryItem g)
@@ -185,8 +249,21 @@ public sealed partial class WallStage
 
     private void RaPaint(CanvasDrawingSession ds, RaState a)
     {
+        a.NeedTick = false;
+        RaPaintCore(ds, a);
+        // 动态预览在播、或者有在转圈的：接着重画（约 12 帧 / 秒）
+        if ((a.NeedTick || a.Saving.Count > 0 || a.Busy) && !a.Ticking)
+        {
+            a.Ticking = true;
+            After(80, () => { a.Ticking = false; RsPaintSoon(); });
+        }
+    }
+
+    private void RaPaintCore(CanvasDrawingSession ds, RaState a)
+    {
         var dev = ds.Device;
         string kind = RaKinds[a.Tab].Kind;
+        RaCols = RaColsFor(kind);
         // 左栏：来源
         var srcs = RaSources(a);
         for (int i = 0; i < srcs.Count; i++)
@@ -213,7 +290,8 @@ public sealed partial class WallStage
         // 现在用着的那张
         if (a.D is { } d && d.Pick.GetValueOrDefault(kind, -1) is var pick and >= 0 && pick < d.Cands[kind].Count)
         {
-            var bmp = AgBitmapOf(d.Cands[kind][pick].Thumb);
+            var curUrl = d.Cands[kind][pick].Url;
+            var bmp = (kind == "hero" ? RaFrame(a, curUrl ?? (a.CurAnim ? "cur" : null)) : null) ?? AgBitmapOf(d.Cands[kind][pick].Thumb);
             if (bmp != null)
             {
                 float maxW = RaRightW - 220, maxH = RaPrevH - 50;
@@ -223,7 +301,9 @@ public sealed partial class WallStage
                 using var rr = CanvasGeometry.CreateRoundedRectangle(dev, ix, iy, iw, ih, kind == "logo" ? 0 : 18, kind == "logo" ? 0 : 18);
                 using (ds.CreateLayer(1, rr)) ds.DrawImage(bmp, new Windows.Foundation.Rect(ix, iy, iw, ih), bmp.Bounds, 1, CanvasImageInterpolation.HighQualityCubic);
                 if (kind == "hero" && (a.CurAnim && d.Cands[kind][pick].Url == null || d.Cands[kind][pick].Url is { } pu && a.Anim.Contains(pu))) RaAnimBadge(ds, ix + 14, iy + 14);
+                if (a.Saving.Contains(kind)) RaSpinner(ds, ix + iw / 2, iy + ih / 2, 26);
             }
+            else if (a.Saving.Contains(kind)) RaSpinner(ds, RaRightX + RaRightW / 2, RaTop - 10 + RaPrevH / 2, 26);
         }
         else RaEmpty(ds, RaRightX + RaRightW / 2, RaTop - 10 + RaPrevH / 2, "还没有" + RaKinds[a.Tab].Title, 0.7f);
         // 候选网格
@@ -235,7 +315,8 @@ public sealed partial class WallStage
         int rowsVisible = Math.Max(1, (int)((RaBottom - 20 - gy) / (cellH + 20)));
         if (cands.Count == 0)
         {
-            RaEmpty(ds, RaRightX + RaRightW / 2, (gy + RaBottom) / 2, a.Busy ? "正在获取…" : a.Status, 1);
+            if (a.Busy) RaSpinner(ds, RaRightX + RaRightW / 2, (gy + RaBottom) / 2 - 20, 30);
+            else RaEmpty(ds, RaRightX + RaRightW / 2, (gy + RaBottom) / 2, a.Status, 1);
             return;
         }
         int focusRow = a.Idx / RaCols;
@@ -246,7 +327,7 @@ public sealed partial class WallStage
             for (int i = a.Scroll * RaCols; i < cands.Count && i < (a.Scroll + rowsVisible) * RaCols; i++)
             {
                 float x = gx + i % RaCols * (cellW + 20), y = gy + (i / RaCols - a.Scroll) * (cellH + 20);
-                var bmp = AgBitmapOf(cands[i].Thumb);
+                var bmp = RaFrame(a, cands[i].Url is { } fu && a.Anim.Contains(fu) ? fu : null) ?? AgBitmapOf(cands[i].Thumb);
                 using var rr = CanvasGeometry.CreateRoundedRectangle(dev, x, y, cellW, cellH, 14, 14);
                 ds.FillGeometry(rr, Ck(Color.FromArgb(255, 0xE0, 0xE1, 0xE6)));
                 if (bmp != null)
@@ -388,6 +469,7 @@ public sealed partial class WallStage
 
     private bool RaMove(RaState a, Direction dir)
     {
+        RaCols = RaColsFor(RaKinds[a.Tab].Kind);
         var srcs = RaSources(a);
         if (a.Zone == 0)
         {
@@ -436,6 +518,7 @@ public sealed partial class WallStage
         if (at < 0) { list.Add(c); at = list.Count - 1; }
         d.Pick[kind] = at;
         Cue(Sfx.Positive);
+        if (at != a.Orig.GetValueOrDefault(kind, -1)) { a.Orig[kind] = at; RaSaveKind(a, d, g, kind); }
     }
 
     /// <summary>SteamGridDB：按游戏名搜，取第一款的候选（三种图一起取），取好留在网格里。</summary>
@@ -479,12 +562,13 @@ public sealed partial class WallStage
                     if (hl.Any(c => c.Url == u)) continue;
                     hl.Insert(at++, (u, ""));
                     a.Anim.Add(u);
-                    // 预览是 webm 小视频：后台截一帧，好了换上（截不到就用动图本身的第一帧）
+                    // 预览是 webm 小视频：后台截一帧当静态图，再抽一串帧直接播（12-12 jinyu：动图要直接看到动态的预览）
                     _ = Task.Run(async () =>
                     {
                         var still = await AnimatedCovers.ThumbStillAsync(t) ?? u;
                         _dq.TryEnqueue(() => { int k = hl.FindIndex(c => c.Url == u); if (k >= 0) hl[k] = (u, still); RsPaintSoon(); });
                     });
+                    RaLoadFrames(a, u, t);
                     if (w > 0 && h > 0) d.Sizes[u] = $"{w} × {h}";
                 }
                 foreach (var (kind, _) in RaKinds) a.Searched.Add(kind);
