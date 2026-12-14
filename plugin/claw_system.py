@@ -222,6 +222,8 @@ class SystemControl:
                 continue
             if self.wu_job.get("state") in ("done", "failed", "idle"):
                 break
+        # 12-14: 更新记录 reads Windows Update's own history for these (no second copy of our own)
+        self.vendor.refresh_windows_history()
         await self._lookups()
 
     def check_updates(self):

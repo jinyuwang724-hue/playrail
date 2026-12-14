@@ -50,6 +50,14 @@ public sealed partial class WallStage
         public string? Note;
         /// <summary>0–1：行底一条细进度条；负数不画。</summary>
         public double Progress = -1;
+        /// <summary>12-14 更新项：行尾的胶囊按钮（下载 / 安装 / 重试…），Primary = 主题色。</summary>
+        public string? Pill;
+        public bool PillPrimary;
+        /// <summary>行尾的状态环（单独一层，见 CpPaintIndicators）：Ring 0–1 下载进度环（中间一个 ■ 可取消），Spin 转圈，Check 装好了的勾。</summary>
+        public double Ring = -1;
+        public bool Spin, Check;
+        /// <summary>第二行写的是出错原因：画成红字。</summary>
+        public bool NoteBad;
     }
 
     // 设计 px（× _ccK），1280×800 舞台：左栏 348、右栏 812、中间 40

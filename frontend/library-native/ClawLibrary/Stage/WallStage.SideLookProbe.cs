@@ -242,6 +242,89 @@ public sealed partial class WallStage
         Log.Error("probe gpu loss", new System.Runtime.InteropServices.COMException("probe", unchecked((int)0x887A0005)));
     }
 
+    /// <summary>
+    /// --state=recflow（12-14 jinyu 的更新流程：下载 → 安装 → 转圈 → 勾 → 消失 → 更新记录）：系统页里像用户那样
+    /// 选中「Intel Bluetooth 驱动」按 A 下载，下载完再按 A 安装（真装，蓝牙会断几秒），每秒记一行状态和 UI 有没有卡，
+    /// 每一步截一张 rec/flow-*，最后切到「更新记录」再截一张。
+    /// </summary>
+    internal async Task RecFlowAsync()
+    {
+        await Task.Delay(3000);
+        string Target = "";
+        string dir = Path.Combine(App.CacheDir, "rec");
+        Directory.CreateDirectory(dir);
+        async Task Shot(string name)
+        {
+            MarkInput();
+            var r = new FrameRecorder { Full = true };
+            if (r.Start(HostWindow)) { await Task.Delay(250); await r.StopAndSaveAsync(Path.Combine(dir, name), System.Diagnostics.Stopwatch.GetTimestamp()); }
+        }
+        _ccLight = true; CpReset(); OpenControlCenter(quiet: true); LtApplyBg(); _lsFrom = "sys";
+        OpenSystem();
+        await Task.Delay(1500);
+        for (int i = 0; i < 60; i++)
+        {
+            await SyRefresh();
+            string st = (_syView?["vendorUpdates"] as System.Text.Json.Nodes.JsonObject)?["state"]?.ToString() ?? "";
+            if (st is "done" or "partial" or "error") break;
+            await Task.Delay(2000);
+        }
+        // 第一项可以下载或安装的 Intel 驱动（12-14 蓝牙已装好，复测用 Wi-Fi）
+        Target = _syRows.FirstOrDefault(r => r.Title.StartsWith("Intel") && r.Pill is "下载" or "安装")?.Title ?? "";
+        // 只在「更新」里找：「更新记录」里有同名的历史行
+        int Find() { int end = _syRows.FindIndex(r => r.Section && r.Title == "更新记录"); int at = _syRows.FindIndex(r => r.Title == Target); return end >= 0 && at > end ? -1 : at; }
+        if (Target == "" || Find() < 0) { Log.Info("recflow: no target row"); return; }
+        Log.Info("recflow target " + Target);
+        void Focus() { int at = Find(); if (at >= 0) { _cpZone = 1; _syFocus = at; _syScrollY = float.NaN; PaintSy(); } }
+        Focus();
+        await Task.Delay(1000);
+        await Shot("flow-0-before");
+        var row0 = _syRows[Find()];
+        if (row0.Pill == "下载") { Log.Info("recflow press 下载"); CpActivate(); }
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        long last = 0, lastLog = 0;
+        string lastLine = "";
+        bool ringShot = false, dlShot = false, spinShot = false, checkShot = false, installPressed = false;
+        while (sw.Elapsed.TotalMinutes < 45)
+        {
+            await Task.Delay(1000);
+            long now = sw.ElapsedMilliseconds, gap = now - last - 1000;
+            last = now;
+            int at = Find();
+            var row = at >= 0 ? _syRows[at] : null;
+            var head = _syRows.FirstOrDefault(r => r.Buttons != null);
+            string line = row == null ? "(gone)" : $"pill={row.Pill} ring={row.Ring:0.00} spin={row.Spin} check={row.Check} note={row.Note} bad={row.NoteBad}";
+            line += $" | {head?.Title} / {head?.Value} [{string.Join(",", head?.Buttons ?? Array.Empty<string>())}]";
+            string key = System.Text.RegularExpressions.Regex.Replace(line, @"ring=[0-9.]+", "ring");   // 环的进度只每 5 秒记一次
+            if (key != lastLine || gap > 200 || now - lastLog > 5000)
+            {
+                Log.Info($"recflow {now / 1000.0:0.0}s{(gap > 200 ? $" STALL {gap} ms" : "")}: {line}");
+                lastLog = now;
+            }
+            lastLine = key;
+            if (row?.Ring > 0.3 && !ringShot) { ringShot = true; await Shot("flow-1-ring"); }
+            if (row?.Pill == "安装" && !installPressed)
+            {
+                if (!dlShot) { dlShot = true; Focus(); await Task.Delay(600); await Shot("flow-2-downloaded"); }
+                Focus(); await Task.Delay(400);
+                Log.Info("recflow press 安装");
+                installPressed = true;
+                CpActivate();
+                await Task.Delay(400);
+                await Shot("flow-3-pressed");
+                continue;
+            }
+            if (row?.Spin == true && installPressed && !spinShot) { spinShot = true; await Shot("flow-4-installing"); }
+            if (row?.Check == true && !checkShot) { checkShot = true; await Shot("flow-5-check"); }
+            if (row?.NoteBad == true) { Log.Info("recflow failed: " + row.Note); await Shot("flow-9-failed"); break; }
+            if (row == null && installPressed) { await Task.Delay(800); await Shot("flow-6-gone"); break; }
+        }
+        Log.Info($"recflow end after {sw.Elapsed.TotalSeconds:0} s");
+        int hs = _syRows.FindIndex(r => r.Section && r.Title == "更新记录");
+        if (hs >= 0 && hs + 1 < _syRows.Count) { _cpZone = 1; _syFocus = hs + 1; _syScrollY = float.NaN; PaintSy(); await Task.Delay(1200); await Shot("flow-7-history"); }
+        Log.Info("recflow done");
+    }
+
     internal async Task RecUseAsync()
     {
         await Task.Delay(3000);

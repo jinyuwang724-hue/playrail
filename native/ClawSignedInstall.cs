@@ -12,6 +12,7 @@ using System.Security.Principal;
 // Intel driver installers for the 系统 page's update list (12-13). The agent downloads the installer
 // from downloadmirror.intel.com without rights and starts this program elevated:
 //   ClawSignedInstall.exe <result file> <installer> <sha1> [--dry] [installer switches...]
+//   ClawSignedInstall.exe <result file> <driver.zip> <sha256> [--dry]   (MSI China driver package → PnPUtil, 12-14)
 // It copies the installer into %ProgramData%\ClawToolbox\Updates\intel (only administrators can write
 // there), checks the SHA1 from Intel's catalogue and that the file carries a valid Authenticode signature
 // from Intel Corporation, then runs it with the switches and returns its exit code.
@@ -24,6 +25,8 @@ static class ClawSignedInstall {
         string result = args[0];
         try {
             string source = args[1], sha1 = args[2];
+            string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ClawToolbox", "Updates");
+            if (sha1.Length == 64) return DriverZip(result, source, sha1, args.Length > 3 && args[3] == "--dry", root);
             int at = 3;
             bool dry = args.Length > at && args[at] == "--dry";
             if (dry) at++;
@@ -32,7 +35,6 @@ static class ClawSignedInstall {
             if (sha1.Length != 40) throw new ArgumentException("缺少 SHA1");
             string name = Path.GetFileName(source);
             if (!name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("只运行 .exe 安装程序");
-            string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ClawToolbox", "Updates");
             string dir = Path.Combine(root, "intel");
             Prepare(root, dir);
             string file = Path.Combine(dir, name);
@@ -40,23 +42,10 @@ static class ClawSignedInstall {
             if (!Hash(file).Equals(sha1, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("SHA1 校验不对，已丢弃");
             CheckSignature(file);
             if (dry) { File.Delete(file); Write(result, "ok"); return 0; }
-            var start = new ProcessStartInfo(file, switches) { WorkingDirectory = dir, UseShellExecute = false, CreateNoWindow = true };
-            using (var p = Process.Start(start)) {
-                // 12-14：蓝牙安装用错参数弹出了向导，用户看不到也点不了（窗口是管理员的），一直卡着。
-                // 静默安装不该有带按钮的窗口：这样的窗口停留 20 秒就停掉整棵进程树；总时长 30 分钟封顶
-                var watch = Stopwatch.StartNew();
-                long wizardSince = -1;
-                while (!p.WaitForExit(2000)) {
-                    if (watch.Elapsed.TotalMinutes > 30) { KillTree(p.Id); throw new TimeoutException("安装程序 30 分钟还没结束，已停止"); }
-                    if (HasWizard(p.Id)) {
-                        if (wizardSince < 0) wizardSince = watch.ElapsedMilliseconds;
-                        else if (watch.ElapsedMilliseconds - wizardSince > 20000) { KillTree(p.Id); throw new InvalidOperationException("安装程序弹出了向导，没能静默安装，已停止"); }
-                    } else wizardSince = -1;
-                }
-                try { File.Delete(file); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-                Write(result, "exit " + p.ExitCode);
-                return p.ExitCode;
-            }
+            int code = RunWatched(new ProcessStartInfo(file, switches) { WorkingDirectory = dir, UseShellExecute = false, CreateNoWindow = true });
+            try { File.Delete(file); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            Write(result, "exit " + code);
+            return code;
         } catch (Exception e) {
             Write(result, e.Message);
             return Failed;
@@ -117,6 +106,62 @@ static class ClawSignedInstall {
     static void KillTree(int root) {
         foreach (var id in Tree(root)) {
             try { using (var q = Process.GetProcessById((int)id)) q.Kill(); } catch (Exception) { }
+        }
+    }
+
+    static int RunWatched(ProcessStartInfo start) {
+        using (var p = Process.Start(start)) {
+            // 12-14：蓝牙安装用错参数弹出了向导，用户看不到也点不了（窗口是管理员的），一直卡着。
+            // 静默安装不该有带按钮的窗口：这样的窗口停留 20 秒就停掉整棵进程树；总时长 30 分钟封顶
+            var watch = Stopwatch.StartNew();
+            long wizardSince = -1;
+            while (!p.WaitForExit(2000)) {
+                if (watch.Elapsed.TotalMinutes > 30) { KillTree(p.Id); throw new TimeoutException("安装程序 30 分钟还没结束，已停止"); }
+                if (HasWizard(p.Id)) {
+                    if (wizardSince < 0) wizardSince = watch.ElapsedMilliseconds;
+                    else if (watch.ElapsedMilliseconds - wizardSince > 20000) { KillTree(p.Id); throw new InvalidOperationException("安装程序弹出了向导，没能静默安装，已停止"); }
+                } else wizardSince = -1;
+            }
+            return p.ExitCode;
+        }
+    }
+
+    // 12-14：微星中国区的驱动包（.zip，官方目录给 SHA256）：拷进只有管理员能写的目录、核对 SHA256、
+    // 解压（不许跳出目录），再用 Windows 自带的 PnPUtil 装里面的 INF（驱动本身的签名由 Windows 检查）。
+    static int DriverZip(string result, string source, string sha256, bool dry, string root) {
+        string name = Path.GetFileName(source);
+        if (!name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("驱动包应该是 .zip");
+        string dir = Path.Combine(root, "msi");
+        Prepare(root, dir);
+        string zip = Path.Combine(dir, name), unpack = Path.Combine(dir, Path.GetFileNameWithoutExtension(name));
+        try {
+            File.Copy(source, zip, true);
+            string got;
+            using (var algorithm = SHA256.Create())
+            using (var s = File.OpenRead(zip)) got = BitConverter.ToString(algorithm.ComputeHash(s)).Replace("-", "");
+            if (!got.Equals(sha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("SHA256 校验不对，已丢弃");
+            if (Directory.Exists(unpack)) Directory.Delete(unpack, true);
+            string top = Path.GetFullPath(unpack) + Path.DirectorySeparatorChar;
+            int infs = 0;
+            using (var archive = System.IO.Compression.ZipFile.OpenRead(zip)) {
+                foreach (var e in archive.Entries) {
+                    string to = Path.GetFullPath(Path.Combine(unpack, e.FullName));
+                    if (!to.StartsWith(top, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("驱动包里有越界的路径，已丢弃");
+                    if (e.FullName.EndsWith("/") || e.FullName.EndsWith("\\")) { Directory.CreateDirectory(to); continue; }
+                    Directory.CreateDirectory(Path.GetDirectoryName(to));
+                    System.IO.Compression.ZipFileExtensions.ExtractToFile(e, to, true);
+                    if (to.EndsWith(".inf", StringComparison.OrdinalIgnoreCase)) infs++;
+                }
+            }
+            if (infs == 0) throw new InvalidDataException("驱动包里没有驱动（INF）");
+            if (dry) { Write(result, "ok"); return 0; }
+            string pnputil = Path.Combine(Environment.SystemDirectory, "pnputil.exe");
+            int code = RunWatched(new ProcessStartInfo(pnputil, "/add-driver \"" + Path.Combine(unpack, "*.inf") + "\" /subdirs /install") { WorkingDirectory = unpack, UseShellExecute = false, CreateNoWindow = true });
+            Write(result, "exit " + code);
+            return code;
+        } finally {
+            try { File.Delete(zip); } catch (Exception) { }
+            try { if (Directory.Exists(unpack)) Directory.Delete(unpack, true); } catch (Exception) { }
         }
     }
 
