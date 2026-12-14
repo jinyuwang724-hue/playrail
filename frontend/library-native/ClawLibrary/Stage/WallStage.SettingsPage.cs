@@ -816,6 +816,19 @@ public sealed partial class WallStage
         {
             string id = Str(app["id"]) ?? "", name = Str(app["name"]) ?? id;
             if (!Bool(app["installed"])) { _stRows.Add(StValue(name, "没有安装")); continue; }
+            // 12-15 jinyu：打开禁用 → 处理中（转圈）→ 完成（勾，停 2.5 秒）→ 回到开关。禁用一家要几秒（停服务、藏起应用包和 Game Bar 小组件）
+            if (_vendorBusy.Contains(id) || _vendorWant.ContainsKey(id))
+            {
+                bool to = _vendorWant.TryGetValue(id, out var w) ? w : true;
+                _stRows.Add(new PerfRow { Title = name, Note = to ? "正在禁用…" : "正在恢复…", Spin = true,
+                    Press = () => Toast(to ? $"正在禁用 {name}，稍等几秒" : $"正在恢复 {name}，稍等几秒") });
+                continue;
+            }
+            if (_vendorDone.TryGetValue(id, out var done))
+            {
+                _stRows.Add(new PerfRow { Title = name, Note = done ? "已禁用" : "已恢复", Check = true });
+                continue;
+            }
             // 11-25 jinyu：做成开关，开 = 禁用；拨了立刻生效（界面先变），后台在后面按顺序追上最后一次的状态，连拨不报错
             bool off = _vendorWant.TryGetValue(id, out var want) ? want : Bool(app["disabled"]);
             int running = Int(app["running"]);
@@ -831,6 +844,8 @@ public sealed partial class WallStage
     /// <summary>第三方软件开关想要的状态（还没被后台确认的）；在跑的那几个。</summary>
     private readonly Dictionary<string, bool> _vendorWant = new();
     private readonly HashSet<string> _vendorBusy = new();
+    /// <summary>刚做完的（true = 禁用完成），显示一个勾，2.5 秒后回到开关。</summary>
+    private readonly Dictionary<string, bool> _vendorDone = new();
 
     /// <summary>
     /// 把「想要的状态」交给后台：一次只跑一个；跑完发现又被拨过，就按最新的再跑一次，直到一致。
@@ -840,18 +855,32 @@ public sealed partial class WallStage
     {
         if (!_vendorBusy.Add(id)) return;
         bool? applied = null;
+        string? failed = null;
+        _vendorDone.Remove(id);
         try
         {
             while (_vendorWant.TryGetValue(id, out var target) && target != applied)
             {
                 _agent ??= new AgentClient();
                 await _agent.Call("set_vendor_app", JsonValue.Create(id), JsonValue.Create(target));
+                // 后台收下就返回，真正的活在后台慢慢做：等它报告做完（不再 pending、状态对上或者报错），最多 90 秒
+                long until = NowMs + 90_000;
+                while (NowMs < until)
+                {
+                    await Task.Delay(700);
+                    var st = await _agent.Call("get_settings_state");
+                    if ((st?["vendors"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(o => Str(o["id"]) == id) is not { } now) continue;
+                    if (Bool(now["pending"])) continue;
+                    if (Str(now["error"]) is string err) { failed = err; break; }
+                    if (Bool(now["disabled"]) == target) { if (_stView != null) _stView["vendors"] = st!["vendors"]!.DeepClone(); break; }
+                }
                 applied = target;
+                if (failed != null) break;
             }
         }
         catch (Exception ex)
         {
-            Toast(ex.Message.Contains("不支持的后台调用") ? "工具箱后台版本太旧，先更新后台" : $"{name} 没有切换成功");
+            failed = ex.Message.Contains("不支持的后台调用") ? "工具箱后台版本太旧，先更新后台" : ex.Message;
             Log.Warn($"vendor {id}: {ex.Message}");
         }
         finally
@@ -859,6 +888,12 @@ public sealed partial class WallStage
             _vendorBusy.Remove(id);
             if (_stView?["vendors"] is JsonArray list && list.OfType<JsonObject>().FirstOrDefault(o => Str(o["id"]) == id) is { } o && applied is bool done) o["disabled"] = done;
             _vendorWant.Remove(id);
+        }
+        if (failed != null) Toast($"{name} 没有全部切换成功：{failed}");
+        else if (applied is bool ok)
+        {
+            _vendorDone[id] = ok;
+            After(2500, () => { if (_vendorDone.Remove(id) && _stOpen) Repaint(); });
         }
         if (_stOpen) { await StRefresh(); if (_stOpen && !_vendorBusy.Contains(id)) Repaint(); }
     }
