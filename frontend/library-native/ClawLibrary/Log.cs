@@ -23,7 +23,9 @@ public static class Log
     }
 
     public static void Info(string message) => Write("INFO", message);
-    public static void Warn(string message) => Write("WARN", message);
+    public static void Warn(string message) { Write("WARN", message); Warned?.Invoke(message); }
+    /// <summary>全按钮巡检（--state=recaudit）收集这段时间的警告。</summary>
+    public static event Action<string>? Warned;
     public static void Error(string message, Exception? ex = null)
     {
         Write("ERROR", ex == null ? message : $"{message}: {ex}");
