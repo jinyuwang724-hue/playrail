@@ -601,6 +601,7 @@ public static class Bench
                 case "recupd": await s.RecUpdAsync(); break;
                 case "recflow": await s.RecFlowAsync(); break;
                 case "recvendor": await s.RecVendorAsync(); break;
+                case "recvendorclip": await s.RecVendorClipAsync(); break;
                 case "recaudit": await s.RecAuditAsync(press: true); break;
                 case "recauditlist": await s.RecAuditAsync(press: false); break;
                 case "recauditset": await s.RecAuditAsync(press: true, new[] { "set" }); break;

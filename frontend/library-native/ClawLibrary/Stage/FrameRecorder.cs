@@ -19,6 +19,10 @@ public sealed class FrameRecorder
     public long StartQpc;
     /// <summary>原分辨率（看清晰度用）；默认半分辨率。</summary>
     public bool Full;
+    /// <summary>只留这块（窗口像素），录长一点的演示用；MinGapMs 跳过太密的帧。</summary>
+    public Windows.Foundation.Rect? Crop;
+    public double MinGapMs;
+    private long _keptQpc;
 
     public static double QpcMs(long qpc) => qpc * 1000.0 / Stopwatch.Frequency;
 
@@ -80,8 +84,18 @@ public sealed class FrameRecorder
         try
         {
             long qpc = (long)(frame.SystemRelativeTime.TotalSeconds * Stopwatch.Frequency);
+            if (MinGapMs > 0 && _keptQpc != 0 && QpcMs(qpc - _keptQpc) < MinGapMs) return;
+            _keptQpc = qpc;
             using var bmp = CanvasBitmap.CreateFromDirect3D11Surface(_dev, frame.Surface);
             var sz = bmp.SizeInPixels;
+            if (Crop is { } c)
+            {
+                var cr = new CanvasRenderTarget(_dev, (float)c.Width, (float)c.Height, 96);
+                using (var ds = cr.CreateDrawingSession())
+                    ds.DrawImage(bmp, new Windows.Foundation.Rect(0, 0, c.Width, c.Height), c);
+                lock (_gate) _frames.Add((cr, qpc));
+                return;
+            }
             uint div = Full ? 1u : 2u;
             var rt = new CanvasRenderTarget(_dev, sz.Width / div, sz.Height / div, 96);
             using (var ds = rt.CreateDrawingSession())
