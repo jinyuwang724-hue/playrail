@@ -123,7 +123,7 @@ public sealed partial class WallStage
                 });
             } catch (Exception ex) { Log.Warn($"game session launch: {ex.Message}"); }
             try { _agent ??= new AgentClient(); await _agent.Call("magpie_auto_start"); }
-            catch (Exception ex) { Log.Warn($"magpie auto start: {ex.Message}"); }
+            catch (Exception ex) { Log.Warn($"magpie auto start: {ex.Message}"); _dq.TryEnqueue(() => Toast("Magpie 没能自动开启：工具箱后台没响应")); }
         });
         if (!(_cs?.Page is { Style: HomeStyle.Row })) StartLaunchMotion(item, _lmTile);   // Cocoon 主题（单行）不放启动画面
         _lmTile = null;

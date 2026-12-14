@@ -186,8 +186,8 @@ public sealed partial class WallStage
 
     private async Task HideCloudShot(string id)
     {
-        try { if (_agent != null) await _agent.Call("hide_steam_cloud_screenshot", id); }
-        catch (Exception ex) { Log.Warn($"shots hide cloud {id}: {ex.Message}"); }
+        try { _agent ??= new AgentClient(); await _agent.Call("hide_steam_cloud_screenshot", id); }
+        catch (Exception ex) { Log.Warn($"shots hide cloud {id}: {ex.Message}"); _dq.TryEnqueue(() => Toast("这张以后可能还会再下回来：后台没记住")); }
     }
 
     // ---------------- 数据 → 分组 ----------------

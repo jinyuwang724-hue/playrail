@@ -47,7 +47,8 @@ public sealed partial class WallStage
         if (_stOpen && _gsItem == null && _stCat == 4 && !StEditing) Repaint();
     }
 
-    private async Task LsReload()
+    /// <summary>announce：按钮按的——读完给一句提示（12-14 巡检：以前按了界面上什么都不变）。</summary>
+    private async Task LsReload(bool announce = false)
     {
         if (_lsBusy || LsDirty && !StConfirm("ls-reload")) return;
         _lsLoading = true;
@@ -56,6 +57,7 @@ public sealed partial class WallStage
             _agent ??= new AgentClient();
             if (await _agent.Call("get_lossless_settings") is not JsonObject response) throw new IOException("没有读到小黄鸭设置");
             LsReadResponse(response, true); _lsError = null;
+            if (announce) Toast("已重新读取小黄鸭设置");
         }
         catch (Exception ex) { _lsError = ex.Message; Toast(ex.Message); }
         finally { _lsLoading = false; }
@@ -146,7 +148,7 @@ public sealed partial class WallStage
         var values = (JsonObject)profile["values"]!;
         bool defaultProfile = Bool(profile["default"]);
         _stRows.Add(new PerfRow { Title = "保存并应用", Value = _lsSaving ? "正在同步…" : LsDirty ? "待保存" : "已同步", Disabled = _lsBusy || !LsDirty, Press = () => { _ = LsSave(); } });
-        _stRows.Add(StAction("重新读取设置", "ls-reload", "", () => { _ = LsReload(); }));
+        _stRows.Add(StAction("重新读取设置", "ls-reload", "", () => { _ = LsReload(announce: true); }));
         _stRows.Add(new PerfRow { Section = true, Title = "配置" });
         var names = profiles.Select(p => Str(p?["values"]?["Title"]) ?? "未命名").ToArray();
         _stRows.Add(StPick("当前配置", names, _lsProfile, i => { _lsProfile = i; Repaint(); }));

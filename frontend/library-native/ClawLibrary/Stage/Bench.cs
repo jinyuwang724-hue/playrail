@@ -603,6 +603,8 @@ public static class Bench
                 case "recaudit": await s.RecAuditAsync(press: true); break;
                 case "recauditlist": await s.RecAuditAsync(press: false); break;
                 case "recauditset": await s.RecAuditAsync(press: true, new[] { "set" }); break;
+                case "recauditpad": await s.RecAuditAsync(press: true, new[] { "pad" }); break;
+                case "recauditgame": await s.RecAuditAsync(press: true, new[] { "game" }); break;
                 case "recanim": await s.RecAnimAsync(); break;
                 case "recaccent": await s.RecAccentAsync(); break;
                 case "recdarkmenu": await s.RecDarkMenuAsync(); break;

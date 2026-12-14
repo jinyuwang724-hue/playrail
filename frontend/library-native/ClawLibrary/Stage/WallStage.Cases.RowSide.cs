@@ -1343,7 +1343,13 @@ public sealed partial class WallStage
         {
             if (await Radio.RequestAccessAsync() != RadioAccessStatus.Allowed) { Toast("没有切换：没有权限"); return; }
             foreach (var r in await Radio.GetRadiosAsync())
-                if (r.Kind == kind) { await r.SetStateAsync(on ? RadioState.On : RadioState.Off); break; }
+                if (r.Kind == kind)
+                {
+                    // 12-14 巡检：以前不看返回值，被系统拒绝（飞行模式、策略）时开关弹回去也没有一句话
+                    var st = await r.SetStateAsync(on ? RadioState.On : RadioState.Off);
+                    if (st != RadioAccessStatus.Allowed) Toast($"没有切换：系统不允许（{st}）");
+                    break;
+                }
         }
         catch (Exception ex) { Toast($"没有切换：{ex.Message}"); }
         await Task.Delay(600);

@@ -372,12 +372,16 @@ public sealed partial class WallStage
     /// MSI Center M：工具箱已经替代了它。禁用 = 它的 Foundation 服务设为禁用并停掉、两个计划任务禁用、进程全部关掉；
     /// 不卸载，再按一下恢复（服务自动、计划任务打开）。打开设置时读一次状态。
     /// </summary>
+    private string? _msiCenterId;
+
+    // 12-14 巡检：后台早就没有 get_msi_center / set_msi_center 了（11-25 换成了设置页「禁用第三方软件」的 set_vendor_app），
+    // 这里一直显示「后台版本太旧」、按了也不生效。改成和设置页同一个接口。
     private async Task RailMsiCenterRefresh()
     {
         try
         {
             _agent ??= new ClawLibrary.Data.AgentClient();
-            RailMsiCenterShow(await _agent.Call("get_msi_center"));
+            RailMsiCenterShow(await _agent.Call("get_settings_state"));
         }
         catch (Exception ex) { _msiCenterText = ex.Message.Contains("不支持的后台调用") ? "后台版本太旧" : "读不到"; }
         RepaintRail();
@@ -385,24 +389,37 @@ public sealed partial class WallStage
 
     private void RailMsiCenterShow(System.Text.Json.Nodes.JsonNode? r)
     {
-        if (r is not System.Text.Json.Nodes.JsonObject o || o["installed"]?.GetValue<bool>() != true) { _msiCenterText = "没有安装"; _msiCenterOff = true; return; }
-        bool service = o["serviceDisabled"]?.GetValue<bool>() == true;
-        bool tasks = (o["tasks"] as System.Text.Json.Nodes.JsonArray)?.All(t => t?["enabled"]?.GetValue<bool>() != true) ?? true;
-        int running = (int?)o["running"]?.GetValue<double>() ?? 0;
-        _msiCenterOff = service && tasks && running == 0;
+        var app = (r?["vendors"] as System.Text.Json.Nodes.JsonArray)?.OfType<System.Text.Json.Nodes.JsonObject>()
+            .FirstOrDefault(o => (o["name"]?.ToString() ?? "").Contains("MSI Center", StringComparison.OrdinalIgnoreCase));
+        _msiCenterId = app?["id"]?.ToString();
+        if (app == null || app["installed"]?.GetValue<bool>() != true) { _msiCenterText = "没有安装"; _msiCenterOff = true; return; }
+        _msiCenterOff = app["disabled"]?.GetValue<bool>() == true;
+        int running = (int?)app["running"]?.GetValue<double>() ?? 0;
         _msiCenterText = _msiCenterOff ? "已禁用" : running > 0 ? "正在运行 · 按 A 禁用" : "没禁用 · 按 A 禁用";
     }
 
     private async Task RailMsiCenterToggle()
     {
+        if (_msiCenterId == null) { Toast("没有找到 MSI Center M"); return; }
         bool disable = !_msiCenterOff;
         _msiCenterText = disable ? "正在禁用…" : "正在恢复…";
         RepaintRail();
         try
         {
             _agent ??= new ClawLibrary.Data.AgentClient();
-            RailMsiCenterShow(await _agent.Call("set_msi_center", System.Text.Json.Nodes.JsonValue.Create(disable)));
-            Toast(disable ? "MSI Center M 已禁用（没有卸载，可以再按一下恢复）" : "MSI Center M 已恢复自启");
+            await _agent.CallLong("set_vendor_app", 60, System.Text.Json.Nodes.JsonValue.Create(_msiCenterId), System.Text.Json.Nodes.JsonValue.Create(disable));
+            // 后台在后面慢慢做（停服务、关计划任务）：等它做完再读状态
+            for (int k = 0; k < 20; k++)
+            {
+                await Task.Delay(1500);
+                var st = await _agent.Call("get_settings_state");
+                var app = (st?["vendors"] as System.Text.Json.Nodes.JsonArray)?.OfType<System.Text.Json.Nodes.JsonObject>().FirstOrDefault(o => o["id"]?.ToString() == _msiCenterId);
+                if (app?["error"]?.ToString() is { Length: > 0 } err) throw new InvalidOperationException(err);
+                if (app?["disabled"]?.GetValue<bool>() == disable) { RailMsiCenterShow(st); break; }
+            }
+            Toast(_msiCenterOff == disable
+                ? (disable ? "MSI Center M 已禁用（没有卸载，可以再按一下恢复）" : "MSI Center M 已恢复自启")
+                : "MSI Center M 还没切换完，稍后再看");
         }
         catch (Exception ex) { Toast($"没有改成：{ex.Message}"); await RailMsiCenterRefresh(); }
         RepaintRail();

@@ -38,7 +38,9 @@ public sealed partial class WallStage
         int count = 0;
         try
         {
-            foreach (var page in only ?? new[] { "perf", "disp", "sys", "set" })
+            if (only?.Contains("game") == true) { try { await AuditGameConfig(); } catch (Exception ex) { Log.Warn($"recaudit game: {ex}"); } }
+            if (only?.Contains("pad") == true) { try { await AuditGamepad(); } catch (Exception ex) { Log.Warn($"recaudit pad: {ex}"); } }
+            foreach (var page in (only ?? new[] { "perf", "disp", "sys", "set" }).Where(x => x is not ("pad" or "game")))
             {
                 try { await AuditPage(page); }
                 catch (Exception ex) { Log.Warn($"recaudit page {page}: {ex}"); }
@@ -274,6 +276,244 @@ public sealed partial class WallStage
                 : after3 != before ? "not-restored"
                 : first.c.Count == 0 ? "ok-local"
                 : "ok";
+            Write(rec);
+        }
+
+
+        // ---------------- 手柄页（CocoonGamepad，自己的一套行） ----------------
+
+        async Task AuditGamepad()
+        {
+            if (_perfOpen) ClosePerf(instant: true);
+            if (_dsOpen) CloseDisplay(instant: true);
+            if (_syOpen) CloseSystem(instant: true);
+            if (_stOpen) CloseSettingsPage(instant: true);
+            await Task.Delay(400);
+            _ccLight = true; CpReset(); OpenControlCenter(quiet: true); LtApplyBg(); _lsFrom = "pad";
+            OpenGamepad();
+            await Task.Delay(3000);
+            await GpRefresh();
+            for (int cat = 0; cat < CgpCats.Length; cat++)
+            {
+                string catName = CgpCats[cat].Name;
+                for (int i = 0; ; i++)
+                {
+                    MarkInput();
+                    if (!_gpOpen) { _ccLight = true; CpReset(); OpenControlCenter(quiet: true); _lsFrom = "pad"; OpenGamepad(); await Task.Delay(2500); }
+                    _gpPicker = null; _cgpDrop = -1;
+                    _cgpCat = cat; _cgpZone = 1; _cgpFocus = i; CgpPaint();
+                    if (i >= _cgpRows.Count) break;
+                    _cgpFocus = i; CgpPaint();
+                    await AuditPadRow(catName, i);
+                }
+            }
+            _gpPicker = null; _cgpDrop = -1; _cgpZone = 0; CgpPaint();
+        }
+
+        string PadDesc(CgpRow? r) => r == null ? "(没了)" : r.Kind switch
+        {
+            CgpRowKind.Dropdown or CgpRowKind.Toggle => $"{r.Choice}:{r.Options?.ElementAtOrDefault(r.Choice)}",
+            CgpRowKind.Slider or CgpRowKind.Stepper => $"{r.Number}",
+            _ => $"{r.Value}|{r.KeyBadge}|{(r.Caps == null ? "" : string.Join("+", r.Caps))}",
+        };
+
+        CgpRow? PadRow(string id, string title, int near)
+        {
+            CgpPaint();
+            int best = -1;
+            for (int k = 0; k < _cgpRows.Count; k++)
+                if ((_cgpRows[k].Id == id && id.Length > 0 || _cgpRows[k].Title == title) && (best < 0 || Math.Abs(k - near) < Math.Abs(best - near))) best = k;
+            if (best >= 0) _cgpFocus = best;
+            return best >= 0 ? _cgpRows[best] : null;
+        }
+
+        async Task PadChange(CgpRow r, int d)
+        {
+            switch (r.Kind)
+            {
+                case CgpRowKind.Toggle: CgpActivate(); break;
+                case CgpRowKind.Dropdown:
+                    CgpActivate(); await Task.Delay(300);
+                    if (_cgpDrop < 0) return;
+                    CgpMove(d > 0 ? Direction.Down : Direction.Up); await Task.Delay(200);
+                    CgpActivate();
+                    break;
+                case CgpRowKind.Stepper: r.StepBy?.Invoke(d); CgpPaint(); break;
+                default: CgpMove(d > 0 ? Direction.Right : Direction.Left); break;
+            }
+        }
+
+        async Task AuditPadRow(string cat, int i)
+        {
+            count++;
+            var r = _cgpRows[i];
+            string kind = r.Kind.ToString().ToLowerInvariant();
+            string id = r.Id, title = r.Title;
+            var rec = new JsonObject { ["page"] = "pad", ["cat"] = cat, ["title"] = title, ["note"] = r.Sub, ["kind"] = kind, ["before"] = PadDesc(r) };
+            if (r.Disabled) { rec["disabled"] = true; rec["verdict"] = "not-tested"; rec["why"] = r.Why; Write(rec); return; }
+            if (!press) { rec["verdict"] = "listed"; Write(rec); return; }
+            if (r.Danger || AuditRiskyChange.IsMatch(title) || title.Contains("模式") && r.Kind == CgpRowKind.Dropdown && cat != "桌面模式" || r.Kind == CgpRowKind.Action && AuditRiskyAction.IsMatch($"{title} {r.Value}"))
+            { rec["verdict"] = "skipped-risky"; Write(rec); return; }
+            var m = Mark();
+            if (r.Kind is CgpRowKind.KeyMap or CgpRowKind.Action)
+            {
+                string before0 = PadDesc(r);
+                bool picker0 = _gpPicker != null;
+                CgpActivate();
+                await Task.Delay(1500);
+                bool opened = _gpPicker != null && !picker0;
+                string after = PadDesc(PadRow(id, title, i));
+                for (int k = 0; k < 4 && _gpPicker != null; k++) { CgpBack(); await Task.Delay(400); }
+                var (c, w, t) = Since(m);
+                rec["after"] = after; rec["opened"] = opened ? "modal" : null;
+                rec["calls"] = Arr(c); rec["warns"] = Arr(w); rec["toasts"] = Arr(t);
+                bool err = c.Any(x => x.Contains('✗')) || w.Count > 0;
+                rec["verdict"] = err && t.Count == 0 ? "silent-fail" : err || t.Any(x => AuditBadToast.IsMatch(x)) ? "fail-shown"
+                    : opened ? "opened" : after != before0 || c.Count > 0 || t.Count > 0 ? "ok" : "no-reaction";
+                Write(rec);
+                return;
+            }
+            int dir = 1;
+            if (r.Kind == CgpRowKind.Dropdown && r.Choice >= (r.Options?.Length ?? 0) - 1) dir = -1;
+            if (r.Kind is CgpRowKind.Slider or CgpRowKind.Stepper && r.Number >= r.Max) dir = -1;
+            string before = PadDesc(r);
+            await PadChange(r, dir);
+            await Task.Delay(1800);
+            string after1 = PadDesc(PadRow(id, title, i));
+            var first = Since(m);
+            await GpRefresh(); await Task.Delay(400);
+            string after2 = PadDesc(PadRow(id, title, i));
+            var m2 = Mark();
+            if (after1 != before && PadRow(id, title, i) is { } r2) { await PadChange(r2, -dir); await Task.Delay(1800); await GpRefresh(); await Task.Delay(400); }
+            _cgpDrop = -1;
+            string after3 = PadDesc(PadRow(id, title, i));
+            var second = Since(m2);
+            rec["after"] = after1; rec["reloaded"] = after2; rec["restored"] = after3;
+            rec["calls"] = Arr(first.c); rec["warns"] = Arr(first.w); rec["toasts"] = Arr(first.t);
+            rec["restoreCalls"] = Arr(second.c); rec["restoreWarns"] = Arr(second.w); rec["restoreToasts"] = Arr(second.t);
+            bool err1 = first.c.Any(x => x.Contains('✗')) || first.w.Count > 0;
+            rec["verdict"] = err1 && first.t.Count == 0 ? "silent-fail"
+                : err1 || first.t.Any(x => AuditBadToast.IsMatch(x)) ? "fail-shown"
+                : after1 == before && first.c.Count == 0 && first.t.Count == 0 ? "no-reaction"
+                : after1 == before ? "ui-unchanged"
+                : after2 == before ? "reverted"
+                : after3 != before ? "not-restored"
+                : first.c.Count == 0 ? "ok-local" : "ok";
+            Write(rec);
+        }
+
+
+        // ---------------- 首页游戏菜单 →「游戏配置」（RowSheet 浮窗：小黄鸭 / Magpie / 手柄档位 / 功耗档位） ----------------
+
+        async Task AuditGameConfig()
+        {
+            if (_cs?.Page is not { } home || home.Items.Count == 0) { Log.Info("recaudit game: no items"); return; }
+            var g = home.Items[0];
+            Log.Info($"recaudit game config: {g.Title}");
+            foreach (var sub in new[] { "小黄鸭", "Magpie", "手柄档位", "功耗档位" })
+            {
+                RsOpen(g, home, RsConfigPage(g));
+                await Task.Delay(3000);
+                if (_rs is not { } rs0) continue;
+                var top = rs0.Stack[^1];
+                top.Rows = top.Build();
+                top.Sel = Math.Max(0, top.Rows.FindIndex(r => r.Title == sub));
+                RsActivate();
+                await Task.Delay(2500);
+                if (_rs is not { } rs || rs.Stack[^1] == top) { Write(new JsonObject { ["page"] = "game", ["cat"] = sub, ["verdict"] = "empty" }); continue; }
+                var page = rs.Stack[^1];
+                for (int i = 0; i < 60; i++)
+                {
+                    MarkInput();
+                    if (_rs != rs || rs.Stack.Count == 0 || rs.Stack[^1] != page) break;
+                    page.Rows = page.Build();
+                    if (i >= page.Rows.Count) break;
+                    page.Sel = i; RsPaint(rs);
+                    await AuditRsRow(sub, rs, page, i);
+                }
+                RsCloseAll(instant: true);
+                await Task.Delay(600);
+            }
+        }
+
+        string RsDesc(RsRow? r) => r == null ? "(没了)" : r.Kind switch
+        {
+            RsKind.Toggle => r.IsOn?.Invoke() == true ? "开" : "关",
+            RsKind.Pick => $"{r.Current?.Invoke()}:{r.Value}",
+            _ => r.Value ?? "",
+        };
+
+        RsRow? RsFind(RsPage page, string title, int near)
+        {
+            page.Rows = page.Build();
+            int best = -1;
+            for (int k = 0; k < page.Rows.Count; k++)
+                if (page.Rows[k].Title == title && (best < 0 || Math.Abs(k - near) < Math.Abs(best - near))) best = k;
+            if (best >= 0) page.Sel = best;
+            return best >= 0 ? page.Rows[best] : null;
+        }
+
+        async Task GameReload(RsState rs) { await GsLoad(); if (_rs == rs) RsRefresh(); await Task.Delay(300); }
+
+        async Task AuditRsRow(string sub, RsState rs, RsPage page, int i)
+        {
+            count++;
+            var r = page.Rows[i];
+            string kind = r.Kind.ToString().ToLowerInvariant();
+            string title = r.Title;
+            var rec = new JsonObject { ["page"] = "game", ["cat"] = sub, ["title"] = title, ["note"] = r.Sub, ["kind"] = kind, ["before"] = RsDesc(r) };
+            if (!press || r.Kind is RsKind.Info or RsKind.Field or RsKind.Nav or RsKind.Order) { rec["verdict"] = press ? "not-tested" : "listed"; Write(rec); return; }
+            if (r.Danger || AuditRiskyChange.IsMatch(title) || r.Kind == RsKind.Action && AuditRiskyAction.IsMatch($"{title} {r.Value}"))
+            { rec["verdict"] = "skipped-risky"; Write(rec); return; }
+            var m = Mark();
+            if (r.Kind == RsKind.Action)
+            {
+                string before0 = RsDesc(r);
+                int depth = rs.Stack.Count;
+                RsActivate();
+                await Task.Delay(2000);
+                bool opened = _rs != rs || rs.Stack.Count != depth || page.Open >= 0;
+                string after = _rs == rs ? RsDesc(RsFind(page, title, i)) : "(浮窗关了)";
+                for (int k = 0; k < 4 && _rs == rs && (rs.Stack.Count > depth || page.Open >= 0); k++) { RsBack(); await Task.Delay(400); }
+                var (c, w, t) = Since(m);
+                rec["after"] = after; rec["opened"] = opened ? "sub" : null;
+                rec["calls"] = Arr(c); rec["warns"] = Arr(w); rec["toasts"] = Arr(t);
+                bool err = c.Any(x => x.Contains('✗')) || w.Count > 0;
+                rec["verdict"] = err && t.Count == 0 ? "silent-fail" : err || t.Any(x => AuditBadToast.IsMatch(x)) ? "fail-shown"
+                    : opened ? "opened" : after != before0 || c.Count > 0 || t.Count > 0 ? "ok" : "no-reaction";
+                Write(rec);
+                return;
+            }
+            string before = RsDesc(r);
+            async Task Flip(int d)
+            {
+                if (RsFind(page, title, i) is not { } row) return;
+                RsPaint(rs);
+                if (row.Kind == RsKind.Toggle && row.Step == null) RsActivate();
+                else RsMove(d > 0 ? Direction.Right : Direction.Left);
+            }
+            await Flip(1);
+            await Task.Delay(1800);
+            if (_rs != rs) { rec["verdict"] = "closed"; Write(rec); return; }
+            string after1 = RsDesc(RsFind(page, title, i));
+            var first = Since(m);
+            await GameReload(rs);
+            string after2 = RsDesc(RsFind(page, title, i));
+            var m2 = Mark();
+            if (after1 != before) { await Flip(-1); await Task.Delay(1800); await GameReload(rs); }
+            string after3 = RsDesc(RsFind(page, title, i));
+            var second = Since(m2);
+            rec["after"] = after1; rec["reloaded"] = after2; rec["restored"] = after3;
+            rec["calls"] = Arr(first.c); rec["warns"] = Arr(first.w); rec["toasts"] = Arr(first.t);
+            rec["restoreCalls"] = Arr(second.c); rec["restoreWarns"] = Arr(second.w); rec["restoreToasts"] = Arr(second.t);
+            bool err1 = first.c.Any(x => x.Contains('✗')) || first.w.Count > 0;
+            rec["verdict"] = err1 && first.t.Count == 0 ? "silent-fail"
+                : err1 || first.t.Any(x => AuditBadToast.IsMatch(x)) ? "fail-shown"
+                : after1 == before && first.c.Count == 0 && first.t.Count == 0 ? "no-reaction"
+                : after1 == before ? "ui-unchanged"
+                : after2 == before ? "reverted"
+                : after3 != before ? "not-restored"
+                : first.c.Count == 0 ? "ok-local" : "ok";
             Write(rec);
         }
 

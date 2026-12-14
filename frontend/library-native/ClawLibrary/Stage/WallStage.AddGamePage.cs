@@ -31,6 +31,8 @@ public sealed partial class WallStage
     {
         public string? Id;
         public string Name = "", Exe = "", Query = "";
+        /// <summary>这一轮找图已经提示过失败了（只提示一次）。</summary>
+        public bool SearchFailed;
         public bool Steam = true;
         public List<string> Collections = new(), NewCollections = new();
         public string? Sgdb, SteamAppId;
@@ -186,6 +188,7 @@ public sealed partial class WallStage
     private async Task AgSearch(AgDraft d)
     {
         int v = ++d.Version;
+        d.SearchFailed = false;
         d.Searching = true;
         d.Status = "";
         d.Matches.Clear();
@@ -228,6 +231,7 @@ public sealed partial class WallStage
     private async Task AgLoadCandidates(AgDraft d, JsonObject match)
     {
         int v = ++d.Version;
+        d.SearchFailed = false;
         foreach (var (kind, _) in AgKinds)
         {
             var keep = d.Cands[kind].Where(c => c.Url == null).ToList();
@@ -257,7 +261,11 @@ public sealed partial class WallStage
             d.Cands[kind].AddRange(found);
             if (!hadOwn) d.Pick[kind] = d.Cands[kind].Count > 0 ? 0 : -1;
         }
-        catch (Exception ex) { Log.Warn($"add game candidates {kind}: {ex.Message}"); }
+        catch (Exception ex)
+        {
+            Log.Warn($"add game candidates {kind}: {ex.Message}");
+            if (v == d.Version && !d.SearchFailed) { d.SearchFailed = true; _dq.TryEnqueue(() => Toast($"图片没搜到：{(ex is TimeoutException ? "网络太慢，超时了" : ex.Message)}")); }
+        }
         if (v != d.Version) return;
         d.Pending.Remove(kind);
         AgRepaint(d);
@@ -277,7 +285,11 @@ public sealed partial class WallStage
                 if ((r?[kind] as JsonArray)?.OfType<JsonObject>().FirstOrDefault() is { } o && Str(o["url"]) is { } url)
                     d.Official[kind] = (url, Str(o["thumb"]) ?? url);
         }
-        catch (Exception ex) { Log.Warn($"add game official: {ex.Message}"); }
+        catch (Exception ex)
+        {
+            Log.Warn($"add game official: {ex.Message}");
+            if (!d.SearchFailed) { d.SearchFailed = true; _dq.TryEnqueue(() => Toast($"Steam 官方图没读到：{(ex is TimeoutException ? "网络太慢，超时了" : ex.Message)}")); }
+        }
         AgRepaint(d);
     }
 
