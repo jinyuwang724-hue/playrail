@@ -33,7 +33,9 @@ INTEL_CATALOG = "https://dsadata.intel.com/data/zh-CN"
 INTEL_HOST = "downloadmirror.intel.com"
 INTEL_INSTALLER = Path(__file__).with_name("bin") / "ClawSignedInstall.exe"
 # Silent switches of Intel's installers, by file name.
-INTEL_SWITCHES = (("gfx_win_", "-s"), ("WiFi-", "-q"), ("BT-", "-q"), ("npu_win_", "-s"))
+# 12-14: the Wi-Fi / Bluetooth packages are Intel's SFX bundles; "-q" is not theirs and opened the wizard.
+# Their own switches are /quiet (no UI, but reboots on its own) and /norestart (passes REBOOT=ReallySuppress).
+INTEL_SWITCHES = (("gfx_win_", "-s"), ("WiFi-", "/quiet /norestart"), ("BT-", "/quiet /norestart"), ("npu_win_", "-s"))
 # 12-13 实测：换显卡驱动时屏幕黑几秒，游戏库的画面设备丢了会自己重开
 GRAPHICS_NOTE = "更新时会黑屏几秒"
 CHINESE = {"Graphics": "显卡驱动", "Network": "网络驱动", "Wireless": "无线网卡驱动", "Bluetooth": "蓝牙驱动", "Chipset": "芯片组驱动"}

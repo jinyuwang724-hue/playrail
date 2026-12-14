@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Text;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
@@ -40,7 +42,17 @@ static class ClawSignedInstall {
             if (dry) { File.Delete(file); Write(result, "ok"); return 0; }
             var start = new ProcessStartInfo(file, switches) { WorkingDirectory = dir, UseShellExecute = false, CreateNoWindow = true };
             using (var p = Process.Start(start)) {
-                if (!p.WaitForExit(90 * 60 * 1000)) throw new TimeoutException("安装程序 90 分钟还没结束");
+                // 12-14：蓝牙安装用错参数弹出了向导，用户看不到也点不了（窗口是管理员的），一直卡着。
+                // 静默安装不该有带按钮的窗口：这样的窗口停留 20 秒就停掉整棵进程树；总时长 30 分钟封顶
+                var watch = Stopwatch.StartNew();
+                long wizardSince = -1;
+                while (!p.WaitForExit(2000)) {
+                    if (watch.Elapsed.TotalMinutes > 30) { KillTree(p.Id); throw new TimeoutException("安装程序 30 分钟还没结束，已停止"); }
+                    if (HasWizard(p.Id)) {
+                        if (wizardSince < 0) wizardSince = watch.ElapsedMilliseconds;
+                        else if (watch.ElapsedMilliseconds - wizardSince > 20000) { KillTree(p.Id); throw new InvalidOperationException("安装程序弹出了向导，没能静默安装，已停止"); }
+                    } else wizardSince = -1;
+                }
                 try { File.Delete(file); } catch (IOException) { } catch (UnauthorizedAccessException) { }
                 Write(result, "exit " + p.ExitCode);
                 return p.ExitCode;
@@ -48,6 +60,63 @@ static class ClawSignedInstall {
         } catch (Exception e) {
             Write(result, e.Message);
             return Failed;
+        }
+    }
+
+    // ---- 进程树 + 向导窗口 ----
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct ProcEntry {
+        public uint dwSize, cntUsage, th32ProcessID; public IntPtr th32DefaultHeapID;
+        public uint th32ModuleID, cntThreads, th32ParentProcessID; public int pcPriClassBase; public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile;
+    }
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32FirstW(IntPtr snap, ref ProcEntry e);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32NextW(IntPtr snap, ref ProcEntry e);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    delegate bool EnumProc(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc p, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr w, EnumProc p, IntPtr l);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+
+    static HashSet<uint> Tree(int root) {
+        var parent = new Dictionary<uint, uint>();
+        IntPtr snap = CreateToolhelp32Snapshot(2 /* TH32CS_SNAPPROCESS */, 0);
+        var set = new HashSet<uint> { (uint)root };
+        if (snap == (IntPtr)(-1)) return set;
+        try {
+            var e = new ProcEntry { dwSize = (uint)Marshal.SizeOf(typeof(ProcEntry)) };
+            for (bool ok = Process32FirstW(snap, ref e); ok; ok = Process32NextW(snap, ref e)) parent[e.th32ProcessID] = e.th32ParentProcessID;
+        } finally { CloseHandle(snap); }
+        for (bool grew = true; grew; ) {
+            grew = false;
+            foreach (var kv in parent) if (!set.Contains(kv.Key) && set.Contains(kv.Value)) { set.Add(kv.Key); grew = true; }
+        }
+        return set;
+    }
+
+    // 带按钮的可见顶层窗口 = 向导 / 提示框
+    static bool HasWizard(int root) {
+        var tree = Tree(root);
+        bool found = false;
+        EnumWindows((h, l) => {
+            uint pid; GetWindowThreadProcessId(h, out pid);
+            if (!tree.Contains(pid) || !IsWindowVisible(h)) return true;
+            EnumChildWindows(h, (c, ll) => {
+                var cls = new StringBuilder(64); GetClassName(c, cls, 64);
+                if (IsWindowVisible(c) && cls.ToString() == "Button") { found = true; return false; }
+                return true;
+            }, IntPtr.Zero);
+            return !found;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    static void KillTree(int root) {
+        foreach (var id in Tree(root)) {
+            try { using (var q = Process.GetProcessById((int)id)) q.Kill(); } catch (Exception) { }
         }
     }
 
