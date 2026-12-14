@@ -394,6 +394,29 @@ public sealed partial class WallStage
         }
     }
 
+    /// <summary>窗口大小变了（显示页改了分辨率 / 缩放）以后把刚才那一页开回来，显示页停在原来那一行。</summary>
+    private void LsReopenPage(string id, int focus)
+    {
+        Log.Info($"reopen page {id} after resize");
+        _ccLight = true;
+        CpReset();
+        OpenControlCenter(quiet: true);
+        LtApplyBg();
+        _lsFrom = id;
+        switch (id)
+        {
+            case "perf": OpenPerf(); break;
+            case "pad": OpenGamepad(); break;
+            case "disp":
+                _cpComp = "disp"; OpenDisplay();
+                if (focus >= 0 && focus < _dsRows.Count) { _dsFocus = focus; PaintDs(); }
+                break;
+            case "sys": OpenSystem(); break;
+            case "set": OpenSettingsPage(); if (!CpSettingsIds.Contains(_stCat)) StCategoryJump(0); break;
+            case "shot": OpenShots(); break;
+        }
+    }
+
     private bool LsAnyPageOpen => _perfOpen || _gpOpen || _dsOpen || _syOpen || _stOpen || _shOpen || _agOpen;
 
     /// <summary>页面（非瞬时）关掉时调：从侧栏进来的页面退到底 = 收起控制中心、回到侧栏。</summary>

@@ -261,7 +261,11 @@ public sealed partial class WallStage : IDisposable
         Measure();
         if (old.Width == View.Width && old.Height == View.Height && Math.Abs(oldRs - G.RasterScale) < 1e-4) return;
         Log.Info($"resize {View.Width}x{View.Height} scale {View.Scale}");
+        // 12-15 巡检：在显示页改分辨率 / 缩放，窗口一变控制中心就被关掉、人被踢回游戏库；从侧栏进的页面关完再原样开回来
+        string? reopen = _ccOpen && _ccLight ? _lsFrom : null;
+        int reFocus = reopen == "disp" ? _dsFocus : -1;
         if (_ccOpen) CloseControlCenter();
+        if (reopen != null) After(Reduced ? 1 : 420, () => { if (!_ccOpen) LsReopenPage(reopen, reFocus); });
         LayoutChrome();
         ObResize();
         RefreshScreensaverClock(force: true);

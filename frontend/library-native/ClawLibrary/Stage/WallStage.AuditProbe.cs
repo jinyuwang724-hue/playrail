@@ -21,12 +21,18 @@ public sealed partial class WallStage
     private static readonly HashSet<string> AuditSkipCats = new() { "开机自启", "禁用第三方软件", "更新", "更新记录" };
     private static readonly Regex AuditBadToast = new("失败|错误|没能|没有|连不上|无法|不支持|未连接|太旧|读不到|超时");
 
-    internal async Task RecAuditAsync(bool press, string[]? only = null)
+    /// <summary>12-15 全测（recauditfull）：危险的开关 / 下拉也改了再改回，安全的动作真按（要确认的按到底）；只有 AuditNever 里的不按。</summary>
+    private static readonly Regex AuditNever = new("^(重启软件|退出软件|恢复默认|还原所选备份|解除 Steam 账号绑定|更换 Steam 账户|删除这个预设|重新运行首次设置|安装或更新后台|恢复原厂自动控制|恢复当前默认曲线|恢复原始核心设置|重新载入游戏库|SteamGridDB 密钥|IGDB 刮削密钥|新建预设|复制预设|添加游戏配置…|停止小黄鸭后台|打开小黄鸭原版|缩放快捷键|保存为预设)$");
+    /// <summary>全测里单独测的（改了以后界面整个换掉，通用流程找不回这一行）。</summary>
+    private static readonly HashSet<string> AuditSpecial = new() { "界面语言", "主题", "预览屏保" };
+
+    internal async Task RecAuditAsync(bool press, string[]? only = null, bool full = false)
     {
+        bool specialsOnly = only?.Contains("specials") == true;
         await Task.Delay(3000);
         string dir = Path.Combine(App.CacheDir, "rec");
         Directory.CreateDirectory(dir);
-        string outPath = Path.Combine(dir, press ? (only == null ? "audit.jsonl" : "audit-" + string.Join("-", only) + ".jsonl") : "audit-list.jsonl");
+        string outPath = Path.Combine(dir, full ? "audit-full.jsonl" : press ? (only == null ? "audit.jsonl" : "audit-" + string.Join("-", only) + ".jsonl") : "audit-list.jsonl");
         File.WriteAllText(outPath, "");
         var calls = new List<string>();
         var warns = new List<string>();
@@ -40,11 +46,12 @@ public sealed partial class WallStage
         {
             if (only?.Contains("game") == true) { try { await AuditGameConfig(); } catch (Exception ex) { Log.Warn($"recaudit game: {ex}"); } }
             if (only?.Contains("pad") == true) { try { await AuditGamepad(); } catch (Exception ex) { Log.Warn($"recaudit pad: {ex}"); } }
-            foreach (var page in (only ?? new[] { "perf", "disp", "sys", "set" }).Where(x => x is not ("pad" or "game")))
+            foreach (var page in (only ?? new[] { "perf", "disp", "sys", "set" }).Where(x => x is "perf" or "disp" or "sys" or "set"))
             {
                 try { await AuditPage(page); }
                 catch (Exception ex) { Log.Warn($"recaudit page {page}: {ex}"); }
             }
+            if (full || specialsOnly) { try { await AuditSpecials(); } catch (Exception ex) { Log.Warn($"recaudit specials: {ex}"); } }
         }
         finally
         {
@@ -216,7 +223,8 @@ public sealed partial class WallStage
             if (r.Disabled) rec["disabled"] = true;
             if (!press || r.Disabled || kind is "info" or "card" or "swatch" or "colorpicker") { rec["verdict"] = press ? "not-tested" : "listed"; Write(rec); return; }
             string text = $"{r.Title} {r.Value} {r.Pill} {r.Note}";
-            if (AuditSkipCats.Contains(cat) || (kind == "action" ? AuditRiskyAction.IsMatch(text) : AuditRiskyChange.IsMatch(r.Title))) { rec["verdict"] = "skipped-risky"; Write(rec); return; }
+            if (full && AuditSpecial.Contains(title)) { rec["verdict"] = "special"; Write(rec); return; }
+            if (full ? cat == "更新" || AuditNever.IsMatch(title) : AuditSkipCats.Contains(cat) || (kind == "action" ? AuditRiskyAction.IsMatch(text) : AuditRiskyChange.IsMatch(r.Title))) { rec["verdict"] = "skipped-risky"; Write(rec); return; }
 
             var m = Mark();
             string modal0 = Modal();
@@ -224,7 +232,10 @@ public sealed partial class WallStage
             if (kind == "action")
             {
                 CcActivate();
-                await Task.Delay(2500);
+                await Task.Delay(400);
+                // 「再按一次确认」：全测时按到底
+                if (full && (_stArmed != null || _syArmed != null)) { rec["confirmed"] = true; CcActivate(); }
+                await Task.Delay(title == "重启工具箱后台" ? 12000 : 2500);
                 string modal1 = Modal();
                 int i1 = FindRow(title, near);
                 string after = i1 >= 0 ? Desc(SettingsRows[i1], kind) : "(没了)";
@@ -352,7 +363,7 @@ public sealed partial class WallStage
             var rec = new JsonObject { ["page"] = "pad", ["cat"] = cat, ["title"] = title, ["note"] = r.Sub, ["kind"] = kind, ["before"] = PadDesc(r) };
             if (r.Disabled) { rec["disabled"] = true; rec["verdict"] = "not-tested"; rec["why"] = r.Why; Write(rec); return; }
             if (!press) { rec["verdict"] = "listed"; Write(rec); return; }
-            if (r.Danger || AuditRiskyChange.IsMatch(title) || title.Contains("模式") && r.Kind == CgpRowKind.Dropdown && cat != "桌面模式" || r.Kind == CgpRowKind.Action && AuditRiskyAction.IsMatch($"{title} {r.Value}"))
+            if (full ? AuditNever.IsMatch(title) : r.Danger || AuditRiskyChange.IsMatch(title) || title.Contains("模式") && r.Kind == CgpRowKind.Dropdown && cat != "桌面模式" || r.Kind == CgpRowKind.Action && AuditRiskyAction.IsMatch($"{title} {r.Value}"))
             { rec["verdict"] = "skipped-risky"; Write(rec); return; }
             var m = Mark();
             if (r.Kind is CgpRowKind.KeyMap or CgpRowKind.Action)
@@ -422,7 +433,17 @@ public sealed partial class WallStage
                 await Task.Delay(2500);
                 if (_rs is not { } rs || rs.Stack[^1] == top) { Write(new JsonObject { ["page"] = "game", ["cat"] = sub, ["verdict"] = "empty" }); continue; }
                 var page = rs.Stack[^1];
-                for (int i = 0; i < 60; i++)
+                // 全测：小黄鸭 / Magpie 关着的话先打开（子选项这时才出现），最后关回去
+                bool turnedOn = false;
+                page.Rows = page.Build();
+                if (full && page.Rows.Count > 0 && page.Rows[0] is { Kind: RsKind.Toggle } master && master.IsOn?.Invoke() == false)
+                {
+                    page.Sel = 0; RsPaint(rs); RsActivate(); turnedOn = true;
+                    await Task.Delay(2500); await GameReload(rs);
+                    page.Rows = page.Build();
+                    Log.Info($"recaudit game {sub}: turned on for sub-options ({page.Rows.Count} rows)");
+                }
+                for (int i = turnedOn ? 1 : 0; i < 60; i++)
                 {
                     MarkInput();
                     if (_rs != rs || rs.Stack.Count == 0 || rs.Stack[^1] != page) break;
@@ -430,6 +451,13 @@ public sealed partial class WallStage
                     if (i >= page.Rows.Count) break;
                     page.Sel = i; RsPaint(rs);
                     await AuditRsRow(sub, rs, page, i);
+                }
+                if (turnedOn && _rs == rs && rs.Stack.Count > 0 && rs.Stack[^1] == page)
+                {
+                    page.Rows = page.Build(); page.Sel = 0; RsPaint(rs); RsActivate();
+                    await Task.Delay(2500); await GameReload(rs);
+                    page.Rows = page.Build();
+                    Write(new JsonObject { ["page"] = "game", ["cat"] = sub, ["title"] = sub + "（测完关回去）", ["verdict"] = page.Rows.FirstOrDefault()?.IsOn?.Invoke() == false ? "ok" : "not-restored" });
                 }
                 RsCloseAll(instant: true);
                 await Task.Delay(600);
@@ -463,7 +491,7 @@ public sealed partial class WallStage
             string title = r.Title;
             var rec = new JsonObject { ["page"] = "game", ["cat"] = sub, ["title"] = title, ["note"] = r.Sub, ["kind"] = kind, ["before"] = RsDesc(r) };
             if (!press || r.Kind is RsKind.Info or RsKind.Field or RsKind.Nav or RsKind.Order) { rec["verdict"] = press ? "not-tested" : "listed"; Write(rec); return; }
-            if (r.Danger || AuditRiskyChange.IsMatch(title) || r.Kind == RsKind.Action && AuditRiskyAction.IsMatch($"{title} {r.Value}"))
+            if (full ? AuditNever.IsMatch(title) : r.Danger || AuditRiskyChange.IsMatch(title) || r.Kind == RsKind.Action && AuditRiskyAction.IsMatch($"{title} {r.Value}"))
             { rec["verdict"] = "skipped-risky"; Write(rec); return; }
             var m = Mark();
             if (r.Kind == RsKind.Action)
@@ -489,7 +517,7 @@ public sealed partial class WallStage
             {
                 if (RsFind(page, title, i) is not { } row) return;
                 RsPaint(rs);
-                if (row.Kind == RsKind.Toggle && row.Step == null) RsActivate();
+                if (row.Kind == RsKind.Toggle) RsActivate();  // 开着时「→」什么都不做，A 才是翻转
                 else RsMove(d > 0 ? Direction.Right : Direction.Left);
             }
             await Flip(1);
@@ -515,6 +543,77 @@ public sealed partial class WallStage
                 : after3 != before ? "not-restored"
                 : first.c.Count == 0 ? "ok-local" : "ok";
             Write(rec);
+        }
+
+
+        // ---------------- 全测：单独测的三项（语言、主题、预览屏保） ----------------
+
+        async Task AuditSpecials()
+        {
+            async Task<(int i, PerfRow? r)> At(string title)
+            {
+                if (!await EnterCat("set", title == "主题" ? "外观与主题" : "通用")) return (-1, null);
+                int i = FindRow(title, 0);
+                return (i, i >= 0 ? SettingsRows[i] : null);
+            }
+            void Pick(PerfRow r, int to) { if (r.Select != null) r.Select(to); else r.Step?.Invoke(to - r.Choice); }
+
+            // 界面语言：换了会重启游戏库（RestartLibrary），没法在同一个进程里测完再换回来；12-15 全测时实测过（换成 English 后重启），这里不再测
+            if (only?.Contains("lang") == true)
+            {
+                var (i, r) = await At("界面语言");
+                var rec = new JsonObject { ["page"] = "set", ["cat"] = "通用", ["title"] = "界面语言", ["kind"] = "pick" };
+                if (r == null) { rec["verdict"] = "missing"; Write(rec); }
+                else
+                {
+                    bool was = I18n.En; var m = Mark();
+                    Pick(r, was ? 0 : 1); await Task.Delay(3000);
+                    bool changed = I18n.En != was;
+                    string sample = SettingsRows.ElementAtOrDefault(i)?.Title ?? "";
+                    var back = SettingsRows.ElementAtOrDefault(i) ?? r;
+                    Pick(back, was ? 1 : 0); await Task.Delay(3000);
+                    var (c, w, t) = Since(m);
+                    rec["before"] = was ? "English" : "简体中文"; rec["after"] = sample; rec["restored"] = I18n.En == was ? "yes" : "no";
+                    rec["calls"] = Arr(c); rec["warns"] = Arr(w); rec["toasts"] = Arr(t);
+                    rec["verdict"] = !changed ? "no-reaction" : I18n.En != was ? "not-restored" : "ok";
+                    Write(rec);
+                }
+            }
+            // 主题：换到另一套，看当前主题真的变了，再换回来
+            {
+                var (i, r) = await At("主题");
+                var rec = new JsonObject { ["page"] = "set", ["cat"] = "外观与主题", ["title"] = "主题", ["kind"] = "pick" };
+                if (r == null) { rec["verdict"] = "missing"; Write(rec); }
+                else
+                {
+                    var was = CurrentTheme; var m = Mark();
+                    Pick(r, (int)was == 0 ? 1 : 0); await Task.Delay(3500);
+                    var now = CurrentTheme;
+                    ApplyTheme(was); await Task.Delay(3500);
+                    var (c, w, t) = Since(m);
+                    rec["before"] = was.ToString(); rec["after"] = now.ToString(); rec["restored"] = CurrentTheme.ToString();
+                    rec["calls"] = Arr(c); rec["warns"] = Arr(w); rec["toasts"] = Arr(t);
+                    rec["verdict"] = w.Count > 0 && t.Count == 0 ? "silent-fail" : now == was ? "no-reaction" : CurrentTheme != was ? "not-restored" : "ok";
+                    Write(rec);
+                }
+            }
+            // 预览屏保：按下去，几秒后屏保真的出来了，再退出
+            {
+                var (i, r) = await At("预览屏保");
+                var rec = new JsonObject { ["page"] = "set", ["cat"] = "通用", ["title"] = "预览屏保", ["kind"] = "action" };
+                if (r?.Press == null) { rec["verdict"] = "missing"; Write(rec); }
+                else
+                {
+                    var m = Mark();
+                    r.Press(); await Task.Delay(4500);
+                    bool on = ScreensaverActive;
+                    if (on) ExitScreensaver(); await Task.Delay(2000);
+                    var (c, w, t) = Since(m);
+                    rec["after"] = on ? "屏保出来了" : "没有屏保"; rec["calls"] = Arr(c); rec["warns"] = Arr(w); rec["toasts"] = Arr(t);
+                    rec["verdict"] = on ? "ok" : "no-reaction";
+                    Write(rec);
+                }
+            }
         }
 
         static JsonArray Arr(IEnumerable<string> xs) => new(xs.Select(x => (JsonNode?)JsonValue.Create(x)).ToArray());

@@ -910,8 +910,8 @@ public sealed partial class WallStage
         _stRows.Add(StAction("重启工具箱后台", "restart", _stAgentDown ? "未连接" : "", () =>
         {
             if (!StConfirm("restart")) return;
-            Toast("工具箱后台正在重启，几秒后自动连回");
-            _ = StRun("restart_agent", null);
+            // 12-15 巡检：先发出去，后台答应了才说「正在重启」（以前先说正在重启、紧接着又报失败）
+            _ = StRun("restart_agent", _ => "工具箱后台正在重启，几秒后自动连回");
         }));
 
         _stRows.Add(new PerfRow { Section = true, Title = "设置" });

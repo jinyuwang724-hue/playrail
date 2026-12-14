@@ -339,9 +339,17 @@ class SystemControl:
     async def set_autostart(self, enabled):
         if type(enabled) is not bool:
             raise ValueError("开关格式错误")
-        out = await asyncio.to_thread(_run, ["schtasks", "/change", "/tn", TASK, "/enable" if enabled else "/disable"])
+        args = ["/change", "/tn", TASK, "/enable" if enabled else "/disable"]
+        out = await asyncio.to_thread(_run, ["schtasks", *args])
         if out.returncode != 0:
-            raise RuntimeError(out.stderr.decode("mbcs", "replace").strip() or "改不了登录任务")
+            # 12-15 巡检：登录任务是安装时以管理员建的，后台自己（不提权）改它会「拒绝访问」；照「禁用第三方软件」的办法提权再改
+            spec = importlib.util.spec_from_file_location("claw_toolbox_settings_elevate", Path(__file__).with_name("claw_settings.py"))
+            settings = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(settings)
+            _run_elevated = settings._run_elevated
+            code = await asyncio.to_thread(_run_elevated, "schtasks.exe", args)
+            if code != 0:
+                raise RuntimeError(out.stderr.decode("mbcs", "replace").strip() or "改不了登录任务")
         self.autostart_at = 0.0
 
     # ---------------- settings: backup, restore, defaults, logs ----------------
@@ -384,10 +392,15 @@ class SystemControl:
         detached; it waits on the single-instance mutex until this one has put the hardware back and let go.
         (The sign-in task cannot do it: while this copy still runs it refuses to start a second one.)"""
         current = json.loads((HOME / "current.json").read_text(encoding="utf-8"))
-        subprocess.Popen([current["python"], current["agent"]], cwd=str(Path(current["agent"]).parent),
-                         creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
-                         | subprocess.CREATE_BREAKAWAY_FROM_JOB | NO_WINDOW,
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | NO_WINDOW
+        start = lambda extra: subprocess.Popen([current["python"], current["agent"]], cwd=str(Path(current["agent"]).parent),
+                                               creationflags=flags | extra, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                               stderr=subprocess.DEVNULL, close_fds=True)
+        try:
+            start(subprocess.CREATE_BREAKAWAY_FROM_JOB)
+        except PermissionError:
+            # 12-15 巡检：登录任务的作业不许子进程脱离（WinError 5）；那就留在作业里，任务结束时作业里的进程不会被结束
+            start(0)
         self.restart_requested = True
 
     def export_logs(self):
