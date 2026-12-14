@@ -56,6 +56,8 @@ public sealed partial class WallStage
         /// <summary>行尾的状态环（单独一层，见 CpPaintIndicators）：Ring 0–1 下载进度环（中间一个 ■ 可取消），Spin 转圈，Check 装好了的勾。</summary>
         public double Ring = -1;
         public bool Spin, Check;
+        /// <summary>开关行：开关左边一行小字（状态，不占第二行，行高不变）。</summary>
+        public string? Side;
         /// <summary>第二行写的是出错原因：画成红字。</summary>
         public bool NoteBad;
     }

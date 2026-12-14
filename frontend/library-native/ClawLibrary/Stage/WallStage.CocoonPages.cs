@@ -317,7 +317,7 @@ public sealed partial class WallStage
             var r = rows[i];
             sb.Append(r.Section ? '#' : '-').Append(r.Title).Append('\u0001').Append(r.Value).Append('\u0001').Append(r.Choice).Append('\u0001').Append(r.Number)
               .Append(r.Disabled ? 'd' : ' ').Append(r.Changed ? 'c' : ' ').Append(r.Indent).Append(r.Note).Append(r.Progress >= 0 ? 'p' : ' ')
-              .Append(r.Pill).Append(r.PillPrimary ? '*' : ' ').Append(r.NoteBad ? '!' : ' ').Append(r.Ring >= 0 ? 'R' : r.Spin ? 'S' : r.Check ? 'C' : ' ');
+              .Append(r.Pill).Append(r.PillPrimary ? '*' : ' ').Append(r.NoteBad ? '!' : ' ').Append(r.Ring >= 0 ? 'R' : r.Spin ? 'S' : r.Check ? 'C' : ' ').Append(r.Side);
             // 状态卡：选中按钮的描边跟焦点走，焦点进出这张卡也要重画
             if (r.Buttons != null) sb.Append(string.Join(",", r.Buttons)).Append(i == SettingsFocus && CpZone == 1 && !_cpTouchMode ? 'F' : 'n');
             sb.Append('\u0002');
@@ -595,6 +595,7 @@ public sealed partial class WallStage
         {
             if (i >= rows.Count) continue;
             var r = rows[i];
+            if (CpIsToggle(r) && (r.Spin || r.Check)) { live.Add(i); CpPaintKnobInd(v, r, i, y, sub, pad); continue; }
             string kind = r.Ring >= 0 ? "ring" : r.Spin ? "spin" : r.Check ? "check" : "";
             if (kind == "") continue;
             live.Add(i);
@@ -682,6 +683,76 @@ public sealed partial class WallStage
         }
     }
 
+    /// <summary>
+    /// 12-15 jinyu 选的 A「开关里转」：开关不换掉，照常走液态玻璃动画滑到目标位置；圆球落定后里面弹出一个小转圈，
+    /// 做完换成主题色的勾，停一会儿回到普通开关。一层小形状叠在圆球上（开关宽 120：圆球直径 50，中心离右边 29 / 91）。
+    /// </summary>
+    private void CpPaintKnobInd(CpView v, PerfRow r, int i, float y, string? sub, float pad)
+    {
+        const float K = 50;
+        var c = G.C;
+        string kind = (r.Spin ? "kspin" : "kcheck") + r.Choice + CocoonThemeStamp;
+        if (!v.Inds.TryGetValue(i, out var ind) || ind.Kind != kind)
+        {
+            bool fromToggle = ind == null || !ind.Kind.StartsWith("k");
+            if (ind != null) v.List.Children.Remove(ind.V);
+            var sv = c.CreateShapeVisual();
+            sv.Size = new Vector2(K);
+            sv.CenterPoint = new Vector3(K / 2, K / 2, 0);
+            ind = new CpInd { V = sv, Kind = kind };
+            var deep = CpAccentDeep;
+            if (r.Spin)
+            {
+                var track = c.CreateEllipseGeometry(); track.Center = new Vector2(K / 2); track.Radius = new Vector2(12.5f);
+                var ts = c.CreateSpriteShape(track); ts.StrokeBrush = c.CreateColorBrush(Color.FromArgb(46, deep.R, deep.G, deep.B)); ts.StrokeThickness = 4.4f;
+                sv.Shapes.Add(ts);
+                var arc = c.CreateEllipseGeometry(); arc.Center = new Vector2(K / 2); arc.Radius = new Vector2(12.5f);
+                arc.TrimStart = 0; arc.TrimEnd = 0.28f;
+                var a = c.CreateSpriteShape(arc); a.StrokeBrush = c.CreateColorBrush(deep); a.StrokeThickness = 4.4f;
+                a.StrokeStartCap = a.StrokeEndCap = CompositionStrokeCap.Round;
+                a.CenterPoint = new Vector2(K / 2); a.RotationAngleInDegrees = -90;
+                sv.Shapes.Add(a);
+                if (!Reduced)
+                {
+                    var spin = c.CreateScalarKeyFrameAnimation();
+                    spin.InsertKeyFrame(0, 0); spin.InsertKeyFrame(1, 360, c.CreateLinearEasingFunction());
+                    spin.Duration = TimeSpan.FromMilliseconds(800);
+                    spin.IterationBehavior = AnimationIterationBehavior.Forever;
+                    sv.StartAnimation("RotationAngleInDegrees", spin);
+                }
+            }
+            else
+            {
+                var pb = new CanvasPathBuilder(G.Device);
+                pb.BeginFigure(K / 2 - 9.5f, K / 2 + 0.5f); pb.AddLine(K / 2 - 3, K / 2 + 7); pb.AddLine(K / 2 + 10, K / 2 - 6.5f); pb.EndFigure(CanvasFigureLoop.Open);
+                var mark = c.CreateSpriteShape(c.CreatePathGeometry(new CompositionPath(CanvasGeometry.CreatePath(pb))));
+                mark.StrokeBrush = c.CreateColorBrush(deep); mark.StrokeThickness = 4.6f;
+                mark.StrokeStartCap = mark.StrokeEndCap = CompositionStrokeCap.Round;
+                mark.StrokeLineJoin = CompositionStrokeLineJoin.Round;
+                sv.Shapes.Add(mark);
+            }
+            if (!Reduced)
+            {
+                // 刚从开关变过来：圆球还在走液态玻璃（放大、变透明、滑过去），等它落定变回白球再弹出来
+                var pop = c.CreateVector3KeyFrameAnimation();
+                pop.InsertKeyFrame(0, new Vector3(0.2f, 0.2f, 1));
+                pop.InsertKeyFrame(1, Vector3.One, c.CreateCubicBezierEasingFunction(new Vector2(0.34f, 1.56f), new Vector2(0.64f, 1)));
+                pop.Duration = TimeSpan.FromMilliseconds(300);
+                if (fromToggle && r.Spin) { pop.DelayTime = TimeSpan.FromMilliseconds(420); pop.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay; }
+                sv.StartAnimation("Scale", pop);
+                var fade = c.CreateScalarKeyFrameAnimation();
+                fade.InsertKeyFrame(0, 0); fade.InsertKeyFrame(1, 1);
+                fade.Duration = TimeSpan.FromMilliseconds(160);
+                if (fromToggle && r.Spin) { fade.DelayTime = TimeSpan.FromMilliseconds(420); fade.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay; }
+                sv.StartAnimation("Opacity", fade);
+            }
+            v.List.Children.InsertAtTop(sv);
+            v.Inds[i] = ind;
+        }
+        float cy = y + CpBaseH(r, sub) / 2, kx = CpListW - 34 - (r.Choice == 1 ? 29 : 91);
+        ind.V.Offset = new Vector3(pad + kx - K / 2, pad + cy - K / 2, 0);
+    }
+
     private static float CpBaseH(PerfRow r, string? sub) =>
         r.Buttons != null ? CpHeadH : CpIsSwatchGrid(r) ? CpSwatchRowH : CpIsColorPickerEntry(r) ? CpRowH : CpIsSlider(r) ? CpRowSliderH : sub != null ? CpRowSubH : CpRowH;
 
@@ -727,7 +798,7 @@ public sealed partial class WallStage
         using var layer = r.Disabled ? ds.CreateLayer(0.4f) : null;
 
         if (r.Changed) ds.FillCircle(24, cy, 6, CpAccentInk);
-        float right = CpIsSlider(r) ? R : CpIsPick(r) ? R - 420 : CpIsToggle(r) ? R - 150 : R - 380;
+        float right = CpIsSlider(r) ? R : CpIsPick(r) ? R - 420 : CpIsToggle(r) ? R - 150 - (r.Side != null ? 220 : 0) : R - 380;
         if (CpIsSlider(r))
         {
             // 两层（Cocoon「Highlight thickness」）：上面标题，下面「数值 − 轨道 +」；左边留给图标
@@ -751,6 +822,11 @@ public sealed partial class WallStage
             // 拨动开关（同二级页）
             bool on = r.Choice == 1;
             ApToggle(ds, R - 120, cy, 120, on, r.Title);   // 12-09：液态玻璃开关
+            if (r.Side is { Length: > 0 } side)
+            {
+                using var sf = new CanvasTextFormat { FontFamily = RmFont(side), FontSize = 30, FontWeight = RsWt(side, 500), HorizontalAlignment = CanvasHorizontalAlignment.Right, VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap };
+                ds.DrawText(side, new Windows.Foundation.Rect(R - 120 - 24 - 260, y, 260, h), RsSub, sf);
+            }
         }
         else if (CpIsPick(r))
         {

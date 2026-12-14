@@ -817,27 +817,37 @@ public sealed partial class WallStage
             string id = Str(app["id"]) ?? "", name = Str(app["name"]) ?? id;
             if (!Bool(app["installed"])) { _stRows.Add(StValue(name, "没有安装")); continue; }
             // 12-15 jinyu：打开禁用 → 处理中（转圈）→ 完成（勾，停 2.5 秒）→ 回到开关。禁用一家要几秒（停服务、藏起应用包和 Game Bar 小组件）
+            // 12-15 jinyu 选 A：开关不换掉（照常走液态玻璃），圆球里转圈 → 打勾。状态字：拨之前有第二行就写在第二行，没有就写在开关左边，行高不变
             if (_vendorBusy.Contains(id) || _vendorWant.ContainsKey(id))
             {
                 bool to = _vendorWant.TryGetValue(id, out var w) ? w : true;
-                _stRows.Add(new PerfRow { Title = name, Note = to ? "正在禁用…" : "正在恢复…", Spin = true,
-                    Press = () => Toast(to ? $"正在禁用 {name}，稍等几秒" : $"正在恢复 {name}，稍等几秒") });
+                string st = to ? "正在禁用…" : "正在恢复…";
+                var row = StToggle(name, to, _ => Toast(to ? $"正在禁用 {name}，稍等几秒" : $"正在恢复 {name}，稍等几秒"));
+                row.Spin = true;
+                if (_vendorTall.Contains(id)) row.Value = st; else row.Side = st;
+                _stRows.Add(row);
                 continue;
             }
             if (_vendorDone.TryGetValue(id, out var done))
             {
-                _stRows.Add(new PerfRow { Title = name, Note = done ? "已禁用" : "已恢复", Check = true });
+                string st = done ? "已禁用" : "已恢复";
+                var row = StToggle(name, done, to => { _vendorDone.Remove(id); _vendorWant[id] = to; Repaint(); _ = VendorPump(id, name); });
+                row.Check = true;
+                if (_vendorTall.Contains(id)) row.Value = st; else row.Side = st;
+                _stRows.Add(row);
                 continue;
             }
             // 11-25 jinyu：做成开关，开 = 禁用；拨了立刻生效（界面先变），后台在后面按顺序追上最后一次的状态，连拨不报错
             bool off = _vendorWant.TryGetValue(id, out var want) ? want : Bool(app["disabled"]);
             int running = Int(app["running"]);
+            string vnote = Str(app["error"]) != null && !_vendorWant.ContainsKey(id) ? "没切换成功" : !off && running > 0 ? "运行中" : "";
             _stRows.Add(StToggle(name, off, to =>
             {
+                if (vnote.Length > 0) _vendorTall.Add(id); else _vendorTall.Remove(id);
                 _vendorWant[id] = to;
                 Repaint();
                 _ = VendorPump(id, name);
-            }, null, Str(app["error"]) != null && !_vendorWant.ContainsKey(id) ? "没切换成功" : !off && running > 0 ? "运行中" : ""));
+            }, null, vnote));
         }
     }
 
@@ -846,6 +856,8 @@ public sealed partial class WallStage
     private readonly HashSet<string> _vendorBusy = new();
     /// <summary>刚做完的（true = 禁用完成），显示一个勾，2.5 秒后回到开关。</summary>
     private readonly Dictionary<string, bool> _vendorDone = new();
+    /// <summary>拨之前这一行有第二行字（运行中 / 没切换成功）：状态字就写在第二行，行高不变。</summary>
+    private readonly HashSet<string> _vendorTall = new();
 
     /// <summary>
     /// 把「想要的状态」交给后台：一次只跑一个；跑完发现又被拨过，就按最新的再跑一次，直到一致。

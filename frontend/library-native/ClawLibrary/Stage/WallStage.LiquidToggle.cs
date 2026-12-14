@@ -91,7 +91,13 @@ public sealed partial class WallStage
             if (m.TryGetValue(key, out var t))
             {
                 bool same = MathF.Abs(t.X - x) < 0.5f && MathF.Abs(t.Cy - cy) < 0.5f && MathF.Abs(t.W - w) < 0.5f;
-                if (!same) { t.RemoveOverlay(); _apTgLive.Remove(t); m[key] = new ApTg { X = x, Cy = cy, W = w, On = on }; }
+                if (!same)
+                {
+                    // 换了位置（比如这一行多了 / 少了第二行字）：在新位置照样走动画
+                    bool flip = t.On != on;
+                    t.RemoveOverlay(); _apTgLive.Remove(t); m[key] = t = new ApTg { X = x, Cy = cy, W = w, On = on };
+                    if (flip && !Reduced) { ApTgStart(host, t, ds.Transform); return; }
+                }
                 else if (t.On != on && !Reduced) { t.On = on; ApTgStart(host, t, ds.Transform); return; }
                 else if (t.Running) { t.On = on; return; }   // 动画还在走，盖着呢
                 else { t.RemoveOverlay(); t.On = on; }
