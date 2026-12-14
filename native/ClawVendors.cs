@@ -4,7 +4,9 @@
 //   ClawVendors.exe set <id> <off|on> <file>   needs admin (the agent starts it with "runas");
 //                                              writes the new state of that app to <file>
 //
-// "Off" = scheduled tasks disabled and stopped, services set to Disabled and stopped, processes closed.
+// "Off" = scheduled tasks disabled and stopped, services set to Disabled and stopped, processes closed,
+// their MSIX packages (apps, Game Bar widgets) set to PackageStatus.Disabled, Start menu shortcuts moved
+// into %ProgramData%\ClawToolbox\vendor-hidden, and Game Bar's OEM first slot handed to the toolbox widget.
 // Nothing is uninstalled. "On" puts tasks back on, services back to automatic, and starts what
 // normally starts at logon. Everything goes through APIs (SCM, Task Scheduler COM, process handles),
 // never sc.exe / schtasks.exe, so a switch takes well under a second.
@@ -23,24 +25,33 @@ static class ClawVendors {
         public string Id, Name;
         public string[] Services, Tasks, Paths;
         public string[] Apps = new string[0];  // started again (as the user, through Explorer) when switched back on
+        // 12-15 jinyu：禁用 = 从机器上「消失」但留在本地，解除后原样回来
+        public string[] Packages = new string[0];   // MSIX package names: disabled with PackageManager.SetPackageStatus
+        public string[] Shortcuts = new string[0];  // Start menu shortcuts (relative to ...\Start Menu\Programs), moved aside
     }
 
     static readonly Vendor[] Vendors = {
         new Vendor { Id = "msi", Name = "MSI Center M", Services = new[] { "MSI Foundation Service" },
             Tasks = new[] { @"\MSI_Center_M_Server", @"\MSI_Center_M_Updater" },
-            Paths = new[] { @"\WindowsApps\9426MICRO-STARINTERNATION.", @"\MSI\MSI Center M\" } },
+            Paths = new[] { @"\WindowsApps\9426MICRO-STARINTERNATION.", @"\MSI\MSI Center M\" },
+            // MSI Center M itself and MSI Quick Settings (its Game Bar widget, which also takes Game Bar's OEM first slot)
+            Packages = new[] { "9426MICRO-STARINTERNATION.64797CC12EF8E", "9426MICRO-STARINTERNATION.MSIQuickSettings" } },
         new Vendor { Id = "clawtweaks", Name = "ClawTweaks", Services = new string[0],
             Tasks = new[] { @"\ClawTweaks\ClawTweaksHelper" },
-            Paths = new[] { @"\WindowsApps\MSIClaw.ClawTweaks", @"\ClawTweaksCenter\" } },
+            Paths = new[] { @"\WindowsApps\MSIClaw.ClawTweaks", @"\ClawTweaksCenter\" },
+            Packages = new[] { "MSIClaw.ClawTweaks" } },
         new Vendor { Id = "intel-dsa", Name = "Intel 驱动与支持助手", Services = new[] { "DSAService", "DSAUpdateService" },
-            Tasks = new string[0], Paths = new[] { @"\Intel\Driver and Support Assistant\" } },
+            Tasks = new string[0], Paths = new[] { @"\Intel\Driver and Support Assistant\" },
+            Shortcuts = new[] { "Intel Driver & Support Assistant.lnk" } },
         new Vendor { Id = "winhanced", Name = "Winhanced", Services = new string[0],
             // The watchdog restarts the others: it goes first.
             Tasks = new[] { @"\WinhancedWatchdog", @"\WinhancedRuntimeRepair", @"\WinhancedWHServiceHost",
                             @"\WinhancedUserSessionHost", @"\WinhancedUiBridge" },
             Paths = new[] { @"\Program Files\Winhanced\", @"\WindowsApps\WinhancedHUD_", @"\WindowsApps\Winhanced_" },
             // The tasks bring back the service, watchdog and HUD; the app window itself is started by the user.
-            Apps = new[] { @"%ProgramFiles%\Winhanced\Winhanced.exe" } },
+            Apps = new[] { @"%ProgramFiles%\Winhanced\Winhanced.exe" },
+            Packages = new[] { "WinhancedHUD", "Winhanced" },
+            Shortcuts = new[] { "Winhanced.lnk" } },
     };
 
     static int Main(string[] args) {
@@ -97,13 +108,20 @@ static class ClawVendors {
             allOff &= !enabled;
             tasks.Add(new Dictionary<string, object> { { "name", t }, { "enabled", enabled } });
         }
+        var packages = new List<object>();
+        foreach (var pk in FindPackages(v)) {
+            installed = true;
+            bool off = PackageDisabled(pk);
+            allOff &= off;
+            packages.Add(new Dictionary<string, object> { { "name", pk.Id.Name }, { "disabled", off } });
+        }
         int count;
         running.TryGetValue(v.Id, out count);
         // A process alone (e.g. a Game Bar widget Windows itself starts) does not make an app "on":
         // the switch is about what starts it. "running" is reported separately.
         return new Dictionary<string, object> {
             { "id", v.Id }, { "name", v.Name }, { "installed", installed || count > 0 },
-            { "services", services }, { "tasks", tasks }, { "running", count },
+            { "services", services }, { "tasks", tasks }, { "packages", packages }, { "running", count },
             { "disabled", installed && allOff },
         };
     }
@@ -234,12 +252,25 @@ static class ClawVendors {
         }
         foreach (string s in v.Services) if (ServiceStart(s) >= 0) { SetStart(s, 4, errors); StopService(s); }
         KillAll(v);
+        // Disabling a package also ends its processes and blocks new launches (Game Bar widget, Start tile).
+        foreach (var pk in FindPackages(v)) {
+            try { if (!PackageDisabled(pk)) Pm().SetPackageStatus(pk.Id.FullName, Windows.Management.Deployment.PackageStatus.Disabled); }
+            catch (Exception e) { errors.Add(pk.Id.Name + " 停用不了：" + e.Message); }
+        }
+        MoveShortcuts(v, true, errors);
+        TakeGameBarSlot(v, errors);
         // A watchdog that was mid-restart can leave one more behind.
         Thread.Sleep(400);
         KillAll(v);
     }
 
     static void Enable(Vendor v, List<string> errors) {
+        foreach (var pk in FindPackages(v)) {
+            try { if (PackageDisabled(pk)) Pm().ClearPackageStatus(pk.Id.FullName, Windows.Management.Deployment.PackageStatus.Disabled); }
+            catch (Exception e) { errors.Add(pk.Id.Name + " 恢复不了：" + e.Message); }
+        }
+        MoveShortcuts(v, false, errors);
+        GiveBackGameBarSlot(v, errors);
         object scheduler = Scheduler();
         foreach (string s in v.Services) if (ServiceStart(s) >= 0) { SetStart(s, 2, errors); StartService(s, errors); }
         foreach (string t in v.Tasks) {
@@ -264,5 +295,86 @@ static class ClawVendors {
             try { Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), "\"" + path + "\"").Dispose(); }
             catch (Exception e) { errors.Add(Path.GetFileName(path) + " 没能打开：" + e.Message); }
         }
+    }
+    // ---------------- packages, shortcuts, Game Bar slot ----------------
+
+    static Windows.Management.Deployment.PackageManager _pm;
+    static Windows.Management.Deployment.PackageManager Pm() { if (_pm == null) _pm = new Windows.Management.Deployment.PackageManager(); return _pm; }
+
+    static List<Windows.ApplicationModel.Package> FindPackages(Vendor v) {
+        var found = new List<Windows.ApplicationModel.Package>();
+        if (v.Packages.Length == 0) return found;
+        try {
+            foreach (var pk in Pm().FindPackagesForUser("")) {
+                string name = pk.Id.Name;
+                foreach (string want in v.Packages) if (string.Equals(name, want, StringComparison.OrdinalIgnoreCase)) found.Add(pk);
+            }
+        } catch (Exception) { }
+        return found;
+    }
+
+    static bool PackageDisabled(Windows.ApplicationModel.Package pk) {
+        try { return pk.Status.Disabled; } catch (Exception) { return false; }
+    }
+
+    static string HiddenRoot { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ClawToolbox", "vendor-hidden"); } }
+
+    static void MoveShortcuts(Vendor v, bool hide, List<string> errors) {
+        string[] menus = {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu), "Programs"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs"),
+        };
+        for (int m = 0; m < menus.Length; m++) {
+            foreach (string rel in v.Shortcuts) {
+                string live = Path.Combine(menus[m], rel), kept = Path.Combine(HiddenRoot, v.Id, m == 0 ? "common" : "user", rel);
+                string from = hide ? live : kept, to = hide ? kept : live;
+                if (!File.Exists(from)) continue;
+                try {
+                    Directory.CreateDirectory(Path.GetDirectoryName(to));
+                    if (File.Exists(to)) File.Delete(to);
+                    File.Move(from, to);
+                } catch (Exception e) { errors.Add(Path.GetFileNameWithoutExtension(rel) + " 的开始菜单图标没挪动：" + e.Message); }
+            }
+        }
+    }
+
+    const string SlotKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\GamingConfiguration", SlotValue = "OEMGameBarWidget";
+    const string OurWidget = "ClawToolbox.GameBarWidget_ba3r68zr466za";
+
+    static string SlotFile(Vendor v) { return Path.Combine(HiddenRoot, v.Id, "gamebar-slot.txt"); }
+
+    /// <summary>Game Bar 第一格（OEM 小组件）是这家的：记下来，换成工具箱的小组件（装了的话）。</summary>
+    static void TakeGameBarSlot(Vendor v, List<string> errors) {
+        try {
+            using (var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(SlotKey, true)) {
+                if (key == null) return;
+                string cur = key.GetValue(SlotValue) as string;
+                if (string.IsNullOrEmpty(cur)) return;
+                bool theirs = false;
+                foreach (string pk in v.Packages) if (cur.StartsWith(pk + "_", StringComparison.OrdinalIgnoreCase)) theirs = true;
+                if (!theirs) return;
+                Directory.CreateDirectory(Path.GetDirectoryName(SlotFile(v)));
+                File.WriteAllText(SlotFile(v), cur, new UTF8Encoding(false));
+                bool ours = false;
+                try { foreach (var pk in Pm().FindPackagesForUser("")) if (pk.Id.FamilyName == OurWidget) ours = true; } catch (Exception) { }
+                if (ours) key.SetValue(SlotValue, OurWidget);
+                else key.DeleteValue(SlotValue, false);
+            }
+        } catch (Exception e) { errors.Add("Game Bar 第一格没换过来：" + e.Message); }
+    }
+
+    /// <summary>解除禁用：第一格还是禁用时换上的（工具箱或空着），就还给原来那家。</summary>
+    static void GiveBackGameBarSlot(Vendor v, List<string> errors) {
+        string file = SlotFile(v);
+        if (!File.Exists(file)) return;
+        try {
+            string old = File.ReadAllText(file).Trim();
+            using (var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(SlotKey, true)) {
+                if (key == null) return;
+                string cur = key.GetValue(SlotValue) as string;
+                if (old.Length > 0 && (string.IsNullOrEmpty(cur) || cur == OurWidget)) key.SetValue(SlotValue, old);
+            }
+            File.Delete(file);
+        } catch (Exception e) { errors.Add("Game Bar 第一格没还回去：" + e.Message); }
     }
 }
