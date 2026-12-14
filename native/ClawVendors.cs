@@ -259,6 +259,7 @@ static class ClawVendors {
         }
         MoveShortcuts(v, true, errors);
         TakeGameBarSlot(v, errors);
+        HideGameBarWidgets(v, true, errors);
         // A watchdog that was mid-restart can leave one more behind.
         Thread.Sleep(400);
         KillAll(v);
@@ -271,6 +272,7 @@ static class ClawVendors {
         }
         MoveShortcuts(v, false, errors);
         GiveBackGameBarSlot(v, errors);
+        HideGameBarWidgets(v, false, errors);
         object scheduler = Scheduler();
         foreach (string s in v.Services) if (ServiceStart(s) >= 0) { SetStart(s, 2, errors); StartService(s, errors); }
         foreach (string t in v.Tasks) {
@@ -376,5 +378,61 @@ static class ClawVendors {
             }
             File.Delete(file);
         } catch (Exception e) { errors.Add("Game Bar 第一格没还回去：" + e.Message); }
+    }
+    // Game Bar 照样列出停用了的包的小组件（只是打不开）。它自己的「在小组件菜单中显示」和收藏存在
+    // profileDataSettings.txt 的 settingsStorage["widget_<包家族名>_<应用>_<小组件>"] 里：
+    // homeMenuVisibleUser / isFavorite。禁用时都改成 false（原值记在 vendor-hidden\<id>\gamebar-widgets.json），解除时还原。
+    // Game Bar 开着会用内存里的设置把文件写回去，所以先把它关掉（下次 Win+G 会重新打开）。
+    static string GameBarProfile { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Packages", "Microsoft.XboxGamingOverlay_8wekyb3d8bbwe", "LocalState", "profileDataSettings.txt"); } }
+    static readonly string[] WidgetFlags = { "homeMenuVisibleUser", "isFavorite" };
+
+    static void HideGameBarWidgets(Vendor v, bool hide, List<string> errors) {
+        if (v.Packages.Length == 0 || !File.Exists(GameBarProfile)) return;
+        string memo = Path.Combine(HiddenRoot, v.Id, "gamebar-widgets.json");
+        if (!hide && !File.Exists(memo)) return;
+        try {
+            var json = new JavaScriptSerializer();
+            var families = new List<string>();
+            foreach (var pk in FindPackages(v)) families.Add(pk.Id.FamilyName);
+            foreach (var p in Process.GetProcessesByName("GameBar")) { try { p.Kill(); p.WaitForExit(3000); } catch (Exception) { } p.Dispose(); }
+            var root = json.DeserializeObject(File.ReadAllText(GameBarProfile)) as Dictionary<string, object>;
+            var profile = root == null ? null : root["profile"] as Dictionary<string, object>;
+            object st;
+            if (profile == null || !profile.TryGetValue("settingsStorage", out st) || !(st is Dictionary<string, object>)) return;
+            var storage = (Dictionary<string, object>)st;
+            if (hide) {
+                var old = new Dictionary<string, object>();
+                foreach (string key in new List<string>(storage.Keys)) {
+                    bool theirs = false;
+                    foreach (string f in families) if (key.StartsWith("widget_" + f + "_", StringComparison.OrdinalIgnoreCase)) theirs = true;
+                    var w = storage[key] as Dictionary<string, object>;
+                    if (!theirs || w == null) continue;
+                    var was = new Dictionary<string, object>();
+                    foreach (string flag in WidgetFlags) { object x; was[flag] = w.TryGetValue(flag, out x) ? x : null; w[flag] = false; }
+                    old[key] = was;
+                }
+                if (old.Count == 0) return;
+                // 已经藏过一次（重复禁用）就别用藏后的 false 覆盖原值
+                if (!File.Exists(memo)) {
+                    Directory.CreateDirectory(Path.GetDirectoryName(memo));
+                    File.WriteAllText(memo, json.Serialize(old), new UTF8Encoding(false));
+                }
+            } else {
+                var old = json.DeserializeObject(File.ReadAllText(memo)) as Dictionary<string, object>;
+                if (old != null)
+                    foreach (var kv in old) {
+                        object wo; var was = kv.Value as Dictionary<string, object>;
+                        if (was == null || !storage.TryGetValue(kv.Key, out wo) || !(wo is Dictionary<string, object>)) continue;
+                        var w = (Dictionary<string, object>)wo;
+                        foreach (string flag in WidgetFlags) {
+                            object x;
+                            if (was.TryGetValue(flag, out x) && x != null) w[flag] = x; else w.Remove(flag);
+                        }
+                    }
+                File.Delete(memo);
+            }
+            File.WriteAllText(GameBarProfile, json.Serialize(root), new UTF8Encoding(false));
+        } catch (Exception e) { errors.Add("Game Bar 里的小组件没藏好：" + e.Message); }
     }
 }
