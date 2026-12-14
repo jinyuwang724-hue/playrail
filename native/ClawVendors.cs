@@ -115,6 +115,10 @@ static class ClawVendors {
             allOff &= off;
             packages.Add(new Dictionary<string, object> { { "name", pk.Id.Name }, { "disabled", off } });
         }
+        foreach (var h in ReadHidden(v)) {
+            installed = true;
+            packages.Add(new Dictionary<string, object> { { "name", h["name"] }, { "disabled", true }, { "hidden", true } });
+        }
         int count;
         running.TryGetValue(v.Id, out count);
         // A process alone (e.g. a Game Bar widget Windows itself starts) does not make an app "on":
@@ -253,10 +257,7 @@ static class ClawVendors {
         foreach (string s in v.Services) if (ServiceStart(s) >= 0) { SetStart(s, 4, errors); StopService(s); }
         KillAll(v);
         // Disabling a package also ends its processes and blocks new launches (Game Bar widget, Start tile).
-        foreach (var pk in FindPackages(v)) {
-            try { if (!PackageDisabled(pk)) Pm().SetPackageStatus(pk.Id.FullName, Windows.Management.Deployment.PackageStatus.Disabled); }
-            catch (Exception e) { errors.Add(pk.Id.Name + " 停用不了：" + e.Message); }
-        }
+        HidePackages(v, errors);
         MoveShortcuts(v, true, errors);
         TakeGameBarSlot(v, errors);
         HideGameBarWidgets(v, true, errors);
@@ -266,10 +267,7 @@ static class ClawVendors {
     }
 
     static void Enable(Vendor v, List<string> errors) {
-        foreach (var pk in FindPackages(v)) {
-            try { if (PackageDisabled(pk)) Pm().ClearPackageStatus(pk.Id.FullName, Windows.Management.Deployment.PackageStatus.Disabled); }
-            catch (Exception e) { errors.Add(pk.Id.Name + " 恢复不了：" + e.Message); }
-        }
+        ShowPackages(v, errors);
         MoveShortcuts(v, false, errors);
         GiveBackGameBarSlot(v, errors);
         HideGameBarWidgets(v, false, errors);
@@ -434,5 +432,125 @@ static class ClawVendors {
             }
             File.WriteAllText(GameBarProfile, json.Serialize(root), new UTF8Encoding(false));
         } catch (Exception e) { errors.Add("Game Bar 里的小组件没藏好：" + e.Message); }
+    }
+    // ---------------- packages: hide (unregister, keep staged) / show (register again) ----------------
+    // 12-15：PackageStatus.Disabled 只让它打不开，Game Bar 照样列出小组件。所以禁用 =
+    //   预置给所有用户（安装文件就一直留在 WindowsApps，叫「已暂存」）→ 备份应用数据 → 从当前用户注销。
+    // 解除 = 按原来的安装目录重新登记（Add-AppxPackage -Register …\AppxManifest.xml -DisableDevelopmentMode）
+    //   → 放回应用数据 → 原来没预置的撤掉预置。记录在 vendor-hidden\<id>\packages.json。
+    // 注销 / 登记走 PowerShell 的 Appx 命令：PackageManager.RemovePackageAsync 在这里回报成功却没注销（12-15 实测）。
+
+    static string HiddenFile(Vendor v) { return Path.Combine(HiddenRoot, v.Id, "packages.json"); }
+
+    static List<Dictionary<string, object>> ReadHidden(Vendor v) {
+        var list = new List<Dictionary<string, object>>();
+        try {
+            if (!File.Exists(HiddenFile(v))) return list;
+            var arr = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(HiddenFile(v))) as object[];
+            if (arr != null) foreach (object o in arr) { var d = o as Dictionary<string, object>; if (d != null) list.Add(d); }
+        } catch (Exception) { }
+        return list;
+    }
+
+    static void WriteHidden(Vendor v, List<Dictionary<string, object>> list) {
+        string file = HiddenFile(v);
+        if (list.Count == 0) { if (File.Exists(file)) File.Delete(file); return; }
+        Directory.CreateDirectory(Path.GetDirectoryName(file));
+        File.WriteAllText(file, new JavaScriptSerializer().Serialize(list), new UTF8Encoding(false));
+    }
+
+    static string Ps(string script) {
+        var info = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; " + script.Replace("\"", "\\\"") + "\"") {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true,
+            StandardErrorEncoding = Encoding.UTF8, StandardOutputEncoding = Encoding.UTF8,
+        };
+        using (var proc = Process.Start(info)) {
+            string err = proc.StandardError.ReadToEnd();
+            proc.StandardOutput.ReadToEnd();
+            proc.WaitForExit(60000);
+            return proc.ExitCode == 0 ? null : (err.Trim().Length > 0 ? err.Trim().Split('\n')[0].Trim() : "exit " + proc.ExitCode);
+        }
+    }
+
+    static bool Provisioned(string family) {
+        try { foreach (var pk in Pm().FindProvisionedPackages()) if (pk.Id.FamilyName == family) return true; } catch (Exception) { }
+        return false;
+    }
+
+    static string AppData(string family) {
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages", family);
+    }
+
+    static void CopyDir(string from, string to) {
+        Directory.CreateDirectory(to);
+        foreach (string f in Directory.GetFiles(from)) { try { File.Copy(f, Path.Combine(to, Path.GetFileName(f)), true); } catch (Exception) { } }
+        foreach (string d in Directory.GetDirectories(from)) CopyDir(d, Path.Combine(to, Path.GetFileName(d)));
+    }
+
+    static void HidePackages(Vendor v, List<string> errors) {
+        var hidden = ReadHidden(v);
+        foreach (var pk in FindPackages(v)) {
+            string name = pk.Id.Name, family = pk.Id.FamilyName, full = pk.Id.FullName, location;
+            try { location = pk.InstalledLocation.Path; } catch (Exception) { location = null; }
+            if (location == null) { errors.Add(name + " 找不到安装目录，没有藏"); continue; }
+            // 稀疏包（身份包，程序在外部目录，如 Winhanced.Identity.msix）注销后 WindowsApps 里什么都不留、要原 msix 才装得回：
+            // 这种不注销，只停用（它也没有 Game Bar 小组件）
+            bool sparse = false;
+            try { sparse = File.ReadAllText(Path.Combine(location, "AppxManifest.xml")).IndexOf("AllowExternalContent", StringComparison.OrdinalIgnoreCase) >= 0; } catch (Exception) { sparse = true; }
+            if (sparse) {
+                try { if (!PackageDisabled(pk)) Pm().SetPackageStatus(full, Windows.Management.Deployment.PackageStatus.Disabled); }
+                catch (Exception e) { errors.Add(name + " 停用不了：" + e.Message); }
+                continue;
+            }
+            bool wasProvisioned = Provisioned(family);
+            try {
+                if (!wasProvisioned) {
+                    var op = Pm().ProvisionPackageForAllUsersAsync(family);
+                    while (op.Status == Windows.Foundation.AsyncStatus.Started) Thread.Sleep(50);
+                    if (op.Status != Windows.Foundation.AsyncStatus.Completed) throw new Exception("预置失败（" + op.Status + "）");
+                    var res = op.GetResults();
+                    if (res.ExtendedErrorCode != null) throw new Exception("预置失败：" + res.ErrorText);
+                    if (!Provisioned(family)) throw new Exception("预置后查不到");
+                }
+                // 应用数据跟着用户注销会被删掉：先拷出来
+                string data = AppData(family);
+                if (Directory.Exists(data)) CopyDir(data, Path.Combine(HiddenRoot, v.Id, "appdata", family));
+                hidden.RemoveAll(h => (h["family"] as string) == family);
+                hidden.Add(new Dictionary<string, object> { { "name", name }, { "family", family }, { "fullName", full },
+                    { "location", location }, { "provisionedBefore", wasProvisioned } });
+                WriteHidden(v, hidden);
+                string err = Ps("Remove-AppxPackage -Package '" + full + "'");
+                if (err != null) throw new Exception(err);
+                if (!File.Exists(Path.Combine(location, "AppxManifest.xml"))) errors.Add(name + " 注销后安装文件不见了");
+            } catch (Exception e) {
+                errors.Add(name + " 没藏起来：" + e.Message);
+                // 至少让它打不开
+                try { Pm().SetPackageStatus(full, Windows.Management.Deployment.PackageStatus.Disabled); } catch (Exception) { }
+            }
+        }
+    }
+
+    static void ShowPackages(Vendor v, List<string> errors) {
+        var hidden = ReadHidden(v);
+        foreach (var h in hidden.ToArray()) {
+            string name = h["name"] as string, family = h["family"] as string, location = h["location"] as string;
+            try {
+                string err = Ps("Add-AppxPackage -Register '" + Path.Combine(location, "AppxManifest.xml") + "' -DisableDevelopmentMode");
+                if (err != null) throw new Exception(err);
+                string kept = Path.Combine(HiddenRoot, v.Id, "appdata", family);
+                if (Directory.Exists(kept)) { CopyDir(kept, AppData(family)); Directory.Delete(kept, true); }
+                if (!(h.ContainsKey("provisionedBefore") && h["provisionedBefore"] is bool && (bool)h["provisionedBefore"])) {
+                    var op = Pm().DeprovisionPackageForAllUsersAsync(family);
+                    while (op.Status == Windows.Foundation.AsyncStatus.Started) Thread.Sleep(50);
+                }
+                hidden.Remove(h);
+            } catch (Exception e) { errors.Add(name + " 没恢复：" + e.Message); }
+        }
+        WriteHidden(v, hidden);
+        // 早先（只停用、没注销时）留下的停用标记
+        foreach (var pk in FindPackages(v)) {
+            try { if (PackageDisabled(pk)) Pm().ClearPackageStatus(pk.Id.FullName, Windows.Management.Deployment.PackageStatus.Disabled); }
+            catch (Exception e) { errors.Add(pk.Id.Name + " 恢复不了：" + e.Message); }
+        }
     }
 }
