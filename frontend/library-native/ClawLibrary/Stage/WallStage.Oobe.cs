@@ -1073,7 +1073,8 @@ public sealed partial class WallStage
     {
         bool installed = await ObInstallStepAsync("agent");
         if (!installed) return false;
-        if (!await ObInstallStepAsync("sleep") || !await ObInstallStepAsync("edge-swipe") || !await ObInstallStepAsync("shell")) return false;
+        // 12-16 按键测试：11-25 去掉游戏模式时安装脚本已经没有 edge-swipe / shell 两步了，这里还在等 → 首次设置的「后台」一步永远失败
+        if (!await ObInstallStepAsync("sleep")) return false;
         if (_obAgentReady != null && _obAgentReady.Task.IsCompleted && _obAgentReady.Task.Result) return true;
         long until = NowMs + 30000;
         while (NowMs < until && _ob != null)

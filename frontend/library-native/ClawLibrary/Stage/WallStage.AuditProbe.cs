@@ -218,7 +218,7 @@ public sealed partial class WallStage
 
         async Task AuditRow(string id, string cat, PerfRow r)
         {
-            if (AuditPressOnly != null && !AuditPressOnly.Contains(r.Title)) return;
+            if (AuditPressOnly != null && !AuditPressOnly.Contains(r.Title)) { Log.Info($"recpress pass {id}/{cat}/{r.Title}{(r.Disabled ? " (disabled)" : "")}"); return; }
             count++;
             string kind = Kind(r);
             string title = r.Title;
@@ -269,6 +269,8 @@ public sealed partial class WallStage
                     _connectCancel?.Cancel();
                     await Task.Delay(2000);
                 }
+                // 按键测试：弹出的输入框（密钥等）只看能不能打开，不提交
+                if (AuditPressOnly != null && StEditing) { rec["editOpened"] = true; StEditEnd(false); await Task.Delay(500); }
                 string modal1 = Modal();
                 int i1 = FindRow(title, near);
                 string after = i1 >= 0 ? Desc(SettingsRows[i1], kind) : "(没了)";
@@ -453,6 +455,14 @@ public sealed partial class WallStage
         {
             if (_cs?.Page is not { } home || home.Items.Count == 0) { Log.Info("recaudit game: no items"); return; }
             var g = home.Items[0];
+            // 按键测试测手柄预设：要一款认得出主程序的游戏（预设那几行只在能做游戏配置档时出现）
+            if (AuditPressOnly?.Contains("保存为预设") == true)
+                foreach (var c in home.Items.Take(30))
+                {
+                    _ = RsConfigPage(c);
+                    for (int w = 0; w < 25 && _gsState == null; w++) await Task.Delay(200);
+                    if (Str((_gsState?["pad"] as JsonObject)?["exe"]) != null) { g = c; break; }
+                }
             Log.Info($"recaudit game config: {g.Title}");
             foreach (var sub in new[] { "小黄鸭", "Magpie", "手柄档位", "功耗档位" })
             {
@@ -476,6 +486,19 @@ public sealed partial class WallStage
                     page.Rows = page.Build();
                     Log.Info($"recaudit game {sub}: turned on for sub-options ({page.Rows.Count} rows)");
                 }
+                // 按键测试：预设那几行只有「按键映射 = 游戏配置档」时才出现；是全局的话先切过去，测完切回
+                bool padTurned = false;
+                if (AuditPressOnly != null && sub == "手柄档位" && AuditPressOnly.Contains("保存为预设"))
+                {
+                    for (int w = 0; w < 10 && page.Rows.FindIndex(r => r.Title == "按键映射") < 0; w++) { await Task.Delay(1000); page.Rows = page.Build(); }
+                    int mi = page.Rows.FindIndex(r => r.Title == "按键映射");
+                    if (mi >= 0 && page.Rows[mi].Current?.Invoke() == 0)
+                    {
+                        page.Rows[mi].Choose?.Invoke(1); padTurned = true;
+                        await Task.Delay(4000); await GameReload(rs); page.Rows = page.Build();
+                        Log.Info($"recaudit game 手柄档位: per-game mapping on for preset rows ({page.Rows.Count} rows)");
+                    }
+                }
                 for (int i = turnedOn ? 1 : 0; i < 60; i++)
                 {
                     MarkInput();
@@ -491,6 +514,15 @@ public sealed partial class WallStage
                     await Task.Delay(2500); await GameReload(rs);
                     page.Rows = page.Build();
                     Write(new JsonObject { ["page"] = "game", ["cat"] = sub, ["title"] = sub + "（测完关回去）", ["verdict"] = page.Rows.FirstOrDefault()?.IsOn?.Invoke() == false ? "ok" : "not-restored" });
+                }
+                if (padTurned && _rs == rs && rs.Stack.Count > 0 && rs.Stack[^1] == page)
+                {
+                    page.Rows = page.Build();
+                    int mi = page.Rows.FindIndex(r => r.Title == "按键映射");
+                    if (mi >= 0) page.Rows[mi].Choose?.Invoke(0);
+                    await Task.Delay(4000); await GameReload(rs); page.Rows = page.Build();
+                    mi = page.Rows.FindIndex(r => r.Title == "按键映射");
+                    Write(new JsonObject { ["page"] = "game", ["cat"] = sub, ["title"] = "按键映射（测完切回全局）", ["verdict"] = mi >= 0 && page.Rows[mi].Current?.Invoke() == 0 ? "ok" : "not-restored" });
                 }
                 RsCloseAll(instant: true);
                 await Task.Delay(600);
@@ -519,7 +551,7 @@ public sealed partial class WallStage
         async Task AuditRsRow(string sub, RsState rs, RsPage page, int i)
         {
             var r = page.Rows[i];
-            if (AuditPressOnly != null && !AuditPressOnly.Contains(r.Title)) return;
+            if (AuditPressOnly != null && !AuditPressOnly.Contains(r.Title)) { Log.Info($"recpress pass game/{sub}/{r.Title} {r.Kind}"); return; }
             count++;
             string kind = r.Kind.ToString().ToLowerInvariant();
             string title = r.Title;
@@ -534,6 +566,9 @@ public sealed partial class WallStage
                 int depth = rs.Stack.Count;
                 RsActivate();
                 await Task.Delay(2000);
+                // 按键测试：保存为预设会弹输入框，填个名字提交；删除要按两下确认
+                if (AuditPressOnly != null && title == "保存为预设" && StEditing && _stEditBox != null) { rec["typed"] = "按钮测试预设"; _stEditBox.Text = "按钮测试预设"; StEditEnd(true); await Task.Delay(5000); depth = rs.Stack.Count; }
+                if (AuditPressOnly != null && title == "删除这个预设") { RsActivate(); await Task.Delay(5000); }
                 bool opened = _rs != rs || rs.Stack.Count != depth || page.Open >= 0;
                 string after = _rs == rs ? RsDesc(RsFind(page, title, i)) : "(浮窗关了)";
                 for (int k = 0; k < 4 && _rs == rs && (rs.Stack.Count > depth || page.Open >= 0); k++) { RsBack(); await Task.Delay(400); }
