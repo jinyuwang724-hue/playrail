@@ -481,6 +481,32 @@ static class ClawVendors {
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages", family);
     }
 
+    /// <summary>删目录：先把只读 / 隐藏 / 系统属性去掉（应用数据里的注册表日志是隐藏 + 系统），删不掉的跳过。</summary>
+    static void DeleteDir(string dir) {
+        if (!Directory.Exists(dir)) return;
+        try {
+            foreach (string f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories)) { try { File.SetAttributes(f, FileAttributes.Normal); } catch (Exception) { } }
+            foreach (string d in Directory.GetDirectories(dir, "*", SearchOption.AllDirectories)) { try { new DirectoryInfo(d).Attributes = FileAttributes.Directory; } catch (Exception) { } }
+            Directory.Delete(dir, true);
+        } catch (Exception) { }
+    }
+
+    /// <summary>稀疏包（身份包）：外部程序目录 + 装它用的 msix。外部目录优先问系统，问不到就从清单里的可执行文件路径找不到时放弃。</summary>
+    static string SparseExternal(Windows.ApplicationModel.Package pk) {
+        try { var p = pk.EffectiveExternalPath; if (!string.IsNullOrEmpty(p) && Directory.Exists(p)) return p; } catch (Exception) { }
+        return null;
+    }
+
+    static string SparseMsix(string external, string name) {
+        try {
+            var all = new List<string>(Directory.GetFiles(external, "*.msix", SearchOption.TopDirectoryOnly));
+            if (all.Count == 0) all.AddRange(Directory.GetFiles(external, "*.msix", SearchOption.AllDirectories));
+            foreach (string f in all) if (Path.GetFileName(f).StartsWith(name + ".", StringComparison.OrdinalIgnoreCase)) return f;
+            if (all.Count == 1) return all[0];
+        } catch (Exception) { }
+        return null;
+    }
+
     static void CopyDir(string from, string to) {
         Directory.CreateDirectory(to);
         foreach (string f in Directory.GetFiles(from)) { try { File.Copy(f, Path.Combine(to, Path.GetFileName(f)), true); } catch (Exception) { } }
@@ -494,12 +520,36 @@ static class ClawVendors {
             try { location = pk.InstalledLocation.Path; } catch (Exception) { location = null; }
             if (location == null) { errors.Add(name + " 找不到安装目录，没有藏"); continue; }
             // 稀疏包（身份包，程序在外部目录，如 Winhanced.Identity.msix）注销后 WindowsApps 里什么都不留、要原 msix 才装得回：
-            // 这种不注销，只停用（它也没有 Game Bar 小组件）
+            // 12-16 起把 msix 存一份到 vendor-hidden，记下外部目录，再注销；恢复时用存的 msix + 外部目录装回去。
+            // 找不到外部目录或 msix 就退回只停用（至少打不开）
             bool sparse = false;
             try { sparse = File.ReadAllText(Path.Combine(location, "AppxManifest.xml")).IndexOf("AllowExternalContent", StringComparison.OrdinalIgnoreCase) >= 0; } catch (Exception) { sparse = true; }
             if (sparse) {
-                try { if (!PackageDisabled(pk)) Pm().SetPackageStatus(full, Windows.Management.Deployment.PackageStatus.Disabled); }
-                catch (Exception e) { errors.Add(name + " 停用不了：" + e.Message); }
+                string ext = SparseExternal(pk), msix = ext == null ? null : SparseMsix(ext, name);
+                if (msix == null) {
+                    try { if (!PackageDisabled(pk)) Pm().SetPackageStatus(full, Windows.Management.Deployment.PackageStatus.Disabled); }
+                    catch (Exception e) { errors.Add(name + " 停用不了：" + e.Message); }
+                    continue;
+                }
+                try {
+                    string keep = Path.Combine(HiddenRoot, v.Id, "sparse", Path.GetFileName(msix));
+                    Directory.CreateDirectory(Path.GetDirectoryName(keep));
+                    File.Copy(msix, keep, true);
+                    string data = AppData(family), dest = Path.Combine(HiddenRoot, v.Id, "appdata", family);
+                    DeleteDir(dest);
+                    if (Directory.Exists(data)) CopyDir(data, dest);
+                    // 停用标记先清掉：带着它注销，装回来时还是停用的
+                    try { if (PackageDisabled(pk)) Pm().ClearPackageStatus(full, Windows.Management.Deployment.PackageStatus.Disabled); } catch (Exception) { }
+                    hidden.RemoveAll(h => (h["family"] as string) == family);
+                    hidden.Add(new Dictionary<string, object> { { "name", name }, { "family", family }, { "fullName", full },
+                        { "location", location }, { "sparse", true }, { "msix", keep }, { "external", ext } });
+                    WriteHidden(v, hidden);
+                    string err = Ps("Remove-AppxPackage -Package '" + full + "'");
+                    if (err != null) throw new Exception(err);
+                } catch (Exception e) {
+                    errors.Add(name + " 没藏起来：" + e.Message);
+                    try { Pm().SetPackageStatus(full, Windows.Management.Deployment.PackageStatus.Disabled); } catch (Exception) { }
+                }
                 continue;
             }
             bool wasProvisioned = Provisioned(family);
@@ -513,8 +563,9 @@ static class ClawVendors {
                     if (!Provisioned(family)) throw new Exception("预置后查不到");
                 }
                 // 应用数据跟着用户注销会被删掉：先拷出来
-                string data = AppData(family);
-                if (Directory.Exists(data)) CopyDir(data, Path.Combine(HiddenRoot, v.Id, "appdata", family));
+                string data = AppData(family), dest = Path.Combine(HiddenRoot, v.Id, "appdata", family);
+                DeleteDir(dest);
+                if (Directory.Exists(data)) CopyDir(data, dest);
                 hidden.RemoveAll(h => (h["family"] as string) == family);
                 hidden.Add(new Dictionary<string, object> { { "name", name }, { "family", family }, { "fullName", full },
                     { "location", location }, { "provisionedBefore", wasProvisioned } });
@@ -534,12 +585,16 @@ static class ClawVendors {
         var hidden = ReadHidden(v);
         foreach (var h in hidden.ToArray()) {
             string name = h["name"] as string, family = h["family"] as string, location = h["location"] as string;
+            bool isSparse = h.ContainsKey("sparse") && h["sparse"] is bool && (bool)h["sparse"];
             try {
-                string err = Ps("Add-AppxPackage -Register '" + Path.Combine(location, "AppxManifest.xml") + "' -DisableDevelopmentMode");
+                string err = isSparse
+                    ? Ps("Add-AppxPackage -Path '" + (h["msix"] as string) + "' -ExternalLocation '" + (h["external"] as string) + "'")
+                    : Ps("Add-AppxPackage -Register '" + Path.Combine(location, "AppxManifest.xml") + "' -DisableDevelopmentMode");
                 if (err != null) throw new Exception(err);
                 string kept = Path.Combine(HiddenRoot, v.Id, "appdata", family);
-                if (Directory.Exists(kept)) { CopyDir(kept, AppData(family)); Directory.Delete(kept, true); }
-                if (!(h.ContainsKey("provisionedBefore") && h["provisionedBefore"] is bool && (bool)h["provisionedBefore"])) {
+                if (Directory.Exists(kept)) { CopyDir(kept, AppData(family)); DeleteDir(kept); }
+                if (isSparse) { try { File.Delete(h["msix"] as string); } catch (Exception) { } }
+                if (!isSparse && !(h.ContainsKey("provisionedBefore") && h["provisionedBefore"] is bool && (bool)h["provisionedBefore"])) {
                     var op = Pm().DeprovisionPackageForAllUsersAsync(family);
                     while (op.Status == Windows.Foundation.AsyncStatus.Started) Thread.Sleep(50);
                 }
