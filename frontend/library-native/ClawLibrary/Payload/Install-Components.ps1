@@ -63,6 +63,8 @@ function Assert-Payload {
         $source = Join-Path $payload 'sleep\app'
         $bundle = Get-Content -Raw -LiteralPath (Join-Path $source 'enhanced-bundle.json') | ConvertFrom-Json
         foreach ($file in $bundle.files.PSObject.Properties) {
+            # 12-16 实测：打包成 MSIX 时 .pdb（调试符号）不会带进去，装好的游戏库里没有它；它也用不上，不核对
+            if ($file.Name -like '*.pdb') { continue }
             $path = Join-Path $source $file.Name
             if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or (Get-FileHash -LiteralPath $path).Hash -ne $file.Value) {
                 throw "Power animation bundle failed verification: $($file.Name)"
@@ -232,8 +234,10 @@ function Install-AgentStep {
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Agent release file is missing: $file" }
     }
     $oldTask = if ($task) { Export-ScheduledTask -TaskPath $taskPath -TaskName Agent }
-    Stop-Agent
     try {
+        # 12-16 实测：先停旧后台再改任务的话，Decky 插件发现后台断了会马上 schtasks /run，
+        # 那时任务还指着旧后台，旧的又起来了，新的撞单实例锁退出 →「New agent did not start」。
+        # 所以先把任务改成新后台，再停旧的；停完要是有人抢先拉起了旧的，再停一次。
         $action = New-ScheduledTaskAction -Execute $next.python -Argument ('"' + $next.agent + '"') -WorkingDirectory (Split-Path -Parent $next.agent)
         $trigger = New-ScheduledTaskTrigger -AtLogOn -User $User
         $principal = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Limited
@@ -242,13 +246,19 @@ function Install-AgentStep {
             -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
         Register-ScheduledTask -TaskPath $taskPath -TaskName Agent -Action $action -Trigger $trigger -Principal $principal `
             -Settings $settings -Description 'Claw handheld toolbox agent: power, fan, OSD, rumble and buttons without Steam.' -Force | Out-Null
+        Stop-Agent
         Start-Agent
-        if (-not (Wait-Agent 40 $next.agent)) { throw 'New agent did not start.' }
+        if (-not (Wait-Agent 40 $next.agent)) {
+            Stop-Agent
+            Start-Agent
+            if (-not (Wait-Agent 40 $next.agent)) { throw 'New agent did not start.' }
+        }
         Write-Json $currentPath $next
     } catch {
         $failure = $_
         try {
             Stop-ScheduledTask -TaskPath $taskPath -TaskName Agent -ErrorAction SilentlyContinue
+            try { Stop-Agent } catch { }
             Restore-Task Agent $oldTask
             if ($oldTask) {
                 Start-Agent

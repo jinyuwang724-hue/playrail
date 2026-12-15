@@ -608,6 +608,13 @@ public static class Bench
                 case "recauditpad": await s.RecAuditAsync(press: true, new[] { "pad" }); break;
                 case "recauditgame": await s.RecAuditAsync(press: true, new[] { "game" }); break;
                 case "recauditdisp": await s.RecAuditAsync(press: true, new[] { "game", "disp", "specials" }, full: true); break;
+                case "recpress":
+                {
+                    var lines = File.ReadAllLines(Path.Combine(App.CacheDir, "rec", "press.txt")).Select(l => l.Trim()).Where(l => l.Length > 0).ToArray();
+                    WallStage.AuditPressOnly = new HashSet<string>(lines.Skip(1));
+                    await s.RecAuditAsync(press: true, lines[0].Split(','), full: true);
+                    break;
+                }
                 case "recauditfull": await s.RecAuditAsync(press: true, new[] { "game", "pad", "perf", "disp", "sys", "set" }, full: true); break;
                 case "recanim": await s.RecAnimAsync(); break;
                 case "recaccent": await s.RecAccentAsync(); break;

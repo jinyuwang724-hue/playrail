@@ -26,13 +26,16 @@ public sealed partial class WallStage
     /// <summary>全测里单独测的（改了以后界面整个换掉，通用流程找不回这一行）。</summary>
     private static readonly HashSet<string> AuditSpecial = new() { "界面语言", "主题", "预览屏保" };
 
+    /// <summary>12-16 --state=recpress：只按这些标题（rec\press.txt 第一行页面，后面每行一个标题），连 AuditNever 里的也按。</summary>
+    internal static HashSet<string>? AuditPressOnly;
+
     internal async Task RecAuditAsync(bool press, string[]? only = null, bool full = false)
     {
         bool specialsOnly = only?.Contains("specials") == true;
         await Task.Delay(3000);
         string dir = Path.Combine(App.CacheDir, "rec");
         Directory.CreateDirectory(dir);
-        string outPath = Path.Combine(dir, full ? "audit-full.jsonl" : press ? (only == null ? "audit.jsonl" : "audit-" + string.Join("-", only) + ".jsonl") : "audit-list.jsonl");
+        string outPath = Path.Combine(dir, AuditPressOnly != null ? "press.jsonl" : full ? "audit-full.jsonl" : press ? (only == null ? "audit.jsonl" : "audit-" + string.Join("-", only) + ".jsonl") : "audit-list.jsonl");
         File.WriteAllText(outPath, "");
         var calls = new List<string>();
         var warns = new List<string>();
@@ -51,7 +54,7 @@ public sealed partial class WallStage
                 try { await AuditPage(page); }
                 catch (Exception ex) { Log.Warn($"recaudit page {page}: {ex}"); }
             }
-            if (full || specialsOnly) { try { await AuditSpecials(); } catch (Exception ex) { Log.Warn($"recaudit specials: {ex}"); } }
+            if ((full && AuditPressOnly == null) || specialsOnly) { try { await AuditSpecials(); } catch (Exception ex) { Log.Warn($"recaudit specials: {ex}"); } }
         }
         finally
         {
@@ -215,6 +218,7 @@ public sealed partial class WallStage
 
         async Task AuditRow(string id, string cat, PerfRow r)
         {
+            if (AuditPressOnly != null && !AuditPressOnly.Contains(r.Title)) return;
             count++;
             string kind = Kind(r);
             string title = r.Title;
@@ -224,7 +228,7 @@ public sealed partial class WallStage
             if (!press || r.Disabled || kind is "info" or "card" or "swatch" or "colorpicker") { rec["verdict"] = press ? "not-tested" : "listed"; Write(rec); return; }
             string text = $"{r.Title} {r.Value} {r.Pill} {r.Note}";
             if (full && AuditSpecial.Contains(title)) { rec["verdict"] = "special"; Write(rec); return; }
-            if (full ? cat == "更新" || AuditNever.IsMatch(title) : AuditSkipCats.Contains(cat) || (kind == "action" ? AuditRiskyAction.IsMatch(text) : AuditRiskyChange.IsMatch(r.Title))) { rec["verdict"] = "skipped-risky"; Write(rec); return; }
+            if (AuditPressOnly == null && (full ? cat == "更新" || AuditNever.IsMatch(title) : AuditSkipCats.Contains(cat) || (kind == "action" ? AuditRiskyAction.IsMatch(text) : AuditRiskyChange.IsMatch(r.Title)))) { rec["verdict"] = "skipped-risky"; Write(rec); return; }
 
             var m = Mark();
             string modal0 = Modal();
@@ -235,7 +239,36 @@ public sealed partial class WallStage
                 await Task.Delay(400);
                 // 「再按一次确认」：全测时按到底
                 if (full && (_stArmed != null || _syArmed != null)) { rec["confirmed"] = true; CcActivate(); }
-                await Task.Delay(title == "重启工具箱后台" ? 12000 : 2500);
+                await Task.Delay(title == "重启工具箱后台" ? 12000 : title is "还原所选备份" or "恢复默认" ? 15000 : 2500);
+                if (title == "安装或更新后台")
+                {
+                    // 装完才算：最多等 5 分钟
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    while (_backendSetupRunning && sw.Elapsed.TotalSeconds < 300) await Task.Delay(1000);
+                    rec["seconds"] = Math.Round(sw.Elapsed.TotalSeconds + 2.5, 1);
+                    await Task.Delay(3000);
+                }
+                if (title == "重新运行首次设置")
+                {
+                    // 一路按确定走完；准备那一步自己装组件，等它走完
+                    var steps = new List<string>();
+                    for (int k = 0; k < 80 && OobeOpen; k++)
+                    {
+                        steps.Add(_obStep.ToString());
+                        if (_obStep == ObStep.Prepare) { await Task.Delay(1500); continue; }
+                        ObActivate();
+                        await Task.Delay(2200);
+                    }
+                    rec["oobe"] = string.Join(">", steps.Distinct());
+                    if (OobeOpen) { rec["oobeStuck"] = _obStep.ToString(); ObFinish(); await Task.Delay(1500); }
+                }
+                if (title is "更换 Steam 账户" or "连接 Steam")
+                {
+                    await Task.Delay(2000);
+                    rec["waitingBrowser"] = _connectCancel != null;
+                    _connectCancel?.Cancel();
+                    await Task.Delay(2000);
+                }
                 string modal1 = Modal();
                 int i1 = FindRow(title, near);
                 string after = i1 >= 0 ? Desc(SettingsRows[i1], kind) : "(没了)";
@@ -485,13 +518,14 @@ public sealed partial class WallStage
 
         async Task AuditRsRow(string sub, RsState rs, RsPage page, int i)
         {
-            count++;
             var r = page.Rows[i];
+            if (AuditPressOnly != null && !AuditPressOnly.Contains(r.Title)) return;
+            count++;
             string kind = r.Kind.ToString().ToLowerInvariant();
             string title = r.Title;
             var rec = new JsonObject { ["page"] = "game", ["cat"] = sub, ["title"] = title, ["note"] = r.Sub, ["kind"] = kind, ["before"] = RsDesc(r) };
             if (!press || r.Kind is RsKind.Info or RsKind.Field or RsKind.Nav or RsKind.Order) { rec["verdict"] = press ? "not-tested" : "listed"; Write(rec); return; }
-            if (full ? AuditNever.IsMatch(title) : r.Danger || AuditRiskyChange.IsMatch(title) || r.Kind == RsKind.Action && AuditRiskyAction.IsMatch($"{title} {r.Value}"))
+            if (AuditPressOnly == null && (full ? AuditNever.IsMatch(title) : r.Danger || AuditRiskyChange.IsMatch(title) || r.Kind == RsKind.Action && AuditRiskyAction.IsMatch($"{title} {r.Value}")))
             { rec["verdict"] = "skipped-risky"; Write(rec); return; }
             var m = Mark();
             if (r.Kind == RsKind.Action)
