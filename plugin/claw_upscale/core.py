@@ -6,7 +6,7 @@ import time
 
 from . import data_root, games as games_mod, detect, compat, components, install, plan as plan_mod
 
-SCAN_VERSION = 4
+SCAN_VERSION = 5
 
 
 def _read(name, default):
@@ -75,7 +75,7 @@ def settings():
     return {"channel": "stable", "profile": "xess", "fg": "auto", **_read("settings.json", {})}
 
 
-def make_plan(key, channel=None, profile=None, fg=None, force=False, scan_entry=None):
+def make_plan(key, channel=None, profile=None, fg=None, force=False, scan_entry=None, ratio=None):
     prefs = settings()
     entry = scan_entry or scan(only=key).get(key)
     if not entry:
@@ -87,7 +87,7 @@ def make_plan(key, channel=None, profile=None, fg=None, force=False, scan_entry=
     placed = [p for p in install.placed_paths()]
     existing = plan_mod.existing_names(entry["exe_dir"], placed) if entry.get("exe_dir") else set()
     p = plan_mod.make_plan(entry, channel, profile, fg, compat.load(), runtime_records().get(key),
-                           existing, force)
+                           existing, force, ratio or per_game.get("ratio"))
     v = verdicts().get(key, {})
     if v.get("verdict") == "incompatible" and not force:
         p.update(status="blocked", reasons=[f"上次验证失败: {v.get('why', '')}"])

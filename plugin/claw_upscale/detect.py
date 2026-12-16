@@ -120,6 +120,22 @@ def _score_exe(path, size, game_name, imports):
     return score
 
 
+def _unity_api(exe):
+    """API from the game's last Unity Player.log (LocalLow/<company>/<product>)."""
+    info = os.path.splitext(exe)[0] + "_Data" + os.sep + "app.info"
+    try:
+        company, product = open(info, encoding="utf-8").read().splitlines()[:2]
+        log = os.path.join(os.path.expandvars(r"%USERPROFILE%\AppData\LocalLow"), company, product, "Player.log")
+        with open(log, encoding="utf-8", errors="replace") as f:
+            head = f.read(65536)
+    except (OSError, ValueError):
+        return None
+    m = re.search(r"Direct3D:\s*\n\s*Version:\s*Direct3D (\d+)", head)
+    if m:
+        return {"11": "dx11", "12": "dx12"}.get(m.group(1))
+    return "vulkan" if "Vulkan API version" in head else None
+
+
 def detect(game, placed=()):
     """Return a dict describing the game. ``placed`` = absolute paths OptiScaler
     files we installed ourselves (so we don't mistake them for game SDKs)."""
@@ -179,6 +195,10 @@ def detect(game, placed=()):
             apis.add("dx12")
         if not apis and "dxgi.dll" in exe_imports:
             apis.add("dxgi")  # loads d3d11/d3d12 dynamically; runtime watch decides
+    if exe and "Unity" in engine and not (apis - {"dxgi"}):
+        # Unity picks the API at runtime (UnityPlayer.dll); its last Player.log says which.
+        apis.discard("dxgi")
+        apis.add(_unity_api(exe[1]) or "dx11")  # dx11 is Unity's Windows default
     if exe and any(p.lower().endswith("-shipping.exe") for p in [exe[1]]):
         engine.add("Unreal")
 

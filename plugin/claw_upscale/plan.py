@@ -62,7 +62,7 @@ def risk_of(scan, entry):
 
 
 def make_plan(scan, channel="stable", profile="xess", fg="auto", compat_entries=None, runtime=None,
-              existing=None, force=False):
+              existing=None, force=False, ratio=None):
     plan = {"key": scan["key"], "name": scan["name"], "channel": channel, "profile": profile,
             "exe": scan.get("exe"), "exe_dir": scan.get("exe_dir"), "status": "ready", "reasons": [],
             "notes": []}
@@ -110,6 +110,13 @@ def make_plan(scan, channel="stable", profile="xess", fg="auto", compat_entries=
     if loaded:
         api = set(loaded)  # what the game really loaded beats the import table
         plan["notes"].append("API 按实际运行记录: " + "/".join(sorted(api)))
+    if fg == "xefg" and "Unity" in (scan.get("engine") or []) and "dx12" not in api:
+        # XeFG is DX12-only; Unity players can be switched with -force-d3d12 (works only
+        # if the build ships its DX12 renderer: the watcher then records api=dx12).
+        api = {"dx12"}
+        plan["launch"] = {"exe": scan["exe"], "args": "-force-d3d12", "offline": False,
+                          "steam_appid": scan.get("appid")}
+        plan["notes"].append("Unity 游戏强制 DX12 启动 (-force-d3d12) 以启用 XeFG")
     plan["api"] = sorted(api)
     main = inputs[0]
     plan["input"] = main
@@ -156,6 +163,11 @@ def make_plan(scan, channel="stable", profile="xess", fg="auto", compat_entries=
             ini["FrameGen"].update({"FGInput": "fsrfg", "FGOutput": "xefg", "Enabled": "true"})
         elif "XeFG" in feats:
             fg_mode = "native-xefg"
+        elif fg == "xefg":
+            # Game has no FG of its own: OptiFG = frames from the upscaler's inputs,
+            # output through XeFG. UI may smear without Hudfix (OptiScaler's caveat).
+            fg_mode = "optifg->xefg"
+            ini["FrameGen"].update({"FGInput": "upscaler", "FGOutput": "xefg", "Enabled": "true"})
     if fg_mode.endswith("xefg"):
         need_fakenvapi = True  # XeFG output wants fakenvapi for XeLL
     plan["fg"] = fg_mode
@@ -163,6 +175,10 @@ def make_plan(scan, channel="stable", profile="xess", fg="auto", compat_entries=
     if channel == "nightly":
         ini.setdefault("fakenvapi", {})["UseFakenvapi"] = "true" if need_fakenvapi else "false"
 
+    if ratio:
+        # Force the internal render scale (e.g. a game that only offers DLAA).
+        ini["UpscaleRatio"] = {"UpscaleRatioOverrideEnabled": "true", "UpscaleRatioOverrideValue": f"{float(ratio):g}"}
+        plan["ratio"] = float(ratio)
     plan["optipatcher"] = bool(entry and entry["optipatcher"])
     if plan["optipatcher"]:
         ini["Plugins"]["LoadAsiPlugins"] = "true"

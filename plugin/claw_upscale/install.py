@@ -282,6 +282,19 @@ def _source_for(man, item):
     return None
 
 
+def _unlink_retry(path, seconds=15):
+    """A game that was just closed keeps its DLLs locked for a few seconds."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            path.unlink()
+            return
+        except PermissionError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.5)
+
+
 def rollback(key):
     man = load_manifest(key)
     if not man:
@@ -292,7 +305,7 @@ def rollback(key):
         dest = exe_dir / item["rel"]
         try:
             if dest.exists():
-                dest.unlink()
+                _unlink_retry(dest)
                 removed.append(item["rel"])
             if item.get("backup"):
                 backup = work / "backup" / item["backup"]
