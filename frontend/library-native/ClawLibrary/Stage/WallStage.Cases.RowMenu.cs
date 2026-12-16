@@ -342,16 +342,19 @@ public sealed partial class WallStage
     private void RmPaintTitle(RmState rm, float y)
     {
         var dev = G.Device;
-        float R = CsRaster, w = 760, h = 60;
+        float R = CsRaster, w = 760, h = 112;
+        var oldTitle = rm.TitleSurf;
         rm.TitleSurf = G.Surface((int)Math.Ceiling(w * R), (int)Math.Ceiling(h * R));
         using (var ds = CanvasComposition.CreateDrawingSession(rm.TitleSurf))
         {
             ds.Clear(Colors.Transparent);
             ds.Transform = Matrix3x2.CreateScale(R);
             using var f = new CanvasTextFormat { FontFamily = RmFont(rm.Item.Title), FontSize = 38, FontWeight = new Windows.UI.Text.FontWeight(500), HorizontalAlignment = CanvasHorizontalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap, TrimmingGranularity = CanvasTextTrimmingGranularity.Character };
-            ds.DrawText(rm.Item.Title, new Windows.Foundation.Rect(0, 0, w, h), Color.FromArgb(255, 0xFA, 0xFA, 0xFA), f);
+            ds.DrawText(rm.Item.Title, new Windows.Foundation.Rect(0, 0, w, 60), Color.FromArgb(255, 0xFA, 0xFA, 0xFA), f);
+            UpDrawTags(ds, UpTagsFor(rm.Item), w / 2, 72);
         }
         ((CompositionSurfaceBrush)rm.Title.Brush).Surface = rm.TitleSurf;
+        oldTitle?.Dispose();
         rm.Title.Size = new Vector2(w, h);
         rm.Title.Offset = new Vector3(RmCoverCx - w / 2, y, 0);
     }

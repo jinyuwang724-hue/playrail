@@ -144,7 +144,7 @@ experimental); `--ratio`; rollback waits for DLLs to unlock.
   游戏的超分 (what the game itself ships), 超分 (XeSS / FSR4), 渲染分辨率 (游戏决定 /
   1280×800 / 1129×706 / 960×600 / 1920×1200 — 16:10 panel), 补帧 (only when XeFG is
   possible), 上次运行 (生效 · XESS / 游戏没调用超分 / 没生效 / 还没运行). Games that
-  can't use it show one line: 需要 mod / 32 位… / 没有 DLSS 2+… Not done: tags on game cards.
+  can't use it show one line: 需要 mod / 32 位… / 没有 DLSS 2+… Game menu (Y on a card) shows the game's own tech as small flat pills under the title, below the cover (0.1.419.2), from `upscale_tags`.
 
 ### End-to-end on the device (AI Limit, launched from the library each time)
 1. 超分与补帧 › OptiScaler on → files in place, `claw-optiscaler.json` manifest.

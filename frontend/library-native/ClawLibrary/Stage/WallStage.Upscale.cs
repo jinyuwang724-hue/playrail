@@ -1,8 +1,12 @@
 // 游戏配置 › 超分与补帧：OptiScaler（后台 claw_upscale）。
 // 后台自己认游戏（有哪种超分接口、什么图形 API、反作弊、32 位……），这里只给开关和几个选择；
 // 按下就生效：开 = 后台把 OptiScaler 装进游戏目录，关 = 逐字节还原。从游戏库启动时后台再检查一遍。
+using System.Numerics;
 using System.Text.Json.Nodes;
 using ClawLibrary.Data;
+using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Text;
+using Windows.UI;
 
 namespace ClawLibrary.Stage;
 
@@ -26,7 +30,11 @@ public sealed partial class WallStage
         {
             _agent ??= new AgentClient();
             if (await _agent.CallLong("upscale_state", 30, UpRequest(g)) is JsonObject o && _gsItem?.Id == g.Id)
+            {
                 _upState = (JsonObject)o.DeepClone();
+                if (_upTags != null && Str(o["key"]) is { } k)
+                    _upTags[k] = (o["tags"] as JsonArray)?.Select(Str).OfType<string>().ToArray() ?? Array.Empty<string>();
+            }
         }
         catch (Exception ex)
         {
@@ -146,5 +154,52 @@ public sealed partial class WallStage
             "applied" when (Str(s["verdictWhy"]) ?? "").Length > 0 => "游戏没调用超分",
             _ => "还没运行",
         }));
+    }
+
+    // ---------------- 游戏的超分标签（菜单里封面下、标题下面一排小胶囊；不压在封面上） ----------------
+
+    private Dictionary<string, string[]>? _upTags;
+    private bool _upTagsLoading;
+
+    private string[] UpTagsFor(LibraryItem g)
+    {
+        if (_upTags == null && !_upTagsLoading) _ = UpTagsLoad();
+        if (_upTags == null) return Array.Empty<string>();
+        string key = g.Platform == "steam" && g.Id.All(char.IsDigit) ? "steam-" + g.Id : g.Id;
+        return _upTags.GetValueOrDefault(key) ?? Array.Empty<string>();
+    }
+
+    private async Task UpTagsLoad()
+    {
+        _upTagsLoading = true;
+        try
+        {
+            _agent ??= new AgentClient();
+            if (await _agent.CallLong("upscale_tags", 30) is JsonObject o)
+                _upTags = o.ToDictionary(kv => kv.Key, kv => (kv.Value as JsonArray)?.Select(Str).OfType<string>().ToArray() ?? Array.Empty<string>());
+        }
+        catch (Exception ex) { Log.Warn($"upscale tags: {ex.Message}"); _upTags = new(); }
+        finally { _upTagsLoading = false; }
+        if (_rm is { } rm && UpTagsFor(rm.Item).Length > 0) RmPaintTitle(rm, rm.Title.Offset.Y);
+    }
+
+    private static readonly string[] UpTagOrder = { "XeSS", "XeFG", "DLSS", "DLSS FG", "FSR4", "FSR3", "FSR2", "FSR FG" };
+
+    /// <summary>一排扁平小胶囊，居中在 cx；白字 + 半透明白底，圆角 = 半高。</summary>
+    private static void UpDrawTags(CanvasDrawingSession ds, string[] tags, float cx, float y)
+    {
+        if (tags.Length == 0) return;
+        var list = tags.OrderBy(t => Array.IndexOf(UpTagOrder, t) is var i && i >= 0 ? i : 99).Take(6).ToArray();
+        using var f = new CanvasTextFormat { FontFamily = RwPoppins, FontSize = 19, FontWeight = new Windows.UI.Text.FontWeight(600), WordWrapping = CanvasWordWrapping.NoWrap };
+        const float h = 30, padX = 13, gap = 8;
+        var widths = list.Select(t => { using var l = new CanvasTextLayout(ds, t, f, 400, h); return (float)l.LayoutBounds.Width + padX * 2; }).ToArray();
+        float x = cx - (widths.Sum() + gap * (list.Length - 1)) / 2;
+        for (int i = 0; i < list.Length; i++)
+        {
+            ds.FillRoundedRectangle(x, y, widths[i], h, h / 2, h / 2, Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
+            using var l = new CanvasTextLayout(ds, list[i], f, widths[i], h) { HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center };
+            ds.DrawTextLayout(l, x, y, Color.FromArgb(0xE6, 0xFA, 0xFA, 0xFA));
+            x += widths[i] + gap;
+        }
     }
 }
