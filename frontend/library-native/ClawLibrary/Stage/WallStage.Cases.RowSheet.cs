@@ -93,6 +93,8 @@ public sealed partial class WallStage
         public Action? Closed;
         /// <summary>12-16：整屏页面（不是浮窗）。只看面板的第一页。</summary>
         public bool Full;
+        /// <summary>B 先交给页面自己（两栏页：焦点在右列时 B 回左列）；返回 true = 页面处理了，不退页。</summary>
+        public Func<bool>? BackHook;
     }
 
     private sealed class RsState
@@ -142,7 +144,9 @@ public sealed partial class WallStage
 
     private RsState? _rs;
     /// <summary>左上角返回胶囊（B ←）的位置，和 RsPaintPills 画的一致。</summary>
-    private const float RsBackX = 134, RsBackY = 104, RsBackW = 74, RsBackH = 74;   // 12-09：圆形返回钮
+    private static float RsBackX => _rsFull ? 40 : 134;
+    private static float RsBackY => _rsFull ? 36 : 104;
+    private const float RsBackW = 74, RsBackH = 74;   // 12-09：圆形返回钮
     /// <summary>游戏配置页借用了游戏设置页的状态（_gsItem / _gsState），关掉时还回去。</summary>
     private bool _rsOwnsGs;
     private TextBox? _rsBox;
@@ -440,7 +444,9 @@ public sealed partial class WallStage
                     ds.FillRectangle(RsX, solidTo, RsW, RsTop - 6 - solidTo, fade);
                 }
             }
-            RsPaintPills(ds, page.YAction != null, page.NoY);
+            // 整屏页：返回钮和标题在左上角（和系统 / 相册页一样：钮在 40,36，标题 138）
+            if (_rsFull) { var t0 = ds.Transform; ds.Transform = Matrix3x2.CreateTranslation(40 - 134, 36 - 104) * t0; RsPaintPills(ds, page.YAction != null, page.NoY); ds.Transform = t0; }
+            else RsPaintPills(ds, page.YAction != null, page.NoY);
             page.PaintHeaderExtra?.Invoke(ds);
         }
         rs.Groups.IsVisible = false;
@@ -753,16 +759,16 @@ public sealed partial class WallStage
     /// <summary>页面标题（单独一层：入场时比骨架晚出来）。</summary>
     private void RsPaintTitle(RsState rs, RsPage page)
     {
-        float R = CsRaster, x0 = 220, y0 = 96, w = 1000, h = 90;
+        float R = CsRaster, x0 = _rsFull ? 130 : 220, y0 = _rsFull ? 28 : 96, w = 1000, h = 90;
         rs.TitleSurf ??= G.Surface((int)Math.Ceiling(w * R), (int)Math.Ceiling(h * R));
         using (var ds = CanvasComposition.CreateDrawingSession(rs.TitleSurf))
         {
             ds.Clear(Colors.Transparent);
             ds.Transform = Matrix3x2.CreateTranslation(-x0, -y0) * Matrix3x2.CreateScale(R);
-            float tx = 228;   // 12-09：返回钮变成 74 的圆，标题跟着左移 60
+            float tx = _rsFull ? 138 : 228;   // 12-09：返回钮变成 74 的圆，标题跟着左移 60
             if (page.TitleIcon.Length > 0) { RsGlyph(ds, page.TitleIcon, 254, 141, RmInk, 0.8f); tx = 302; }
             using var f = new CanvasTextFormat { FontFamily = RmFont(page.Title), FontSize = 48, FontWeight = RsWt(page.Title), VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap };
-            ds.DrawText(page.Title, new Windows.Foundation.Rect(tx, 104, 900, 74), RmInk, f);
+            ds.DrawText(page.Title, new Windows.Foundation.Rect(tx, _rsFull ? 36 : 104, 900, 74), RmInk, f);
         }
         ((CompositionSurfaceBrush)rs.Title.Brush).Surface = rs.TitleSurf;
         rs.Title.Size = new Vector2(w, h);
@@ -1403,6 +1409,7 @@ public sealed partial class WallStage
         if (rs.Stack[^1] is { Open: >= 0 } openPage) { Cue(Sfx.Back); RsCloseDrop(rs, openPage); return true; }
         var page = rs.Stack[^1];
         if (page.Lock?.Invoke() == true) { Cue(Sfx.Bump); return true; }
+        if (page.BackHook?.Invoke() == true) { Cue(Sfx.Back); RsPaint(rs); return true; }
         if (page.Dirty?.Invoke() == true && !rs.DiscardArmed)
         {
             rs.DiscardArmed = true;

@@ -619,7 +619,7 @@ public sealed partial class WallStage
         {
             // 二级页：点左上「B ←」退一层；自绘页（成就）自己处理点按
             var (tx, ty) = CsLocal(sx, sy);
-            if (tx >= 120 && tx <= 282 && ty >= 92 && ty <= 190) { RsBack(); return true; }
+            if (_rsFull ? tx >= 20 && tx <= 200 && ty >= 20 && ty <= 124 : tx >= 120 && tx <= 282 && ty >= 92 && ty <= 190) { RsBack(); return true; }
             if (rsOpen.Stack[^1].Click is { } click && click(tx, ty)) { Cue(Sfx.Nav); RsPaint(rsOpen); }
             return true;
         }

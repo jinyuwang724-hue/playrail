@@ -24,15 +24,19 @@ public sealed partial class WallStage
             if (_cs?.Page is not { } p) throw new InvalidOperationException("no page");
             DlOpen(p); await Task.Delay(3000);
             await Still("page");
+            Move(Direction.Right); await Task.Delay(300);
             for (int i = 0; i < 4; i++) { Move(Direction.Down); await Task.Delay(300); }
             await Still("down");
+            Back(); await Task.Delay(500);   // 右列 → 左列
+            for (int i = 0; i < 4; i++) { Move(Direction.Down); await Task.Delay(300); }
+            await Still("nav-done");
             Back(); await Task.Delay(900);
             if (Program.Args.Contains("--dlbrowse"))
             {
                 // 「浏览未安装的游戏」：跳到全部游戏 › 未安装，拍一张后把筛选还原
                 int oldFilter = _prefs.GridFilter, oldTab = _cs!.Tab;
                 DlOpen(p); await Task.Delay(2500);
-                if (_dl is { } ds0) ds0.SelKey = "idle"; Activate(); await Task.Delay(2500);
+                if (_dl is { } ds0) { ds0.Zone = 1; ds0.SelKey = "idle"; } Activate(); await Task.Delay(2500);
                 await Still("browse");
                 if (_prefs.GridFilter != oldFilter) SaveUi(_prefs with { GridFilter = oldFilter });
                 if (_cs!.Tab != oldTab) CsGoTab(oldTab); else CsRebuild();
