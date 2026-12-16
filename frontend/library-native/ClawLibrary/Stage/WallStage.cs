@@ -855,6 +855,8 @@ public sealed partial class WallStage : IDisposable
     /// </summary>
     private void LaunchOrInstall(LibraryItem item, Tile? tile = null)
     {
+        // 12-16：没装的 Steam 游戏开我们自己的安装页，不交出前台、不算启动
+        if (item.Platform == "steam" && !item.Installed && item.ExePath == null && item.XboxAumid == null) { DiOpen(item); return; }
         _lmTile = tile;
         if (InterceptLaunchWhilePlaying(item)) return;
         (_window as MainWindow)?.HandOffForeground();
@@ -895,8 +897,8 @@ public sealed partial class WallStage : IDisposable
         }
         else
         {
-            SystemInfo.Open($"steam://install/{appid}");
-            Toast($"在 Steam 里安装「{item.Title}」");
+            // 12-16：不再跳 Steam 的安装窗口，开我们自己的安装页（选盘 → 交给 Steam 后台下载）
+            DiOpen(item);
         }
         Log.Info($"launch {item.Id} {item.Platform} installed={item.Installed}");
     }

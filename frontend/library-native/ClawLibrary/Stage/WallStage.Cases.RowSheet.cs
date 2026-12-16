@@ -89,6 +89,8 @@ public sealed partial class WallStage
         public bool Bare;
         /// <summary>展开着的下拉是第几行（-1 = 没有），焦点在它的第几个选项。</summary>
         public int Open = -1, OptSel;
+        /// <summary>12-16：这一页被退掉 / 整个面板收起时（安装页取消 Steam 那边挂着的安装）。</summary>
+        public Action? Closed;
     }
 
     private sealed class RsState
@@ -308,6 +310,7 @@ public sealed partial class WallStage
     {
         if (_rs is not { } rs) return;
         RsEndEdit(commit: false);
+        rs.Stack[^1].Closed?.Invoke();
         rs.Stack.RemoveAt(rs.Stack.Count - 1);
         if (rs.Stack.Count == 0) { RsCloseAll(); return; }
         var top = rs.Stack[^1];
@@ -322,6 +325,7 @@ public sealed partial class WallStage
     {
         if (_rs is not { } rs) return;
         RsEndEdit(commit: false);
+        foreach (var pg in rs.Stack) pg.Closed?.Invoke();
         _rs = null;
         _rsOverCc = false;
         rs.EnterSeq++;

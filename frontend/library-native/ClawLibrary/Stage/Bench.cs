@@ -587,6 +587,7 @@ public static class Bench
                 case "recalbum": await s.RecAlbumAsync(); break;
                 case "recplay": await s.RecPlayAsync(); break;
                 case "recach": await s.RecAchAsync(); break;
+                case "recdl": await s.RecDlAsync(); break;
                 case "recfocus": await s.RecFocusAsync(); break;
                 case "rectoggle": await s.RecToggleAsync(); break;
                 case "recback": await s.RecBackAsync(); break;
