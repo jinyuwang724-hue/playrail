@@ -88,15 +88,15 @@ Conclusions for the B390:
 - Only one DLSS game on the device (Cyberpunk, which is better native); no DLSS-only game to prove the main use case yet.
 - Steam shortcuts.vdf not scanned.
 
-## Round 3 (2026-12-16) — owner's rules for when OptiScaler is used
-1. The game has native XeSS (any version) -> plan status `native`, nothing installed.
-2. DLSS (maybe also FSR) but no XeSS -> OptiScaler, DLSS input -> XeSS (+ DLSSG -> XeFG).
-   FSR input -> FSR4 Lite is listed in `alternatives`.
-3. Only FSR2/FSR3/FSR3.1 -> OptiScaler, FSR input -> FSR4 INT8 Lite.
-`--profile auto` (default) picks per game; `xess`/`fsr4` override.
+## Round 3 (2026-12-16) — why the owner uses OptiScaler (test goals, not planner rules)
+A. Games WITHOUT XeSS but with DLSS/FSR: does OptiScaler bring XeSS (+XeFG) to them,
+   and is it better on the B390 than the game's own FSR / no upscaler? (fps + log)
+B. Games with only FSR2/FSR3 (no FSR4): does OptiScaler upgrade them to FSR4 INT8
+   Lite correctly (watermark/log), and what does it cost vs native FSR2/3?
+Games with native XeSS stay native (Cyberpunk result above agrees).
 
-Owned-but-not-installed test candidates (Steam appinfo.vdf + librarycache; compat list):
-Monster Hunter Rise 36.9 GB (DLSS), Palworld 42.3 GB (DLSS), AI Limit 23.9 GB (DLSS);
+Owned-but-not-installed candidates (Steam appinfo.vdf + librarycache vs compat list):
+AI Limit 23.9 GB (DLSS), Monster Hunter Rise 36.9 GB (DLSS), Palworld 42.3 GB (DLSS);
 no confirmed FSR2/3-only game in the library. None has a scripted benchmark; fps can
 be read from the agent (`get_osd_state` etc. over the agent.json port/token) while
 someone plays.

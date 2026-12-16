@@ -10,7 +10,7 @@
   components [--channel]      download / verify components
   compat <name>               show the compatibility-list entry for a name
 
-opts: --channel stable|nightly  --profile auto|xess|fsr4  --fg auto|off  --force  --json
+opts: --channel stable|nightly  --profile xess|fsr4  --fg auto|off  --force  --json
 <game> = Steam appid, key (steam-1091500 / local-123) or part of the name."""
 import argparse
 import json
@@ -43,7 +43,7 @@ def main(argv=None):
     ap.add_argument("command")
     ap.add_argument("game", nargs="?")
     ap.add_argument("--channel", choices=("stable", "nightly"))
-    ap.add_argument("--profile", choices=("auto", "xess", "fsr4"))
+    ap.add_argument("--profile", choices=("xess", "fsr4"))
     ap.add_argument("--fg", choices=("auto", "off"))
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--refresh", action="store_true")
