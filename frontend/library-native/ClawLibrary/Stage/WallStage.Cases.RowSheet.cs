@@ -994,6 +994,14 @@ public sealed partial class WallStage
                 ds.DrawLine(cx - 15, cy - 6, cx + 3, cy - 6, ink, 5, RwRoundStroke);
                 ds.DrawLine(cx - 6, cy - 15, cx - 6, cy + 3, ink, 5, RwRoundStroke);
                 break;
+            case "upscale":
+                // 小方块 → 大方框：低分辨率画面放大
+                ds.FillRoundedRectangle(cx - 28, cy + 4, 22, 22, 4, 4, ink);
+                ds.DrawRoundedRectangle(cx - 28, cy - 26, 54, 52, 7, 7, ink, 5);
+                ds.DrawLine(cx - 2, cy + 0, cx + 14, cy - 14, ink, 5, RwRoundStroke);
+                ds.DrawLine(cx + 2, cy - 14, cx + 14, cy - 14, ink, 5, RwRoundStroke);
+                ds.DrawLine(cx + 14, cy - 14, cx + 14, cy - 2, ink, 5, RwRoundStroke);
+                break;
             case "pad":
                 ds.FillRoundedRectangle(cx - 32, cy - 16, 64, 36, 18, 18, ink);
                 ds.FillRectangle(cx - 21, cy - 1, 14, 4, Ck(Color.FromArgb(255, 0xFA, 0xFA, 0xFA)));
@@ -1744,6 +1752,7 @@ public sealed partial class WallStage
         _gsState = null;
         _gsLosslessError = null;
         _rsOwnsGs = true;
+        _upFor = null;   // 超分与补帧：每次打开重新读
         _ = GsLoad();
         RsPage Sub(string title, int cat, params string[] sections) => new() { Title = title, Build = () => RsFromGs(cat, sections) };
         return new RsPage
@@ -1751,6 +1760,7 @@ public sealed partial class WallStage
             Title = "游戏配置",
             Build = () => new()
             {
+                new RsRow { Kind = RsKind.Nav, Icon = "upscale", Title = UpSection, Press = () => RsPush(Sub(UpSection, 1, UpSection)) },
                 new RsRow { Kind = RsKind.Nav, Icon = "duck", Title = "小黄鸭", Press = () => RsPush(Sub("小黄鸭", 1, "小黄鸭（Lossless Scaling）")) },
                 new RsRow { Kind = RsKind.Nav, Icon = "magpie", Title = "Magpie", Press = () => RsPush(Sub("Magpie", 1, "Magpie")) },
                 new RsRow { Kind = RsKind.Nav, Icon = "pad", Title = "手柄档位", Press = () => RsPush(Sub("手柄档位", 2, "手柄档案", "预设")) },

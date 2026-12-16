@@ -107,7 +107,7 @@ LOG_PATTERNS = [
     # (label, regex) — evidence lines in OptiScaler.log (strings from OptiScaler 0.9.5 / v10)
     ("version", re.compile(r"OptiScaler v?([\d.]+[\w.\-]*) .*loaded", re.I)),
     ("working_as", re.compile(r"OptiScaler working as (\S+)", re.I)),
-    ("upscaler", re.compile(r"Creating new (\S+) upscaler|Creating (\S+) upscaler feature", re.I)),
+    ("upscaler", re.compile(r"Creating new (\S+) (?:upscaler|feature)|Creating (\S+) upscaler feature", re.I)),
     ("fsr4_model", re.compile(r"FSR ?4.*(model|INT8|FP8|Lite)", re.I)),
     ("fg", re.compile(r"XeFG swapchain created|XeFG_Dx12::Activate SetEnabled: true|FSR ?FG.*(created|activ)", re.I)),
     ("spoof", re.compile(r"DxgiSpoofing|fakenvapi initialized", re.I)),
@@ -237,6 +237,9 @@ class Watcher:
         elif log.get("verdict") == "upscaler_active":
             core.set_verdict(key, verdict="verified", why="", session=session, upscalers=log.get("upscalers"))
             install.set_log_level(key, 4)  # verified: keep only errors from now on
+        elif core.verdicts().get(key, {}).get("verdict") == "verified" and not log.get("evidence", {}).get("error"):
+            # verified games log errors only, so a clean session says nothing new: keep the verdict
+            core.set_verdict(key, verdict="verified", session=session)
         else:
             core.set_verdict(key, verdict="applied", why=log.get("why", "还没看到超分启用"), session=session)
 

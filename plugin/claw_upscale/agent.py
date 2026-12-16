@@ -112,7 +112,7 @@ def state(game):
         "options": {"upscaler": upscalers, "fg": fg_options,
                     "ratio": [{"value": r, "render": _render(r)} for r in RATIOS]},
         "verdict": v.get("verdict"), "verdictWhy": v.get("why"),
-        "upscalerActive": rt.get("upscalers"), "fgActive": rt.get("fg_active"),
+        "upscalerActive": v.get("upscalers") or rt.get("upscalers"), "fgActive": rt.get("fg_active"),
         "launch": base.get("launch"),
     }
 

@@ -176,6 +176,7 @@ public sealed partial class WallStage
             {
                 var mg = s?["magpie"] as JsonObject;
                 var ls = s?["lossless"] as JsonObject;
+                BuildGsUpscale(wait);
                 // Magpie：工具箱自带（我们编译、随工具箱装的那份），这里是这款游戏的开关和它自己的超分预设；
                 // 详细的画面设置（铺满、锐化、捕获方式、帧率……）在 设置 › Magpie。
                 _stRows.Add(new PerfRow { Section = true, Title = "Magpie" });

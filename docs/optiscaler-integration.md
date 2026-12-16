@@ -126,3 +126,65 @@ Image: XeSS upscaled is as sharp as native TAA at this spot (crops in the sessio
 Rollback: 3051 files byte-identical; in-game AA set back to TAA.
 Code: Unity API from Player.log; `--fg xefg` (OptiFG->XeFG, Unity adds -force-d3d12, marked
 experimental); `--ratio`; rollback waits for DLLs to unlock.
+
+## Round 5 (2026-12-17) — shipped into Playrail
+
+### What is installed
+- **Backend** (installed agent 0.17.58.6, hand-deployed, additive): `app\claw_upscale\` +
+  6 lines in `claw_agent.py` (puts the app folder on `sys.path` — the embedded runtime's
+  `._pth` leaves it off — then `claw_upscale.agent.hook(...)`). Backup and one-click restore:
+  `%LOCALAPPDATA%\ClawToolbox\repair-backups\*before-upscale-20261217-015032*`.
+  New agent methods: `upscale_state(game)`, `upscale_set(game, changes)`, `upscale_tags()`;
+  `note_game_launch` wrapped to run the pre-launch check; the process watcher starts with
+  the agent. The library's bundled agent (Payload) was rebuilt from this install for the
+  0.1.419 package, so a fresh backend install carries it too.
+- **Library 0.1.419.1** (branch `claude/optiscaler-backend`, based on the 0.1.418.6 download
+  page branch): 游戏配置 › 超分与补帧 (`Stage/WallStage.Upscale.cs`). Rows: OptiScaler
+  switch (applies at once, toast; anti-cheat / online games need a second press within 3 s),
+  游戏的超分 (what the game itself ships), 超分 (XeSS / FSR4), 渲染分辨率 (游戏决定 /
+  1280×800 / 1129×706 / 960×600 / 1920×1200 — 16:10 panel), 补帧 (only when XeFG is
+  possible), 上次运行 (生效 · XESS / 游戏没调用超分 / 没生效 / 还没运行). Games that
+  can't use it show one line: 需要 mod / 32 位… / 没有 DLSS 2+… Not done: tags on game cards.
+
+### End-to-end on the device (AI Limit, launched from the library each time)
+1. 超分与补帧 › OptiScaler on → files in place, `claw-optiscaler.json` manifest.
+2. Library launch → agent log `upscale: launch {... ok: True}`, watcher `start ... pid`.
+3. Game's 抗锯齿 = DLAA → OptiScaler.log `NVSDK_NGX_D3D11_CreateFeature Creating new xess
+   feature`; same spot (tunnel start), 30 s, Desktop Duplication, OSD off:
+   game AA without upscaler 49.5 fps → XeSS 62.6 fps (+26 %, matches round 4).
+4. Exit → verdict `verified`, `upscalerActive: ["xess"]`, log level dropped to errors only.
+5. In-game AA back to TAA; OptiScaler off in the UI → 3051 files byte-identical.
+
+Fixed on the way: log pattern missed `Creating new xess feature` (0.9.5 wording) so every run
+was judged "loaded_no_upscaler"; a verified game (errors-only log) no longer degrades to
+"applied" after a clean session.
+
+### Decision logic (as implemented)
+Scan (cached, refreshed when exe / Player.log change) → per game:
+1. **blocked**: 32-bit exe; no exe found; a foreign OptiScaler / other proxy dll already in the
+   folder; the community compat list says not working; our own verdict `incompatible`
+   (crashed with OptiScaler before).
+2. **unsupported**: no DLSS 2+ / FSR 2+ / XeSS input (DLSS 1 doesn't count).
+3. **needs_mod**: compat list says the game needs a community mod first (Elden Ring, P3R).
+4. **native**: game already ships XeSS (+XeFG): default is the game's own; OptiScaler can
+   still be forced (XeSS / FSR4).
+5. **ready**: DLSS / FSR2+ input, 64-bit, DX11/DX12/Vulkan → OptiScaler with
+   - DLSS input: spoof (dxgi + fakenvapi) → XeSS (default) or FSR4 Lite (INT8);
+   - FSR input: FSR → XeSS or FSR4 upgrade;
+   - FG: DLSSG / FSRFG input on DX12 → XeFG; no FG input → OptiFG→XeFG only when it isn't
+     experimental (Unity forced to DX12 is experimental, hidden in the UI);
+   - render ratio override optional.
+6. **risk**: anti-cheat (EAC / BattlEye / …) or online game → shown, needs a second press;
+   EAC games get an offline launch note. Never bypassed.
+Launch: library launch → pre-launch check (re-apply missing files, repair after a game
+update, skip if incompatible). Exit: crash in the Windows log → roll back + `incompatible`;
+log shows an upscaler → `verified`; otherwise `applied` + "游戏没调用超分".
+Off: roll back from the manifest (waits for the game to release dlls), byte-identical.
+
+### Library scope today (71 games scanned)
+- ready 1: AI Limit (DLSS, DX11; XeSS / FSR4, no FG — no DX12 HDRP shaders).
+- native 1: Cyberpunk 2077 (XeSS 2 + XeFG in game).
+- needs_mod 2: Elden Ring (ERSS-FG mod, EAC → offline), Persona 3 Reload (P3R Enhanced).
+- unsupported 16: no modern upscaler (most VNs, Monster Hunter: World = DLSS 1,
+  Arknights Endfield launcher only).
+- blocked 51: 32-bit (visual novels).
