@@ -73,6 +73,7 @@ public sealed partial class WallStage
     /// </summary>
     private void RwMarkRunning(CsPage p)
     {
+        RwMarkUninstalled(p);
         foreach (var c in p.Cases.Values)
         {
             bool run = c.Item != null && RunningGame(c.Item.Id) != null;

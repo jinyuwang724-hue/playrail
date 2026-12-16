@@ -138,6 +138,7 @@ public sealed partial class WallStage
     private static Color GfSeparator => CocoonPalette.Dark ? Color.FromArgb(255, 0x38, 0x38, 0x3A) : Color.FromArgb(255, 0xC6, 0xC6, 0xC8);
     private static Color GfLabel => CocoonPalette.Dark ? Color.FromArgb(255, 255, 255, 255) : Color.FromArgb(255, 0, 0, 0);
     private static Color GfLabel2 => CocoonPalette.Dark ? Color.FromArgb(153, 0xEB, 0xEB, 0xF5) : Color.FromArgb(153, 0x3C, 0x3C, 0x43);
+    private static Color GfLabel3 => CocoonPalette.Dark ? Color.FromArgb(77, 0xEB, 0xEB, 0xF5) : Color.FromArgb(77, 0x3C, 0x3C, 0x43);
     private static Color GfFill => CocoonPalette.Dark ? Color.FromArgb(92, 0x78, 0x78, 0x80) : Color.FromArgb(51, 0x78, 0x78, 0x80);
     /// <summary>secondarySystemFill（#787880 暗 32 % / 亮 16 %）：输入框、下拉胶囊、圆钮。</summary>
     private static Color GfFill2 => CocoonPalette.Dark ? Color.FromArgb(82, 0x78, 0x78, 0x80) : Color.FromArgb(41, 0x78, 0x78, 0x80);

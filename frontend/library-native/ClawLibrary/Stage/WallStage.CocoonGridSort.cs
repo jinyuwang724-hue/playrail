@@ -22,7 +22,9 @@ namespace ClawLibrary.Stage;
 public sealed partial class WallStage
 {
     private static readonly string[] CgSorts = { "最近游玩", "按名称", "按游戏时间" };
-    private static readonly string[] CgFilters = { "全部游戏", "已安装", "玩过的", "没玩过的" };
+    private static readonly string[] CgFilters = { "全部游戏", "已安装", "玩过的", "没玩过的", "未安装" };
+    /// <summary>12-16：下载页空着时「浏览未安装的游戏」跳到这个筛选。</summary>
+    private const int CgFilterUninstalled = 4;
 
     /// <summary>PanelFocus 里次级顶栏按钮的编号（左上面板页签是 0–2）。</summary>
     private const int CgSearchFocus = 9, CgSortFocus = 10, CgFilterFocus = 11, CgAddFocus = 7, CgSetFocus = 8;
@@ -76,6 +78,7 @@ public sealed partial class WallStage
             1 => list.Where(g => g.Installed),
             2 => list.Where(g => g.LastPlayed is > 0 || g.PlaytimeH is > 0),
             3 => list.Where(g => g.LastPlayed is not > 0 && g.PlaytimeH is not > 0),
+            CgFilterUninstalled => list.Where(g => !g.Installed),
             _ => list,
         };
         return _prefs.GridSort switch
@@ -774,7 +777,7 @@ public sealed partial class WallStage
             case CgSearchFocus: SrOpen(p); return true;
             case CgAddFocus: Cue(Sfx.ModalShow); CaOpenSheet(CaBrowsePage(null)); return true;
             case CgSetFocus: CgOpenSettings(); return true;
-            case CgDlFocus: Cue(Sfx.Launch); HdShell("steam://open/downloads"); return true;
+            case CgDlFocus: DlOpen(p); return true;
             case CgDiceFocus: CgRandom(p); return true;
             case CgAchFocus: if (!RiAchOpen(p)) Cue(Sfx.Bump); return true;
             case CgSortFocus: CgDropOpen(p, 0, fromTouch: false); return true;
@@ -852,7 +855,7 @@ public sealed partial class WallStage
             if (CgHitBox(cg.SetBox, x, y)) { CgOpenSettings(); return true; }
             if (CgHitBox(cg.SortBox, x, y)) { CgDropOpen(p, 0, fromTouch: true); return true; }
             if (CgHitBox(cg.FilterBox, x, y)) { CgDropOpen(p, 1, fromTouch: true); return true; }
-            if (CgHitBox(cg.DlBox, x, y)) { CgDropClose(p, animate: true, restoreCursor: false); Cue(Sfx.Launch); HdShell("steam://open/downloads"); return true; }
+            if (CgHitBox(cg.DlBox, x, y)) { CgDropClose(p, animate: true, restoreCursor: false); DlOpen(p); return true; }
             if (CgHitBox(cg.DiceBox, x, y)) { CgDropClose(p, animate: true, restoreCursor: false); CgRandom(p); return true; }
             Cue(Sfx.Back);
             CgDropClose(p, animate: true, restoreCursor: false);
@@ -891,7 +894,7 @@ public sealed partial class WallStage
         }
         if (CgHitBox(cg.SortBox, x, y)) { CgDropOpen(p, 0, fromTouch: true); return true; }
         if (CgHitBox(cg.FilterBox, x, y)) { CgDropOpen(p, 1, fromTouch: true); return true; }
-        if (CgHitBox(cg.DlBox, x, y)) { Cue(Sfx.Launch); HdShell("steam://open/downloads"); return true; }
+        if (CgHitBox(cg.DlBox, x, y)) { DlOpen(p); return true; }
         if (CgHitBox(cg.DiceBox, x, y)) { CgRandom(p); return true; }
 
         return false;

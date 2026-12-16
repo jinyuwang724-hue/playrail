@@ -112,7 +112,7 @@ public sealed record UiPrefs
                     "cocoonBgPath" => p with { CocoonBgPath = v },
                     "homeMax" when int.TryParse(v, out var hm) => p with { HomeMax = Math.Clamp(hm, 0, 200) },
                     "gridSort" when int.TryParse(v, out var gs) => p with { GridSort = Math.Clamp(gs, 0, 2) },
-                    "gridFilter" when int.TryParse(v, out var gf) => p with { GridFilter = Math.Clamp(gf, 0, 3) },
+                    "gridFilter" when int.TryParse(v, out var gf) => p with { GridFilter = Math.Clamp(gf, 0, 4) },
                     "cocoonDark" when bool.TryParse(v, out var b) => p with { CocoonDark = b },
                     "cocoonGlass" when int.TryParse(v, out var i) => p with { CocoonGlass = Math.Clamp(i, 0, 1) },
                     "cocoonHarmony" when int.TryParse(v, out var i) => p with { CocoonHarmony = Math.Clamp(i, 0, 3) },
