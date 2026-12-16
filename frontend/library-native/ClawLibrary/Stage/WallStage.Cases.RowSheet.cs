@@ -91,6 +91,8 @@ public sealed partial class WallStage
         public int Open = -1, OptSel;
         /// <summary>12-16：这一页被退掉 / 整个面板收起时（安装页取消 Steam 那边挂着的安装）。</summary>
         public Action? Closed;
+        /// <summary>12-16：整屏页面（不是浮窗）。只看面板的第一页。</summary>
+        public bool Full;
     }
 
     private sealed class RsState
@@ -147,7 +149,13 @@ public sealed partial class WallStage
     private RsRow? _rsEditing;
 
     // 面板几何（设计单位 1920×1200）
-    private const float RsX = 96, RsY = 70, RsW = 1728, RsH = 1060, RsR = 64;
+    // 12-16：RsPage.Full 的页（下载页）面板铺满整屏、没有圆角——打开时定下，整个面板关掉时还原
+    private static bool _rsFull;
+    private static float RsX => _rsFull ? 0 : 96;
+    private static float RsY => _rsFull ? 0 : 70;
+    private static float RsW => _rsFull ? 1920 : 1728;
+    private static float RsH => _rsFull ? 1200 : 1060;
+    private static float RsR => _rsFull ? 0 : 64;
     private const float RsListX = 116, RsListW = 1688, RsTop = 220, RsRowH = 136, RsSep = 4, RsBottom = 1100;
     /// <summary>分组之间的空隙、分组卡片圆角（Cocoon：开关类和跳转类分在两张卡片里，中间空 30）。</summary>
     private const float RsGap = 32, RsGroupR = ApCardR;
@@ -180,6 +188,7 @@ public sealed partial class WallStage
     {
         if (_cs == null) return;
         RsCloseAll(instant: true);
+        _rsFull = first.Full;
         var root = G.Container(relative: false);
         root.Size = new Vector2(CsW, CsH);
         // 从游戏菜单进来：背景沿用菜单那层（组件层模糊 + 深灰遮罩），这里不再叠；单独打开时自己盖一层同样的遮罩
@@ -327,6 +336,7 @@ public sealed partial class WallStage
         RsEndEdit(commit: false);
         foreach (var pg in rs.Stack) pg.Closed?.Invoke();
         _rs = null;
+        _rsFull = false;
         _rsOverCc = false;
         rs.EnterSeq++;
         if (_rsOwnsGs) { _rsOwnsGs = false; _gsItem = null; _gsState = null; }

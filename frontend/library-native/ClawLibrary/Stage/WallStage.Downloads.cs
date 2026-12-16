@@ -50,7 +50,7 @@ public sealed partial class WallStage
     }
 
     private DlState? _dl;
-    private const float DlX = 136, DlW = 1648, DlTop = 214, DlBottom = 1110;
+    private const float DlX = 136, DlW = 1648, DlTop = 214, DlBottom = 1170;   // 整屏页：内容一直排到屏幕底
     private const float DlArtW = 240, DlArtH = 112, DlRowH = 144, DlSecH = 96, DlEmptyH = 120, DlCardR = 36;
     private static readonly HashSet<uint> DlBusy = new();
 
@@ -69,6 +69,7 @@ public sealed partial class WallStage
     {
         Title = "下载",
         NoY = true,
+        Full = true,
         Build = () => new(),
         Paint = ds => DlPaint(ds, s),
         PaintHeaderExtra = ds => DlPaintDisks(ds, s),
@@ -190,7 +191,7 @@ public sealed partial class WallStage
     private void DlPaintDisks(CanvasDrawingSession ds, DlState s)
     {
         var list = s.Folders.GroupBy(f => f.Drive).Select(g => g.First()).Take(3).ToList();
-        float right = RsX + RsW - 48, bw = 250, gap = 40;
+        float right = DlX + DlW, bw = 250, gap = 40;
         for (int k = list.Count - 1; k >= 0; k--)
         {
             var f = list[k];
