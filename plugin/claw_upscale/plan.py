@@ -38,6 +38,29 @@ def choose_proxy(scan, hints, existing):
     return None, False
 
 
+# Games whose anti-cheat is only needed online: Steam starts them through the
+# anti-cheat launcher, but the game exe itself runs offline without it.
+# appid: (exe name, note). Online play is unavailable while patched.
+OFFLINE_LAUNCH = {
+    1245620: ("eldenring.exe", "Elden Ring: 直接启动 eldenring.exe = 离线模式, 不加载 EAC"),
+    1888160: ("armoredcore6.exe", "Armored Core VI: 直接启动 armoredcore6.exe = 离线模式, 不加载 EAC"),
+}
+
+
+def risk_of(scan, entry):
+    """Anti-cheat / online risk. Never blocks; the frontend asks once."""
+    risks = []
+    offline = OFFLINE_LAUNCH.get(scan.get("appid")) if scan.get("appid") else None
+    for ac in scan.get("anti_cheat") or []:
+        risks.append({"type": "anti_cheat", "name": ac, "mode": "offline" if offline else "online",
+                      "note": "补丁期间只能离线玩" if offline else
+                              "反作弊可能拦下 OptiScaler 的 DLL, 或把账号标记为异常"})
+    if entry and entry["online"]:
+        risks.append({"type": "online", "name": "网络游戏", "mode": "online",
+                      "note": "兼容表标注网络游戏, 后果自负"})
+    return risks, offline
+
+
 def make_plan(scan, channel="stable", profile="xess", fg="auto", compat_entries=None, runtime=None,
               existing=None, force=False):
     plan = {"key": scan["key"], "name": scan["name"], "channel": channel, "profile": profile,
@@ -47,11 +70,15 @@ def make_plan(scan, channel="stable", profile="xess", fg="auto", compat_entries=
     plan["compat"] = {k: entry[k] for k in ("name", "status", "inputs", "optipatcher", "notes", "dlls", "ini",
                                             "online", "needs_mod")} if entry else None
 
+    risks, offline = risk_of(scan, entry)
+    plan["risk"] = risks
+    if offline and scan.get("exe_dir"):
+        exe = os.path.join(scan["exe_dir"], offline[0])
+        if os.path.exists(exe):
+            # steam_appid.txt lets the exe start without going through Steam's AC launcher.
+            plan["launch"] = {"exe": exe, "args": "", "offline": True, "steam_appid": scan["appid"]}
+            plan["notes"].append(offline[1] + "; 打补丁期间不能联机")
     block = []
-    if scan.get("anti_cheat"):
-        block.append("反作弊: " + "/".join(scan["anti_cheat"]))
-    if entry and entry["online"]:
-        block.append("网络游戏 (兼容表标注)")
     if entry and entry["status"] == "not_working":
         block.append("兼容表标注不可用")
     if scan.get("exe32"):
@@ -75,6 +102,7 @@ def make_plan(scan, channel="stable", profile="xess", fg="auto", compat_entries=
             plan.update(status="unsupported", reasons=[reason])
         if not force:
             return plan
+        plan.update(status="ready", reasons=[])  # forced (testing): load OptiScaler anyway
         inputs = ["DLSS"]
 
     api = set(scan.get("api") or [])
@@ -85,8 +113,15 @@ def make_plan(scan, channel="stable", profile="xess", fg="auto", compat_entries=
     plan["api"] = sorted(api)
     main = inputs[0]
     plan["input"] = main
-    if main == "XeSS" and profile == "xess" and "DLSS" not in inputs:
-        plan["notes"].append("游戏原生就有 XeSS, 不装 OptiScaler 也能用; 装了主要是为了 FSR4 或补帧")
+    xess_ver = (scan.get("versions") or {}).get("XeSS", "")
+    native_xess = "XeSS" in inputs and xess_ver[:1].isdigit() and int(xess_ver.split(".")[0]) >= 2
+    if native_xess and profile == "xess" and not force:
+        # Measured on the B390 (Cyberpunk 2077, 2026-12-16): the game's own XeSS 2
+        # (+ its own XeFG) beat OptiScaler's DLSS->XeSS path. Nothing to install.
+        plan.update(status="native", reasons=[f"游戏原生 XeSS {xess_ver}" +
+                    (" + XeFG" if "XeFG" in (scan.get("features") or []) else "") +
+                    ", 在 B390 上直接用游戏自带的更快; 想用 FSR4 再装"])
+        return plan
 
     existing = set(existing or ())
     proxy, from_compat = choose_proxy(scan, (entry or {}).get("dlls", []) if entry else [], existing)

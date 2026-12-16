@@ -23,7 +23,7 @@ def normalize(name):
 
 
 def _clean(cell):
-    cell = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", cell)  # links -> text
+    cell = re.sub(r"\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)", r"\1", cell)  # links -> text
     cell = re.sub(r"<[^>]+>", " ", cell)
     return re.sub(r"\s+", " ", cell.replace("**", "").replace("_", " ")).strip()
 

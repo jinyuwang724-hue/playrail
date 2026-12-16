@@ -169,7 +169,7 @@ def apply(plan, comps, scan_entry=None):
         raise RuntimeError(f"{plan['name']}: 方案状态是 {plan['status']}, 不安装 ({'; '.join(plan['reasons'])})")
     key, exe_dir = plan["key"], Path(plan["exe_dir"])
     old = load_manifest(key)
-    want = {"channel": plan["channel"], "version": comps["optiscaler"]["tag"], "proxy": plan["proxy"],
+    want = {"launch": plan.get("launch"), "channel": plan["channel"], "version": comps["optiscaler"]["tag"], "proxy": plan["proxy"],
             "ini": plan.get("ini"), "compat_ini": plan.get("compat_ini"), "fakenvapi": plan.get("fakenvapi"),
             "optipatcher": plan.get("optipatcher")}
     if old and old.get("state") == "applied":
@@ -189,6 +189,11 @@ def apply(plan, comps, scan_entry=None):
                                       "at": int(time.time())}, ensure_ascii=False), encoding="utf-8")
 
     files = package_files(plan, comps) + [("OptiScaler.ini", ini_src), (MARKER, marker_src)]
+    launch = plan.get("launch") or {}
+    if launch.get("steam_appid"):
+        appid_src = work / "steam_appid.txt"
+        appid_src.write_text(str(launch["steam_appid"]), encoding="ascii")
+        files.append(("steam_appid.txt", appid_src))
     created_dirs = []
     for rel, _ in files:
         parent = Path(rel).parent
@@ -321,3 +326,20 @@ def rollback(key):
     man["rollback"] = {"removed": removed, "restored": restored, "errors": errors, "diff": diff}
     _save_manifest(key, man)
     return {"rolled_back": True, "clean": clean, **man["rollback"]}
+
+
+def set_log_level(key, level):
+    """Change LogLevel in the installed OptiScaler.ini (after verification the
+    per-frame warnings are not worth the disk writes)."""
+    man = load_manifest(key)
+    if not man or man.get("state") != "applied":
+        return False
+    path = Path(man["exe_dir"]) / "OptiScaler.ini"
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        path.write_text(set_ini(text, {"Log": {"LogLevel": str(level)}}), encoding="utf-8")
+    except OSError:
+        return False
+    man["log_level"] = level
+    _save_manifest(key, man)
+    return True

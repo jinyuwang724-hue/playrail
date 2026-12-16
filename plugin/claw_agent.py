@@ -358,6 +358,12 @@ def load_service():
 async def run():
     service_module = load_service()
     agent = Agent(lambda emit: service_module.Service(DATA, emit))
+    # OptiScaler integration: watch game processes (graphics API record, post-launch verdicts).
+    try:
+        from claw_upscale import runtime as upscale_runtime
+        upscale_runtime.start_in_agent(logging)
+    except Exception:
+        logging.exception("upscale watcher not started")
     try:
         await agent.start()
         await agent.stopped.wait()

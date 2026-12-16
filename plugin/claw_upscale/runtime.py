@@ -73,7 +73,8 @@ def image_path(pid):
 
 
 def modules(pid):
-    """{lower name: full path}; None when access is denied (e.g. elevated game)."""
+    """{lower name: [full paths]} (a proxy shares its name with the system DLL);
+    None when access is denied (e.g. elevated game)."""
     snap = _k.CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid)
     if snap == INVALID:
         return None
@@ -83,7 +84,7 @@ def modules(pid):
         m.dwSize = ctypes.sizeof(m)
         ok = _k.Module32FirstW(snap, ctypes.byref(m))
         while ok:
-            out[m.szModule.lower()] = m.szExePath
+            out.setdefault(m.szModule.lower(), []).append(m.szExePath)
             ok = _k.Module32NextW(snap, ctypes.byref(m))
     finally:
         _k.CloseHandle(snap)
@@ -94,8 +95,8 @@ def describe_modules(mods, exe_dir, proxy=None):
     api = sorted({GRAPHICS[n] for n in mods if n in GRAPHICS})
     info = {"api": api, "sdk": sorted(n for n in mods if re.match(r"(nvngx|libxess|libxell|amd_fidelityfx|ffx_|sl\.)", n))}
     if proxy:
-        path = mods.get(proxy.lower(), "")
-        info["proxy_loaded"] = bool(path) and os.path.normcase(os.path.dirname(path)) == os.path.normcase(exe_dir)
+        info["proxy_loaded"] = any(os.path.normcase(os.path.dirname(p)) == os.path.normcase(exe_dir)
+                                   for p in mods.get(proxy.lower(), []))
     info["fakenvapi_loaded"] = "fakenvapi.dll" in mods
     return info
 
@@ -103,12 +104,14 @@ def describe_modules(mods, exe_dir, proxy=None):
 # ------------------------------------------------------------------ log
 
 LOG_PATTERNS = [
-    # (label, regex) — evidence lines in OptiScaler.log
-    ("version", re.compile(r"OptiScaler v?([\d.]+[\w.\-]*)", re.I)),
-    ("upscaler", re.compile(r"(?:creating|created|init(?:ializ\w+)?|selected|using)\W+.*?\b(XeSS|FSR\s?4|FSR\s?3\.1|FSR\s?3|FSR\s?2\.\d|FSR4|FFX|DLSS)\b", re.I)),
-    ("fg", re.compile(r"\b(XeFG|FSR-?FG|OptiFG|Nukems)\b.*?(creat|init|activ|enabl)", re.I)),
-    ("spoof", re.compile(r"spoof", re.I)),
-    ("error", re.compile(r"\[(error|critical)\]|\berror\b.*(creat|init|fail)", re.I)),
+    # (label, regex) — evidence lines in OptiScaler.log (strings from OptiScaler 0.9.5 / v10)
+    ("version", re.compile(r"OptiScaler v?([\d.]+[\w.\-]*) .*loaded", re.I)),
+    ("working_as", re.compile(r"OptiScaler working as (\S+)", re.I)),
+    ("upscaler", re.compile(r"Creating new (\S+) upscaler|Creating (\S+) upscaler feature", re.I)),
+    ("fsr4_model", re.compile(r"FSR ?4.*(model|INT8|FP8|Lite)", re.I)),
+    ("fg", re.compile(r"XeFG swapchain created|XeFG_Dx12::Activate SetEnabled: true|FSR ?FG.*(created|activ)", re.I)),
+    ("spoof", re.compile(r"DxgiSpoofing|fakenvapi initialized", re.I)),
+    ("error", re.compile(r"\[E\] (?!StreamlineHooks)|Can't create this feature|_createContext error|Not inited", re.I)),
 ]
 
 
@@ -128,9 +131,10 @@ def verify_log(key):
             if rx.search(line) and len(hits[label]) < 12:
                 hits[label].append(line.strip()[:240])
     feature_lines = [l.strip()[:240] for l in lines if re.search(r"feature|upscaler|backend|xefg|fsr4|model", l, re.I)]
-    verdict = "upscaler_active" if hits["upscaler"] else "loaded_no_upscaler"
+    upscalers = sorted({(m.group(1) or m.group(2)).lower() for l in lines for m in [LOG_PATTERNS[2][1].search(l)] if m})
+    verdict = "upscaler_active" if upscalers else "loaded_no_upscaler"
     return {"installed": True, "log": path, "lines": len(lines), "mtime": int(os.path.getmtime(path)),
-            "verdict": verdict, "evidence": hits, "feature_lines": feature_lines[-40:]}
+            "verdict": verdict, "upscalers": upscalers, "fg_active": bool(hits["fg"]), "evidence": hits, "feature_lines": feature_lines[-40:]}
 
 
 def crash_events(exe_name, since):
@@ -200,6 +204,10 @@ class Watcher:
                     continue
                 info = describe_modules(mods, st["exe_dir"], st.get("proxy"))
                 st["info"] = info
+                if info.get("proxy_loaded"):
+                    # OptiScaler itself pulls in d3d11/vulkan for its interop paths,
+                    # so these modules don't say what the game renders with.
+                    info["api_with_optiscaler"] = info.pop("api")
                 core.record_runtime(st["key"], {**info, "exe": st["exe"]})
                 self.log(f"modules {st['key']}: {info}")
         for pid in [p for p in self.running if p not in alive]:
@@ -212,6 +220,11 @@ class Watcher:
         if not st.get("proxy"):
             return
         crashes = crash_events(os.path.basename(st["exe"]), st["start"])
+        if not crashes:
+            try:  # files are unlocked now: repair anything a game update replaced
+                core.pre_launch(key)
+            except Exception as exc:
+                self.log(f"repair {key}: {exc!r}")
         log = verify_log(key)
         session = {"lived": int(lived), "crash": bool(crashes), "log_verdict": log.get("verdict"),
                    "proxy_loaded": (st.get("info") or {}).get("proxy_loaded")}
@@ -222,7 +235,8 @@ class Watcher:
             core.set_verdict(key, verdict="incompatible", why="装了 OptiScaler 后游戏崩溃", crash=crashes[0][:400],
                              session=session)
         elif log.get("verdict") == "upscaler_active":
-            core.set_verdict(key, verdict="verified", why="", session=session)
+            core.set_verdict(key, verdict="verified", why="", session=session, upscalers=log.get("upscalers"))
+            install.set_log_level(key, 4)  # verified: keep only errors from now on
         else:
             core.set_verdict(key, verdict="applied", why=log.get("why", "还没看到超分启用"), session=session)
 
@@ -241,3 +255,12 @@ class Watcher:
 
     def stop(self):
         self._stop.set()
+
+
+def start_in_agent(logger):
+    """Entry point for the agent: one daemon thread, never raises."""
+    try:
+        return Watcher(log=lambda m: logger.info("upscale: %s", m)).start()
+    except Exception:
+        logger.exception("upscale watcher not started")
+        return None

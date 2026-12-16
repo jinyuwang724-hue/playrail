@@ -25,8 +25,65 @@ Options: `--channel stable|nightly` (0.9.5 / v10 pre1), `--profile xess|fsr4` (F
 - launch: log shows OptiScaler 0.9.5 loaded as dxgi.dll, Arc B390 spoofed, fakenvapi initialised, FSR4 model hooks incl. INT8 Lite, XeFG swapchain created and activated (menu: "Depth or Velocity is not ready" until gameplay).
 - rollback: clean; bin\x64 byte-identical (82 files sha256) to before.
 
+## Round 2 (2026-12-16)
+
+### Anti-cheat / online policy (owner's call: never skip)
+- Anti-cheat and "online game" no longer block. The plan carries `risk` entries
+  (`anti_cheat` with mode offline/online, `online`); the frontend will ask once.
+- Games whose AC is only needed online get an offline launch path (`OFFLINE_LAUNCH`
+  in plan.py: Elden Ring, Armored Core VI): apply also places `steam_appid.txt`
+  and the plan has `launch.exe` = the game exe, launched directly. Online play is
+  unavailable while patched. No anti-cheat evasion is attempted for online games.
+- Verified on Elden Ring: direct launch without steam_appid.txt -> Steam relaunch,
+  EasyAntiCheat_EOS service starts; with steam_appid.txt -> no EAC process at all.
+  With OptiScaler (forced, the game has no upscaler inputs) it loads as dxgi.dll
+  offline; rollback byte-identical. Elden Ring stays `needs_mod` (ERSS-FG).
+- Still blocked for technical reasons only: 32-bit exe, someone else's OptiScaler
+  already in the folder, no exe found. Arknights Endfield / Wuthering Waves: only
+  their launchers are installed, no game files to scan yet.
+
+### Measuring without screen control
+`Cyberpunk2077.exe --launcher-skip -skipStartScreen -benchmark` runs the built-in
+benchmark and writes `Documents\CD Projekt Red\Cyberpunk 2077\benchmarkResults\*\
+summary.json` + `frames.csv` (frames.csv has one row per *rendered* frame, so
+rendered fps = rows / time; averageFps counts generated frames when the game knows
+about its FG). PresentMon 2.5.1 records nothing unelevated (ETW events lost).
+
+### Cyberpunk 2077 results (B390, battery 31%->22%, 25 W DC, 1920x1200, same settings)
+| run | upscaler path | FG | output fps | rendered fps |
+|---|---|---|---|---|
+| native (1st) | game XeSS 2.0.1 | game XeFG | 60.8 | 30.4 |
+| 0.9.5, game set to XeSS | spoofed -> DLSS input -> XeSS | DLSSG off -> none | 29.0 | 29.0 |
+| 0.9.5, game set to DLSS+DLSS FG | DLSS -> XeSS 2.0.2 | DLSSG -> XeFG | 53.3 | 26.7 |
+| 0.9.5 fsr4 profile | DLSS -> FSR 4.1.2 (INT8 Lite forced) | DLSSG -> XeFG | 47.9 | 24.0 |
+| v10 nightly 20261215 | DLSS -> XeSS | DLSSG -> XeFG | 46.7 | 23.4 |
+| native (last, drift check) | game XeSS | game XeFG | 55.5 | 27.8 |
+
+Conclusions for the B390:
+- A game with native XeSS 2 (+XeFG) is fastest as is -> plan status `native`, not
+  installed by default (still installable with profile fsr4 or --force).
+- Spoofing makes the game take the DLSS path, so the game's own XeFG option goes
+  away; FG then only works if the game's DLSS FG is switched on (DLSSG -> XeFG).
+  Frontend must set/ask the in-game upscaler to DLSS + DLSS FG after install.
+- XeSS beats FSR4 Lite by ~10 % here; FSR4 Lite is the image-quality option.
+  FSR4 model in use is not in the log at LogLevel 2 (watermark is on; needs eyes).
+- 0.9.5 stable stays the default; v10 pre1 was slower and changed log strings
+  (`TryCreateOptiFeature Creating XeSS upscaler feature`, both are matched).
+
+### Other fixes
+- runtime: modules per name keep all paths (proxy vs system dxgi.dll); API is not
+  recorded while OptiScaler is loaded (it loads d3d11/vulkan itself), stored as
+  `api_with_optiscaler` instead.
+- verify: real log strings; verdict `upscaler_active` + upscaler names + XeFG flag;
+  after a verified run the ini goes to LogLevel 4 (XeFG writes a warning per frame).
+- Watcher repairs files after a game update when the game exits.
+- Agent hook: `claw_upscale.runtime.start_in_agent()` from claw_agent.run() (repo).
+  The live agent runs from `C:\Program Files\ClawToolbox\Agent\releases\0.17.58.6-...`
+  (admin-only), so it only goes live with the next elevated backend deploy; a
+  patch to %LOCALAPPDATA%\ClawToolbox\app was made and reverted (not the live copy).
+
 ## Not done yet / known issues
-- In-game upscaler creation, FPS (XeSS vs FSR4 Lite, XeFG) not measured: needs a save loaded / benchmark run (screen access) — PresentMon run failed (no csv, ETW events lost).
-- Runtime module list is polluted by OptiScaler itself (it loads d3d11/vulkan); proxy_loaded check wrong because system dxgi.dll has the same name — fix: keep all paths per module name, record API before install or from the log.
-- LogLevel 2 logs XeFG warnings every frame (~200 KB/min) — use LogLevel 3 after verification.
-- nightly (v10) channel not tested; Watcher not wired into the agent; Steam shortcuts.vdf not scanned.
+- Watcher goes live only with the next elevated backend deploy.
+- FSR4 Lite vs FSR3 fallback confirmed only by the on-screen watermark.
+- Only one DLSS game on the device (Cyberpunk, which is better native); no DLSS-only game to prove the main use case yet.
+- Steam shortcuts.vdf not scanned.
