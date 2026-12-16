@@ -123,7 +123,7 @@ public sealed partial class WallStage
             : g.Platform == "steam" ? $"{g.Title} · Steam" : "没找到";
         var matchRow = new RsRow
         {
-            Kind = RsKind.Pick, Icon = "pad", Title = "匹配", Sub = "←/→ 换候选，A 改搜索词再搜", Value = match,
+            Kind = RsKind.Pick, Icon = "pad", Title = "匹配", Value = match,
             Step = k => { if (s.D is { Matches.Count: > 1 } dd) { dd.Match = (Math.Max(0, dd.Match) + k + dd.Matches.Count) % dd.Matches.Count; ScSyncAppId(dd, g); } },
             Commit = q => { if (s.D is { } dd && q.Length > 0 && !s.Busy) { s.Query = q; _ = ScSearch(s, g, dd); } },
         };
@@ -139,29 +139,29 @@ public sealed partial class WallStage
             matchRow,
             new()
             {
-                Kind = RsKind.Pick, Icon = "filter", Title = "刮削方式", Sub = "只补缺的基本资料、只补选中的类型，或全部重新刮削", Value = ScModes[p.Mode],
+                Kind = RsKind.Pick, Icon = "filter", Title = "刮削方式", Value = ScModes[p.Mode],
                 Options = ScModes, Current = () => p.Mode, Choose = i => { p.Mode = i; Save(); },
             },
             new()
             {
-                Kind = RsKind.Pick, Icon = "globe", Title = "资料语言", Sub = "Steam 商店资料用哪种语言（其他来源只有英文）", Value = p.En ? "English" : "简体中文",
+                Kind = RsKind.Pick, Icon = "globe", Title = "资料语言", Value = p.En ? "English" : "简体中文",
                 Options = new[] { "简体中文", "English" }, Current = () => p.En ? 1 : 0, Choose = i => { p.En = i == 1; Save(); },
             },
             new()
             {
-                Kind = RsKind.Toggle, Icon = "sliders", Title = "覆盖手动修改", Sub = "全部覆盖时，连你在编辑元数据里改过的也换掉",
+                Kind = RsKind.Toggle, Icon = "sliders", Title = "覆盖手动修改",
                 IsOn = () => p.Replace, Press = () => { p.Replace = !p.Replace; Save(); }, Step = k => { p.Replace = k > 0; Save(); },
             },
             new()
             {
-                Kind = RsKind.Toggle, Break = true, Icon = "abc", Title = "刮削资料", Sub = "简介、开发商、发行商、发行日期、类型",
+                Kind = RsKind.Toggle, Break = true, Icon = "abc", Title = "刮削资料",
                 IsOn = () => p.Meta, Press = () => { p.Meta = !p.Meta; Save(); }, Step = k => { p.Meta = k > 0; Save(); },
             },
         };
         // 刮削资料关着：资料类型和资料来源收起来（Cocoon：开关管着的子项跟着展开 / 收起）
         if (p.Meta) rows.Add(new RsRow
             {
-                Kind = RsKind.Pick, Icon = "filter", Title = "资料类型", Sub = "刮削时包括哪些资料",
+                Kind = RsKind.Pick, Icon = "filter", Title = "资料类型",
                 Value = p.MetaTypes.Count >= RsMetaFields.Length ? "全部资料" : $"{p.MetaTypes.Count} 项",
                 Options = RsMetaFields.Select(f => f.Title).ToArray(), Multi = true, Checked = i => p.MetaTypes.Contains(RsMetaFields[i].Key),
                 ToggleOpt = i => { if (!p.MetaTypes.Remove(RsMetaFields[i].Key)) p.MetaTypes.Add(RsMetaFields[i].Key); Save(); },
@@ -169,12 +169,12 @@ public sealed partial class WallStage
         if (p.Meta) ScSourceRows(rows, p.MetaSrc, p);
         rows.Add(new RsRow
         {
-            Kind = RsKind.Toggle, Break = true, Icon = "artwork", Title = "刮削图片", Sub = "封面、横封面、背景、标志",
+            Kind = RsKind.Toggle, Break = true, Icon = "artwork", Title = "刮削图片",
             IsOn = () => p.Art, Press = () => { p.Art = !p.Art; Save(); }, Step = k => { p.Art = k > 0; Save(); },
         });
         if (p.Art) rows.Add(new RsRow
         {
-            Kind = RsKind.Pick, Icon = "filter", Title = "图片类型", Sub = "刮削时包括哪些图",
+            Kind = RsKind.Pick, Icon = "filter", Title = "图片类型",
             Value = p.ArtTypes.Count >= ScArtKinds.Length ? "全部图片" : $"{p.ArtTypes.Count} 种",
             Options = ScArtKinds.Select(k => k.Title).ToArray(), Multi = true, Checked = i => p.ArtTypes.Contains(ScArtKinds[i].Kind),
             ToggleOpt = i => { if (!p.ArtTypes.Remove(ScArtKinds[i].Kind)) p.ArtTypes.Add(ScArtKinds[i].Kind); Save(); },
@@ -194,7 +194,7 @@ public sealed partial class WallStage
             rows.Add(new RsRow
             {
                 Kind = RsKind.Order, Icon = ScSrcIcon(id), Title = ScSrcName(id),
-                Sub = needKey ? "未设置密钥（在 设置 › 刮削来源密钥 里填）" : $"优先级 {i + 1} / {src.Count}",
+                Sub = needKey ? "未设置密钥" : $"优先级 {i + 1} / {src.Count}",
                 IsOn = () => src[at].On && !(src[at].Id == "igdb" && !p.IgdbReady),
                 CanUp = i > 0, CanDown = i < src.Count - 1,
                 Press = () =>

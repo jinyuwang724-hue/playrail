@@ -64,7 +64,6 @@ public sealed partial class WallStage
         _dsScroll = 0;
         _dsScrollY = float.NaN;
         PaintDs();
-        foreach (var vis in CcPageParts()) vis.StartAnimation("Opacity", ToScalar(0, 160, EaseOutCss));
         _ds!.IsVisible = true;
         _ds.Opacity = 0;
         _ds.StartAnimation("Opacity", ToScalar(1, 240, EaseOutCss, 80));
@@ -87,11 +86,9 @@ public sealed partial class WallStage
         if (instant || Reduced)
         {
             _ds.StopAnimation("Opacity"); _ds.IsVisible = false; _ds.Opacity = 1;
-            foreach (var vis in CcPageParts()) { vis.StopAnimation("Opacity"); vis.Opacity = 1; }
             return;
         }
         _ds.StartAnimation("Opacity", ToScalar(0, 140, EaseOutCss));
-        foreach (var vis in CcPageParts()) vis.StartAnimation("Opacity", ToScalar(1, 220, EaseOutCss, 60));
         After(160, () => { if (v == _dsVersion && !_dsOpen && _ds != null) { _ds.IsVisible = false; _ds.StopAnimation("Opacity"); _ds.Opacity = 1; } });
         Log.Info("display page close");
     }

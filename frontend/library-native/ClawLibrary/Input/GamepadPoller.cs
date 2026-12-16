@@ -20,7 +20,6 @@ public sealed unsafe class GamepadPoller : IDisposable
     private const double StickDead = 0.35;
     private const double PanDead = 0.14;
     /// <summary>右摇杆推满时的平移速度（屏幕 px/s）。</summary>
-    private const double PanSpeed = 1700;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct XInputGamepad
@@ -58,10 +57,7 @@ public sealed unsafe class GamepadPoller : IDisposable
     private ushort _prev;
     private int _index = -1;
     private long _nextScan;
-    private Vector2 _smooth;
     private readonly object _gate = new();
-    private bool _wasPanning;
-    public volatile bool Panning;
     /// <summary>有手柄连着（控制中心「手柄」卡的读数）。</summary>
     public bool Connected => _index >= 0;
     /// <summary>左摇杆也当方向键用（默认）。手柄页关掉：那里要看摇杆的实时输入，转摇杆不能把焦点带跑。</summary>
@@ -99,16 +95,6 @@ public sealed unsafe class GamepadPoller : IDisposable
     {
         _thread = new Thread(Loop) { IsBackground = true, Name = "gamepad", Priority = ThreadPriority.AboveNormal };
         _thread.Start();
-    }
-
-    /// <summary>UI 线程每帧取一次平滑后的右摇杆速度。</summary>
-    public void ApplyPan(WallStage stage)
-    {
-        if (stage.GamepadInputBlocked) { stage.PanVelocity = Vector2.Zero; return; }
-        Vector2 v;
-        lock (_gate) v = _smooth;
-        if (Panning || _wasPanning) stage.PanVelocity = v;
-        _wasPanning = Panning;
     }
 
     private void Post(Action a) => _dq.TryEnqueue(() => { try { if (!_stop && _foreground() && !_stage.GamepadInputBlocked) a(); } catch (Exception ex) { Log.Error("pad action", ex); } });
@@ -196,7 +182,6 @@ public sealed unsafe class GamepadPoller : IDisposable
         _held.Clear();
         _prev = 0;
         _rtDown = false;
-        Smooth(Vector2.Zero, dt);
     }
 
     private static double Axis(short v) => Math.Clamp(v / 32767.0, -1, 1);
@@ -227,24 +212,6 @@ public sealed unsafe class GamepadPoller : IDisposable
         if (rt && !_rtDown) Post(_stage.PadRT);
         _rtDown = rt;
         _prev = b;
-        // 右摇杆：死区外按平方曲线给速度，再用与滚轮同一类的指数平滑追上去
-        static double Shape(double v) => Math.Abs(v) < PanDead ? 0 : Math.Sign(v) * Math.Pow((Math.Abs(v) - PanDead) / (1 - PanDead), 2);
-        Smooth(new Vector2((float)(Shape(rx) * PanSpeed), (float)(Shape(ry) * PanSpeed)), dt);
-    }
-
-    private void Smooth(Vector2 want, double dt)
-    {
-        float f = (float)(1 - Math.Exp(-dt / Motion.PanTimeConstantMs));
-        Vector2 s;
-        lock (_gate)
-        {
-            _smooth += (want - _smooth) * f;
-            if (_smooth.Length() < 4 && want == Vector2.Zero) _smooth = Vector2.Zero;
-            s = _smooth;
-        }
-        bool panning = s != Vector2.Zero;
-        if (panning && !Panning) { Panning = true; Post(_stage.RequestPanLoop); }
-        else if (!panning) Panning = false;
     }
 
     private void Repeat(Direction d, bool active, long now)

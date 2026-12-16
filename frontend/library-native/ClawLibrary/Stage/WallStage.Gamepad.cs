@@ -128,8 +128,6 @@ public sealed partial class WallStage
     private JsonObject? _gpLayout;
     private JsonObject? _gpDesktopLayout;
     private JsonNode? _gpLayer;
-    /// <summary>上次读到的固件模式（变了就提示）。_gpDesktopHeld = 手柄原本在桌面模式、因为游戏库在前台先切成了手柄模式，离开前台要切回去。</summary>
-    private string? _gpLastMode;
     private bool _gpDesktopHeld;
     private int _gpPollTicks, _gpHoldVersion;
     /// <summary>左右马达的震动强度（0–100），读自 get_rumble_state 的 current。</summary>
@@ -152,18 +150,12 @@ public sealed partial class WallStage
         ++_gpVersion;
         _gpInSide = true;
         _gpFocus = 0;
-        _gpArtPage.IsVisible = !_ccLight;
-        _gpBody.IsVisible = !_ccLight;
-        if (_ccLight) CgpOnOpen(); else CgpHide();
+        _gpArtPage.IsVisible = false;
+        _gpBody.IsVisible = false;
+        CgpOnOpen();
         BuildGpItems();
-        if (!_ccLight)
-        {
-            GpPlaceArt(instant: true);
-            GpShowFaces(GpPageFaces(), instant: true);
-        }
         _gpShown = _pad?.Last ?? default;
         PaintGp();
-        foreach (var vis in CcPageParts()) vis.StartAnimation("Opacity", ToScalar(0, 160, EaseOutCss));
         _gp!.IsVisible = true;
         _gp.Opacity = 0;
         _gp.StartAnimation("Opacity", ToScalar(1, 240, EaseOutCss, 80));
@@ -196,11 +188,9 @@ public sealed partial class WallStage
         if (instant || Reduced)
         {
             _gp.StopAnimation("Opacity"); _gp.IsVisible = false; _gp.Opacity = 1;
-            foreach (var vis in CcPageParts()) { vis.StopAnimation("Opacity"); vis.Opacity = 1; }
             return;
         }
         _gp.StartAnimation("Opacity", ToScalar(0, 140, EaseOutCss));
-        foreach (var vis in CcPageParts()) vis.StartAnimation("Opacity", ToScalar(1, 220, EaseOutCss, 60));
         After(160, () => { if (v == _gpVersion && !_gpOpen && _gp != null) { _gp.IsVisible = false; _gp.StopAnimation("Opacity"); _gp.Opacity = 1; } });
         Log.Info("gamepad page close");
     }
@@ -321,7 +311,6 @@ public sealed partial class WallStage
                 // 游戏库在前台时不让桌面模式生效（比如从 Game Bar 切过来）：先切回手柄模式，离开前台再切回去
                 if (Str(_gpFw?["mode"]) is string mode)
                 {
-                    _gpLastMode = mode;
                     if (mode == "desktop" && _windowActive) _ = GpHoldGamepadMode();
                 }
             }
@@ -349,18 +338,6 @@ public sealed partial class WallStage
         if (!_gpOpen) { if (_stOpen && _gsItem != null) Repaint(); return; }
         BuildGpItems();
         PaintGpBody();
-    }
-
-    private async Task GpSaveSettings()
-    {
-        if (_gpSettings == null || _agent == null) return;
-        try
-        {
-            var state = await _agent.Call("save_settings", _gpSettings.DeepClone());
-            if (state?["settings"] is JsonObject s) _gpSettings = (JsonObject)s.DeepClone();
-        }
-        catch (Exception ex) { Toast($"没有保存：{ex.Message}"); _ = GpRefresh(); return; }
-        if (_gpOpen) { BuildGpItems(); PaintGpBody(); }
     }
 
     /// <summary>
@@ -949,15 +926,6 @@ public sealed partial class WallStage
             var col = cur ? (_gpInSide ? CcText : Gfx.WithAlpha(CcText, 0.92f)) : Gfx.WithAlpha(CcText, 0.45f);
             PText(ds, e.Title, cur && _gpInSide && _gpPicker == null ? TextKit.Ui(600) : ui, 17, col, GpSideX + 16, cy, 200);
         }
-    }
-
-    /// <summary>▸ 焦点记号（分类、映射表共用）。</summary>
-    private static void GpFocusMark(CanvasDrawingSession ds, float x, float cy, Color color)
-    {
-        using var pb = new CanvasPathBuilder(ds);
-        pb.BeginFigure(x, cy - 6); pb.AddLine(x + 8, cy); pb.AddLine(x, cy + 6); pb.EndFigure(CanvasFigureLoop.Closed);
-        using var g = CanvasGeometry.CreatePath(pb);
-        ds.FillGeometry(g, color);
     }
 
     /// <summary>

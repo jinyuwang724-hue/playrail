@@ -24,7 +24,7 @@ public sealed partial class WallStage
 {
     private const float LsW = 672, LsRad = 30;
     private static readonly Color LsScrim = Color.FromArgb(140, 24, 24, 28);
-    private static readonly Color LsSep = Color.FromArgb(255, 0xE6, 0xE7, 0xEA), LsGrey = Color.FromArgb(255, 0x8E, 0x90, 0x98);
+    private static Color LsSep => Ck(Color.FromArgb(255, 0xE6, 0xE7, 0xEA));
 
     private static readonly (string Id, string Label)[] LsMain =
     {
@@ -60,9 +60,11 @@ public sealed partial class WallStage
     private bool LsView()
     {
         if (_ccOpen || _ob != null) return false;
-        if (!CsActive || _cs?.Page is not { Style: HomeStyle.Row } p) return false;
+        if (!CsActive || _cs?.Page is not { } p) return false;
         if (LsOpenNow) { LsClose(); return true; }
-        if (_csInsert != null || _csSearchOpen || _rm != null || _rs != null || _rq != null || SpOpenNow || _spEdit != null) { Cue(Sfx.Bump); return true; }
+        if (HdOpenNow) { Cue(Sfx.Bump); return true; }
+        if (_cgSearchOpen || _rm != null || _rs != null || _rq != null || SpOpenNow || _spEdit != null) { Cue(Sfx.Bump); return true; }
+        CgDismissOverlays();
         LsOpen(p, 0);
         return true;
     }
@@ -70,10 +72,11 @@ public sealed partial class WallStage
     /// <summary>≡：单行首页不再开控制中心（控制中心在左侧栏），改开焦点游戏的菜单；侧栏开着时 = 关掉侧栏。处理了返回 true。</summary>
     private bool LsMenuKey()
     {
-        if (!CsActive || _cs?.Page is not { Style: HomeStyle.Row } p) return false;
+        if (!CsActive || _cs?.Page is not { } p) return false;
         if (LsOpenNow) { LsClose(); return true; }
         if (SpOpenNow) { SpClose(); return true; }
-        if (_csInsert != null || _csSearchOpen || _rs != null || _rq != null) { Cue(Sfx.Bump); return true; }
+        if (_cgSearchOpen || _rs != null || _rq != null || HdOpenNow) { Cue(Sfx.Bump); return true; }
+        CgDismissOverlays();
         if (_rm != null) { RmClose(); return true; }
         RmShow(p);
         return true;
@@ -159,6 +162,26 @@ public sealed partial class WallStage
         ls.Panel.StartAnimation("Offset", CsV3(new Vector3(-LsW - 40, 0, 0), 200, new Bezier(0.4f, 0f, 0.6f, 1f)));
         After(230, () => { if (_ls == ls && ls.Gen == gen) LsDispose(); });
         Log.Info("left panel close");
+    }
+
+    /// <summary>
+    /// 进全屏页时收侧栏（11-28 jinyu：进手柄页会闪、还看到一个矩形框）：以前是侧栏滑走、首页去模糊、首页卡片的焦点框淡回来，
+    /// 同时页面才开始淡入——于是先露出一下清晰的首页和卡片焦点框。现在侧栏和首页的模糊原样留着，页面直接淡入盖在上面，
+    /// 等页面完全不透明了再在底下悄悄拆掉侧栏、去掉模糊（不显示首页焦点框，回来时由 LsPageClosed 重新打开侧栏）。
+    /// </summary>
+    private void LsCloseUnder(LsState ls)
+    {
+        if (!ls.Open) return;
+        ls.Open = false;
+        int gen = ++ls.Gen;
+        CurShow(ls.Cur, false, 60);
+        After(Reduced ? 1 : 520, () =>
+        {
+            if (_ls != ls || ls.Gen != gen) return;
+            RwBackdropFx(ls.Page, false, 1);
+            if (ls.Page.Rw is { PanelFocus: < 0, Disposed: false }) RwCursorShow(ls.Page, true);   // 页面已经盖住了，看不到
+            LsDispose();
+        });
     }
 
     private void LsDispose()
@@ -292,27 +315,9 @@ public sealed partial class WallStage
 
     // 选中卡：行内左右各让 18、上下各让 22，圆角和面板一样 30（11-26 jinyu：侧栏焦点框形状别扭——
     // 原来括号套的是一个看不见的、两头半圆的大胶囊，半径 78，和行、面板都对不上）
-    private const float LsCardX = 18, LsCardInY = 22, LsCardR = LsRad, LsCardPad = 28;
+    private const float LsCardX = 18, LsCardInY = 22, LsCardR = LsRad;
     private static float LsCardW => LsW - 2 * LsCardX;
     private static float LsCardH => LsRowH - 2 * LsCardInY;
-
-    private void LsEnsureCard(LsState ls)
-    {
-        if (ls.Card != null) return;
-        float w = LsCardW + LsCardPad * 2, h = LsCardH + LsCardPad * 2, R = CsRaster;
-        ls.CardSurf = G.Surface((int)Math.Ceiling(w * R), (int)Math.Ceiling(h * R));
-        using (var ds = CanvasComposition.CreateDrawingSession(ls.CardSurf))
-        {
-            ds.Clear(Colors.Transparent);
-            ds.Transform = Matrix3x2.CreateTranslation(LsCardPad, LsCardPad) * Matrix3x2.CreateScale(R);
-            RsSoftShadow(ds, 0, 6, LsCardW, LsCardH, LsCardR, 12, 0.12f);
-            ds.FillRoundedRectangle(0, 0, LsCardW, LsCardH, LsCardR, LsCardR, Color.FromArgb(255, 0xFF, 0xFF, 0xFF));
-            ds.DrawRoundedRectangle(0.5f, 0.5f, LsCardW - 1, LsCardH - 1, LsCardR, LsCardR, Color.FromArgb(255, 0xE8, 0xE9, 0xEC), 1);
-        }
-        ls.Card = G.Sprite(G.C.CreateSurfaceBrush(ls.CardSurf), relative: false);
-        ls.Card.Size = new Vector2(w, h);
-        ls.List.Children.InsertAtBottom(ls.Card);   // 在行的文字和图标下面
-    }
 
     private void LsFocus(LsState ls, bool move)
     {
@@ -353,8 +358,8 @@ public sealed partial class WallStage
     private void LsGo(LsState ls, string id)
     {
         Log.Info($"left panel → {id}");
-        LsClose(instant: false);
-        _ccLight = true;   // Cocoon 样式页面（WallStage.CocoonPages.cs）
+        LsCloseUnder(ls);
+          // Cocoon 样式页面（WallStage.CocoonPages.cs）
         CpReset();
         OpenControlCenter(quiet: true);
         LtApplyBg();
@@ -370,21 +375,42 @@ public sealed partial class WallStage
         }
     }
 
+    /// <summary>窗口大小变了（显示页改了分辨率 / 缩放）以后把刚才那一页开回来，显示页停在原来那一行。</summary>
+    private void LsReopenPage(string id, int focus)
+    {
+        Log.Info($"reopen page {id} after resize");
+        CpReset();
+        OpenControlCenter(quiet: true);
+        LtApplyBg();
+        _lsFrom = id;
+        switch (id)
+        {
+            case "perf": OpenPerf(); break;
+            case "pad": OpenGamepad(); break;
+            case "disp":
+                _cpComp = "disp"; OpenDisplay();
+                if (focus >= 0 && focus < _dsRows.Count) { _dsFocus = focus; PaintDs(); }
+                break;
+            case "sys": OpenSystem(); break;
+            case "set": OpenSettingsPage(); if (!CpSettingsIds.Contains(_stCat)) StCategoryJump(0); break;
+            case "shot": OpenShots(); break;
+        }
+    }
+
     private bool LsAnyPageOpen => _perfOpen || _gpOpen || _dsOpen || _syOpen || _stOpen || _shOpen || _agOpen;
 
     /// <summary>页面（非瞬时）关掉时调：从侧栏进来的页面退到底 = 收起控制中心、回到侧栏。</summary>
     private void LsPageClosed()
     {
+        if (HdPageClosed()) return;   // 从负一屏进的页面
         if (_lsFrom is not { } id || !_ccOpen) return;
         After(1, () =>
         {
             if (_lsFrom != id || !_ccOpen || LsAnyPageOpen) return;
             _lsFrom = null;
             // 页面退场时控制中心首页会淡回来：这里不要它
-            foreach (var vis in CcPageParts()) { vis.StopAnimation("Opacity"); vis.Opacity = 0; }
-            _ccFadeClose = true;
             CloseControlCenter();
-            if (_prefs.Home == HomeStyle.Row && _cs?.Page is { Style: HomeStyle.Row } p && p.Rw is { Disposed: false })
+            if (_cs?.Page is { } p && p.Rw is { Disposed: false })
                 LsOpen(p, Math.Max(0, Array.FindIndex(LsMain, e => e.Id == id)));
             Log.Info($"left panel ← {id}");
         });
@@ -395,7 +421,7 @@ public sealed partial class WallStage
     /// <summary>侧栏开着：点行 = 选中并执行，点面板外 = 关；侧栏关着：从屏幕左缘向右划 = 打开。</summary>
     private bool LsPointerDown(PointerRoutedEventArgs e, Microsoft.UI.Input.PointerPoint pt)
     {
-        if (!CsActive || _cs?.Page is not { Style: HomeStyle.Row } || _csInsert != null || _rm != null || _rs != null || _rq != null || SpOpenNow) return false;
+        if (!CsActive || _cs?.Page is not { } || _rm != null || _rs != null || _rq != null || SpOpenNow) return false;
         var (x, y) = CsLocal(pt.Position.X, pt.Position.Y);
         if (_ls is not { Open: true })
         {
@@ -420,7 +446,7 @@ public sealed partial class WallStage
         var (x, y) = CsLocal(pt.X, pt.Y);
         if (t.What == "edge")
         {
-            if (x - t.X0 > 80 && Math.Abs(y - t.Y0) < x - t.X0 && _cs?.Page is { Style: HomeStyle.Row } p) WithCue(Sfx.None, () => LsOpen(p, 0));
+            if (x - t.X0 > 80 && Math.Abs(y - t.Y0) < x - t.X0 && _cs?.Page is { } p) WithCue(Sfx.None, () => LsOpen(p, 0));
             return true;
         }
         if (t.What != "tap" || _ls is not { Open: true } ls) return true;

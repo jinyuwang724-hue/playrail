@@ -21,6 +21,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Native build failed.' }
 if ($LASTEXITCODE -ne 0) { throw 'Touch bridge build failed.' }
 & $taskCompiler /nologo /codepage:65001 /optimize+ /target:exe /platform:x64 /reference:System.Web.Extensions.dll /reference:System.Management.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:Microsoft.CSharp.dll ("/out:" + (Join-Path $taskOutput 'ClawPower.exe')) (Join-Path $taskRoot 'native\ClawPower.cs') (Join-Path $taskRoot 'native\ClawGpuEngineSampler.cs') (Join-Path $taskRoot 'native\ClawSmallCores.cs') (Join-Path $taskRoot 'native\ClawMappedInput.cs') (Join-Path $taskRoot 'native\ClawLosslessStatus.cs') (Join-Path $taskRoot 'native\ClawFanHardware.cs') (Join-Path $taskRoot 'native\ClawDisplay.cs') (Join-Path $taskRoot 'native\ClawGpu.cs') (Join-Path $taskRoot 'native\ClawFrameLimit.cs') (Join-Path $taskRoot 'native\ClawSystem.cs') (Join-Path $taskRoot 'native\ClawUpdate.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Power helper build failed.' }
+& $taskCompiler /nologo /codepage:65001 /optimize+ /target:exe /platform:x64 ("/out:" + (Join-Path $taskOutput 'ClawSignedInstall.exe')) /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll (Join-Path $taskRoot 'native\ClawSignedInstall.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Signed installer build failed.' }
 & $taskCompiler /nologo /codepage:65001 /optimize+ /target:exe /platform:x64 /reference:System.Web.Extensions.dll /reference:System.Management.dll /reference:System.ServiceProcess.dll ("/out:" + (Join-Path $taskOutput 'ClawFanService.exe')) (Join-Path $taskRoot 'native\ClawFanService.cs') (Join-Path $taskRoot 'native\ClawFanHardware.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Fan service build failed.' }
 & $taskCompiler /nologo /codepage:65001 /optimize+ /target:exe /platform:x64 /reference:System.Web.Extensions.dll /reference:System.Core.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll ("/out:" + (Join-Path $taskOutput 'ClawInput.exe')) (Get-ChildItem -LiteralPath (Join-Path $taskRoot 'native\InputLayer') -Filter *.cs | ForEach-Object FullName)
@@ -34,6 +36,12 @@ if ($LASTEXITCODE -ne 0) { throw 'Steam launcher build failed.' }
 if ($LASTEXITCODE -ne 0) { throw 'Compatibility utility build failed.' }
 & $taskCompiler /nologo /codepage:65001 /optimize+ /target:exe /platform:x64 /reference:System.Web.Extensions.dll /reference:System.Management.dll ("/out:" + (Join-Path $taskOutput 'ClashBridge.exe')) (Join-Path $taskRoot 'native\ClashBridge.cs') (Join-Path $taskRoot 'native\VergeSession.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Clash bridge build failed.' }
+# Switches vendor software (MSI Center M, ClawTweaks, Intel DSA, Winhanced) off and on; the agent starts it elevated per switch.
+# It disables their MSIX packages through Windows.Management.Deployment, so it references the SDK's Windows.winmd.
+$windowsWinmd = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\UnionMetadata\*\Windows.winmd" | Where-Object { $_.Directory.Name -match '^\d' } | Sort-Object { [version]$_.Directory.Name } | Select-Object -Last 1 -ExpandProperty FullName
+if (-not $windowsWinmd) { throw 'Windows SDK UnionMetadata\Windows.winmd not found (needed by ClawVendors).' }
+& $taskCompiler /nologo /codepage:65001 /optimize+ /target:winexe /platform:x64 /reference:System.Web.Extensions.dll /reference:System.ServiceProcess.dll /reference:Microsoft.CSharp.dll /reference:System.Core.dll /reference:System.Runtime.dll /reference:System.Runtime.WindowsRuntime.dll ("/reference:" + $windowsWinmd) ("/out:" + (Join-Path $taskOutput 'ClawVendors.exe')) (Join-Path $taskRoot 'native\ClawVendors.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Vendor switch build failed.' }
 }
 $taskVersion = (Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $taskRoot 'plugin\plugin.json') | ConvertFrom-Json).version
 Copy-Item -LiteralPath (Join-Path $taskOutput 'ClawRouter.exe') -Destination (Join-Path $taskOutput ('ClawRouter-'+$taskVersion+'.exe')) -Force

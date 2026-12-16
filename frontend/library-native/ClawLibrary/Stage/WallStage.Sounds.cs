@@ -30,17 +30,6 @@ public sealed partial class WallStage
         }
     }
 
-    /// <summary>墙上的位置 → 声相：焦点在屏幕左边声音就偏左（最多 ±0.6，不会只剩一边）。</summary>
-    private float PanFor(Engine.Slot slot)
-    {
-        var vis = Visible();
-        double w = vis.Right - vis.Left;
-        if (w <= 0) return 0;
-        var r = Drawn(slot);
-        double x = (r.X + r.Width / 2 - vis.Left) / w * 2 - 1;
-        return (float)Math.Clamp(x * 0.6, -0.6, 0.6);
-    }
-
     /// <summary>箭头值需要先确认进入调整；平铺开关仍可直接切换。滑块的音高跟着数值在区间里的位置走（低端低、高端高，±半个八度）。</summary>
     private void RowStep(PerfRow r, int d)
     {
@@ -72,14 +61,6 @@ public sealed partial class WallStage
         if (r.Choices is { Length: 2 }) Cue(r.Choice == 0 ? Sfx.ToggleOn : Sfx.ToggleOff);
         else if (r.Choices != null || r.Numeric) Cue(Sfx.SliderUp);
         r.Press?.Invoke();
-    }
-
-    /// <summary>Bench：把整套音效按顺序放一遍（不管设置开没开），结束时记下混音器写了多少块。</summary>
-    internal void SoundTestState()
-    {
-        SoundFx.SetActive(true);
-        PreviewSounds();
-        After(10000, () => Log.Info($"sfx test: {SoundFx.Plays_} plays, engine {AudioEngine.Info()}"));
     }
 
     /// <summary>开机：墙第一次画出来时响一下（音效开着才响）。</summary>

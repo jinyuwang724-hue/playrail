@@ -263,14 +263,6 @@ public sealed partial class WallStage
 
     // ---------------- 开 / 关 ----------------
 
-    private void GpOpenPicker(string source, bool desktop)
-    {
-        SettingsResetPointer();
-        _gpPickScroll = 0;
-        _gpPicker = new GpPickerState { Source = source, Desktop = desktop, Tab = GpIsSpecial(source) ? 4 : 0 };
-        PaintGpBody();
-    }
-
     private void GpPickerBack()
     {
         if (SettingsFinishEdit()) return;

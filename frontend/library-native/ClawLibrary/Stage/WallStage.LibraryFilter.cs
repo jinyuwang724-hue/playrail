@@ -1,6 +1,5 @@
 using ClawLibrary.Data;
 using ClawLibrary.Engine;
-using static ClawLibrary.Engine.Geometry;
 
 namespace ClawLibrary.Stage;
 
@@ -17,13 +16,9 @@ public sealed partial class WallStage
         Log.Info($"Steam library scope applied immediately: installed only={installedOnly}, {_lib.Games.Count} games");
     }
 
+    /// <summary>换上新的游戏库快照（Steam 范围、添加 / 移除本地游戏之后）：游戏库页面原地重建。</summary>
     private void ApplyLibrarySnapshot(Library next, bool preservePosition = false)
     {
-        Sync();
-        var start = SlotNearSeam();
-        var previousLayer = CurrentLayer;
-        var previousFocus = FocusKey;
-        var previousExpanded = _expandedKey;
         string? MatchId(string? id)
         {
             if (id == null || next.ById.ContainsKey(id)) return id;
@@ -31,71 +26,11 @@ public sealed partial class WallStage
             string? exe = Lookup(id)?.LocalExePath;
             return exe == null ? id : next.Games.FirstOrDefault(g => string.Equals(g.LocalExePath, exe, StringComparison.OrdinalIgnoreCase))?.Id ?? id;
         }
-        var previousGame = MatchId(FocusKey is { } focused && SlotByKey(focused) is { } focusedSlot ? ItemFor(focusedSlot) : null);
-        bool railFocused = _railFocused;
-        int railFocus = _railFocus;
-        var anchors = _stack.ToDictionary(layer => layer, layer =>
-        {
-            var key = layer == CurrentLayer ? FocusKey ?? start?.Key : layer.Saved?.focus ?? start?.Key;
-            int index = key is { } k ? Content.ItemAt(layer.Layout, k) : -1;
-            return (Key: key, Id: MatchId(index >= 0 && index < layer.Items.Count ? layer.Items[index].Id : null));
-        });
-        void ReplaceItems(Layer layer, List<LibraryItem> items, bool search = false)
-        {
-            bool unchanged = layer.Items.Select(g => g.Id).SequenceEqual(items.Select(g => g.Id));
-            layer.Items = items;
-            if (preservePosition && unchanged) return;
-            layer.Layout = search && start != null ? SearchLayout(items.Count, start) : Content.Infinite(items.Count, start);
-            if (preservePosition && anchors[layer] is ({ } key, { } id))
-                layer.Layout = Content.Anchor(layer.Layout, key, items.FindIndex(g => g.Id == id));
-        }
-        string tabId = _lib.HomeTabs[_tabIndex].Id;
         if (preservePosition) _ccGameId = MatchId(_ccGameId);
         _lib = next;
-        if (_ccGameId != null && !_lib.Games.Any(g => g.Id == _ccGameId)) { _ccGameId = null; _ccGameArt = null; }
+        if (_ccGameId != null && !_lib.Games.Any(g => g.Id == _ccGameId)) _ccGameId = null;
         _allTabs = null;
-        _tabIndex = Math.Max(0, _lib.HomeTabs.FindIndex(t => t.Id == tabId));
-        ApplyTabPrefs(keepCurrent: true);
-
-        var tab = _lib.HomeTabs[_tabIndex];
-        var home = _stack[0];
-        home.Id = "home:" + tab.Id;
-        ReplaceItems(home, tab.Items());
-        // 合集保持在原层；如果筛选后已经为空，则返回上一层。
-        // 搜索结果重新查询完整的已筛选库，切回「所有」时也能恢复之前的匹配项。
-        for (int i = 1; i < _stack.Count; i++)
-        {
-            var layer = _stack[i];
-            bool search = layer.Id.StartsWith("search:", StringComparison.Ordinal);
-            var items = search ? SearchItems(layer.Title)
-                : (Lookup(layer.Id)?.Children ?? new()).Select(Lookup).OfType<LibraryItem>().ToList();
-            if (items.Count == 0) { _stack.RemoveRange(i, _stack.Count - i); break; }
-            ReplaceItems(layer, items, search);
-        }
-
-        bool keepFocus = preservePosition && CurrentLayer == previousLayer && previousFocus is { } key
-            && SlotByKey(key) is { } slot && previousGame != null && ItemFor(slot) == previousGame;
-        _expandedKey = keepFocus ? previousExpanded : null;
-        _drawnOverride.Clear();
-        _reflowEnds.Clear();
-        if (_expandedKey is { } expanded)
-            foreach (var expandedSlot in Geometry.FocusedBlockSlots(expanded.Column, expanded.Row, expanded.Index)) _drawnOverride[expandedSlot.Key] = expandedSlot.Rect;
-        foreach (var tile in _tiles.Values)
-        {
-            tile.SetExpanded(tile.Slot.Key == _expandedKey);
-            tile.Place(Drawn(tile.Slot));
-            tile.Show(ItemFor(tile.Slot));
-        }
-        Recull(true);
-        _railFocused = preservePosition && railFocused; _railFocus = preservePosition ? railFocus : -1;
-        Focus(keepFocus ? previousFocus : CurrentLayer.Items.Count > 0 ? start?.Key : null, reveal: false);
-        if (_ccBlocks.Count > 0) { CcReadData(); CcPaintCard(_ccBlocks[0]); CcPaintLabels(); }
-        TweenSeam(LibrarySeamWidth);
-        RenderSeamContent();
-        RenderEdgeTabs();
-        var covers = FilmCoverPaths();
-        _backdrop.SetFilmCovers(covers, a => _dq.TryEnqueue(() => { a(); EnsureBackdropLoop(); }));
-        _ccBack?.SetFilmCovers(covers, a => _dq.TryEnqueue(() => { a(); CcBackLoop(); }));
+        ApplyTabPrefs();
         _ = BuildMissingArtAsync();
         Repaint();
         CsRebuild();

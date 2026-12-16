@@ -10,7 +10,6 @@ public sealed partial class WallStage
     internal async Task RecFlickAsync()
     {
         await Task.Delay(2500);
-        var style = _prefs.Home;
         string dir = Path.Combine(App.CacheDir, "rec");
         async Task Rec(string name, Func<Task> act)
         {
@@ -23,7 +22,6 @@ public sealed partial class WallStage
         }
         try
         {
-            if (_cs != null && _prefs.Home != HomeStyle.Row) { SaveUi(_prefs with { Home = HomeStyle.Row }); CsMorphStyle(); await Task.Delay(1500); }
             foreach (var (name, idx) in new[] { ("perf", 0), ("disp", 2), ("sys", 3), ("set", 5) })
             {
                 if (!LsOpenNow) { PadView(); await Task.Delay(900); }
@@ -50,7 +48,6 @@ public sealed partial class WallStage
             if (LsOpenNow) { PadView(); await Task.Delay(500); }
         }
         catch (Exception ex) { Log.Error("recflick", ex); }
-        if (_cs != null && style != HomeStyle.Row) { SaveUi(_prefs with { Home = style }); CsMorphStyle(); }
         Log.Info("recflick done");
     }
 }

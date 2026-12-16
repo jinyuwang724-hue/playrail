@@ -8,7 +8,6 @@ public sealed partial class WallStage
     internal async Task RecGpcAsync()
     {
         await Task.Delay(2500);
-        var style = _prefs.Home;
         string dir = Path.Combine(App.CacheDir, "rec");
         async Task Still(string name)
         {
@@ -20,7 +19,6 @@ public sealed partial class WallStage
         }
         try
         {
-            if (_cs != null && _prefs.Home != HomeStyle.Row) { SaveUi(_prefs with { Home = HomeStyle.Row }); CsMorphStyle(); await Task.Delay(1500); }
             PadView(); await Task.Delay(900);
             if (!LsOpenNow) throw new InvalidOperationException("panel not open");
             for (int i = 0; i < 7; i++) { Move(Direction.Up); await Task.Delay(110); }
@@ -41,7 +39,6 @@ public sealed partial class WallStage
             if (LsOpenNow) { PadView(); await Task.Delay(500); }
         }
         catch (Exception ex) { Log.Error("recgpc", ex); }
-        if (_cs != null && style != HomeStyle.Row) { SaveUi(_prefs with { Home = style }); CsMorphStyle(); }
         Log.Info("recgpc done");
     }
 }

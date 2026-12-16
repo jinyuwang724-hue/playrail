@@ -44,6 +44,22 @@ public sealed partial class WallStage
         public bool Changed;
         public Action? Reset;
         public Action? Secondary;
+        /// <summary>状态卡（12-13 系统页更新）：右边一排胶囊按钮，最后一个是主按钮；Choice = 选中哪个，←→ 走 Step，点按走 Select。</summary>
+        public string[]? Buttons;
+        /// <summary>标题下面第二行（Cocoon 页面画成两行的行）。</summary>
+        public string? Note;
+        /// <summary>0–1：行底一条细进度条；负数不画。</summary>
+        public double Progress = -1;
+        /// <summary>12-14 更新项：行尾的胶囊按钮（下载 / 安装 / 重试…），Primary = 主题色。</summary>
+        public string? Pill;
+        public bool PillPrimary;
+        /// <summary>行尾的状态环（单独一层，见 CpPaintIndicators）：Ring 0–1 下载进度环（中间一个 ■ 可取消），Spin 转圈，Check 装好了的勾。</summary>
+        public double Ring = -1;
+        public bool Spin, Check;
+        /// <summary>开关行：开关左边一行小字（状态，不占第二行，行高不变）。</summary>
+        public string? Side;
+        /// <summary>第二行写的是出错原因：画成红字。</summary>
+        public bool NoteBad;
     }
 
     // 设计 px（× _ccK），1280×800 舞台：左栏 348、右栏 812、中间 40
@@ -56,7 +72,7 @@ public sealed partial class WallStage
     private static readonly string[] PowerModes = { "autotdp", "auto", "manual" };
     private static readonly string[] PowerModeNames = { "Auto", "按电源", "手动" };
     /// <summary>强调色跟着背景的主题色走（当前游戏封面的代表色），背景还没取到色时用 folia 的橙。</summary>
-    private Color PerfAccent => _ccLight ? LtAccent : FixedAccent ?? _ccBack?.Accent ?? Gfx.Rgba(0xfd, 0x8a, 0x5a);
+    private Color PerfAccent => LtAccent;
 
     private AgentClient? _agentClient;
     private AgentClient? _agent
@@ -113,14 +129,13 @@ public sealed partial class WallStage
         _perfTicks = 1;
         PaintPerf();
         // 控制中心的滑条、标题、说明、左下图标淡出；右上状态留着
-        foreach (var vis in CcPageParts()) vis.StartAnimation("Opacity", ToScalar(0, 160, EaseOutCss));
         _perf!.IsVisible = true;
         _perf.Opacity = 0;
         _perf.StartAnimation("Opacity", ToScalar(1, 240, EaseOutCss, 80));
         _perfTimer ??= MakePerfTimer();
         _perfTimer.Start();
         _ = PerfRefresh(true);
-        Log.Info($"perf page open (cover {_ccBack?.CoverColorsText()} → accent #{PerfAccent.R:x2}{PerfAccent.G:x2}{PerfAccent.B:x2})");
+        Log.Info($"perf page open (accent #{PerfAccent.R:x2}{PerfAccent.G:x2}{PerfAccent.B:x2})");
     }
 
     private void ClosePerf(bool instant = false)
@@ -136,24 +151,11 @@ public sealed partial class WallStage
         if (instant || Reduced)
         {
             _perf.StopAnimation("Opacity"); _perf.IsVisible = false; _perf.Opacity = 1;
-            foreach (var vis in CcPageParts()) { vis.StopAnimation("Opacity"); vis.Opacity = 1; }
             return;
         }
         _perf.StartAnimation("Opacity", ToScalar(0, 140, EaseOutCss));
-        foreach (var vis in CcPageParts()) vis.StartAnimation("Opacity", ToScalar(1, 220, EaseOutCss, 60));
         After(160, () => { if (v == _perfVersion && !_perfOpen && _perf != null) { _perf.IsVisible = false; _perf.StopAnimation("Opacity"); _perf.Opacity = 1; } });
         Log.Info("perf page close");
-    }
-
-    /// <summary>进性能页时让位的控制中心部件（右上状态不在里面）。</summary>
-    private IEnumerable<Visual> CcPageParts()
-    {
-        if (_ccRow != null) yield return _ccRow;
-        if (_ccTitle != null) yield return _ccTitle;
-        if (_ccLabel != null) yield return _ccLabel;
-        if (_ccBentoRoot != null) yield return _ccBentoRoot;
-        foreach (var b in _ccDock) yield return b.El;
-        if (_ccChrome != null) yield return _ccPowerLayer;
     }
 
     private void EnsurePerfVisuals()
@@ -670,7 +672,7 @@ public sealed partial class WallStage
                     x -= width;
                     float textX = x + (width - widths[j]) / 2;
                     bool on = j == r.Choice;
-                    var col = on ? (_ccLight && !ink ? PerfAccent : f ? fg : Gfx.WithAlpha(fg, 0.92)) : Gfx.WithAlpha(fg, 0.38);
+                    var col = on ? (!ink ? PerfAccent : f ? fg : Gfx.WithAlpha(fg, 0.92)) : Gfx.WithAlpha(fg, 0.38);
                     PText(ds, r.Choices[j], fui, 17, Gfx.WithAlpha(col, a), textX, cy, widths[j] + 4);
                     if (on) ds.FillRectangle(textX, cy + 13, widths[j], 2, Gfx.WithAlpha(col, a));
                     targets?.Add(new(i, SettingsTargetKind.Choice, x, y, width, PerfRowH, j));
@@ -839,7 +841,7 @@ public sealed partial class WallStage
             }
             else
             {
-                ds.FillCircle(px, py, 4, _ccLight ? Microsoft.UI.Colors.White : Theme.Bg);
+                ds.FillCircle(px, py, 4, Microsoft.UI.Colors.White);
                 ds.DrawCircle(px, py, 4, Gfx.WithAlpha(CcText, alphaCurve), 1.6f);
             }
         }

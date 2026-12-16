@@ -14,7 +14,7 @@ public sealed class ImageCache
         public required LoadedImageSurface Surface;
         public int Refs;
         public long LastUse;
-        public bool Failed, Loaded;
+        public bool Failed, Loaded, Orphan;
         public List<Action>? Waiters;
     }
 
@@ -95,10 +95,25 @@ public sealed class ImageCache
         (e.Waiters ??= new()).Add(action);
     }
 
+    /// <summary>
+    /// 这个路径（或目录）下的图换了（12-12 封面管理换竖封面 / 横封面，文件原地覆盖）：以后按路径取图都重新解码；
+    /// 还在显示的旧图等最后一个引用放掉再释放。
+    /// </summary>
+    public void Forget(string pathPrefix)
+    {
+        foreach (var e in _map.Values.Where(v => v.Key.StartsWith(pathPrefix, StringComparison.OrdinalIgnoreCase)).ToList())
+        {
+            _map.Remove(e.Key);
+            if (e.Refs <= 0 && e.Waiters == null) { _bySurface.Remove(e.Surface); try { e.Surface.Dispose(); } catch { } }
+            else e.Orphan = true;
+        }
+    }
+
     public void Release(LoadedImageSurface? surface)
     {
         if (surface == null || !_bySurface.TryGetValue(surface, out var e)) return;
         e.Refs--;
+        if (e.Orphan) { if (e.Refs <= 0) { _bySurface.Remove(e.Surface); try { e.Surface.Dispose(); } catch { } } return; }
         Trim();
     }
 
