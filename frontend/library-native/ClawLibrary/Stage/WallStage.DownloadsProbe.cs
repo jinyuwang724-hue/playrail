@@ -27,6 +27,19 @@ public sealed partial class WallStage
             for (int i = 0; i < 4; i++) { Move(Direction.Down); await Task.Delay(300); }
             await Still("down");
             Back(); await Task.Delay(900);
+            if (Program.Args.Contains("--dlbrowse"))
+            {
+                // 「浏览未安装的游戏」：跳到全部游戏 › 未安装，拍一张后把筛选还原
+                int oldFilter = _prefs.GridFilter, oldTab = _cs!.Tab;
+                DlOpen(p); await Task.Delay(2500);
+                if (_dl is { } ds0) ds0.SelKey = "idle"; Activate(); await Task.Delay(2500);
+                await Still("browse");
+                if (_prefs.GridFilter != oldFilter) SaveUi(_prefs with { GridFilter = oldFilter });
+                if (_cs!.Tab != oldTab) CsGoTab(oldTab); else CsRebuild();
+                await Task.Delay(1500);
+                await Still("restored");
+                return;
+            }
 
             string? want = Program.Args.FirstOrDefault(a => a.StartsWith("--dlapp="))?[8..];
             var g = _lib.Games.FirstOrDefault(x => x.Platform == "steam" && !x.Installed && (want == null || x.Id == want));

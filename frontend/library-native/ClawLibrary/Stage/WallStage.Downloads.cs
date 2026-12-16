@@ -242,11 +242,11 @@ public sealed partial class WallStage
             float yy = y;
             s.Targets.Add(new DlTarget
             {
-                Key = "idle", X = DlX + DlW / 2 - 190, Y = yy + 196, W = 380, H = 72, R = 36,
+                Key = "idle", X = DlX + DlW / 2 - 190, Y = yy + 216, W = 380, H = 72, R = 36,
                 Act = s.SteamDown ? DlStartSteam : DlBrowseUninstalled,
             });
-            blocks.Add((y, 300, oy => DlPaintIdle(ds, oy, s.SteamDown)));
-            y += 300 + 40;
+            blocks.Add((y, 330, oy => DlPaintIdle(ds, oy, s.SteamDown)));
+            y += 330 + 40;
         }
 
         // 队列
@@ -290,8 +290,8 @@ public sealed partial class WallStage
         {
             float dy = y;
             string label = day.Key;
-            blocks.Add((dy, 52, oy => CaText(ds, label, DlX + 44, oy + 6, 600, 44, 28, RsSub, wrap: false)));
-            y += 52;
+            blocks.Add((dy, 64, oy => CaText(ds, label, DlX + 44, oy, 600, 44, 28, RsSub, wrap: false)));
+            y += 64;
             y = DlRows(ds, s, blocks, y, "c" + day.Key, day.Select(r =>
             {
                 var g = DlGame(r.AppId);
@@ -309,7 +309,7 @@ public sealed partial class WallStage
             }).ToList(), null, null);
             y += 8;
         }
-        float contentBottom = y;
+        float contentBottom = blocks.Count > 0 ? blocks.Max(b => b.Y + b.H) : y;
 
         // 2. 焦点：按键位保住同一个目标；手动拖过就不自动滚
         if (s.Targets.Count > 0)
@@ -326,7 +326,7 @@ public sealed partial class WallStage
                 if (bottom - s.Scroll > DlBottom) s.Scroll = bottom - DlBottom;
             }
         }
-        s.Scroll = Math.Clamp(s.Scroll, 0, MathF.Max(0, contentBottom + 30 - DlBottom));
+        s.Scroll = Math.Clamp(s.Scroll, 0, MathF.Max(0, contentBottom + 40 - DlBottom));
 
         // 3. 画（裁在内容区里）
         using var clip = CanvasGeometry.CreateRectangle(dev, RsX, DlTop - 16, RsW, DlBottom + 16 - (DlTop - 16));
@@ -341,7 +341,7 @@ public sealed partial class WallStage
         if (s.Scroll > 1)
             using (var fade = new CanvasLinearGradientBrush(dev, RsBg, Color.FromArgb(0, RsBg.R, RsBg.G, RsBg.B)) { StartPoint = new Vector2(0, DlTop - 16), EndPoint = new Vector2(0, DlTop + 24) })
                 ds.FillRectangle(RsX, DlTop - 16, RsW, 40, fade);
-        if (contentBottom + 30 - s.Scroll > DlBottom + 4) AcChevron(ds, RsX + RsW / 2, DlBottom - 2, down: true);
+        if (contentBottom - s.Scroll > DlBottom + 4) AcChevron(ds, RsX + RsW / 2, DlBottom - 2, down: true);
     }
 
     private float DlSection(CanvasDrawingSession ds, DlState s, List<(float, float, Action<float>)> blocks, float y, string title, int count, string? button, Action? act, bool plainButton = false)
@@ -430,14 +430,14 @@ public sealed partial class WallStage
 
     private void DlPaintIdle(CanvasDrawingSession ds, float y, bool steamDown)
     {
-        ScCard(ds, DlX, y, DlW, 300);
+        ScCard(ds, DlX, y, DlW, 330);
         float cx = DlX + DlW / 2;
         ds.FillCircle(cx, y + 74, 46, GfFill3);
         DlIconDownload(ds, cx, y + 74, RmInk, 1.3f);
         string title = steamDown ? "Steam 没有运行" : "没有正在下载的游戏";
         using (var f = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 36, FontWeight = RsWt(title), HorizontalAlignment = CanvasHorizontalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap })
-            ds.DrawText(title, new Rect(DlX, y + 132, DlW, 50), RmInk, f);
-        DlPill(ds, steamDown ? "启动 Steam" : "浏览未安装的游戏", cx - 190, y + 196, 380, 72, primary: true);
+            ds.DrawText(title, new Rect(DlX, y + 136, DlW, 50), RmInk, f);
+        DlPill(ds, steamDown ? "启动 Steam" : "浏览未安装的游戏", cx - 190, y + 216, 380, 72, primary: true);
     }
 
     private void DlPaintHero(CanvasDrawingSession ds, float y, float bannerH, uint id, SteamDownloads.Item? item, SteamDownloads.Overview? ov, bool paused)
@@ -465,21 +465,23 @@ public sealed partial class WallStage
             {
                 var hs = ov.History;
                 float max = MathF.Max(1, MathF.Max(hs.Max(), ov.Peak) * 1.1f);
-                float gx = DlX, gw = DlW, gh = 170, gb = y + bannerH;
+                // 只画有数据的那段（刚开始下载时前面全是 0：从右边长出来，不在横幅底下拉一条白线）
+                int k0 = Math.Max(0, Array.FindIndex(hs, v => v > 0) - 1);
+                float gx = DlX, gw = DlW, gh = 130, gb = y + bannerH;
                 using var pb = new CanvasPathBuilder(dev);
-                pb.BeginFigure(gx, gb);
-                for (int k = 0; k < hs.Length; k++) pb.AddLine(gx + gw * k / (hs.Length - 1), gb - gh * hs[k] / max);
+                pb.BeginFigure(gx + gw * k0 / (hs.Length - 1), gb);
+                for (int k = k0; k < hs.Length; k++) pb.AddLine(gx + gw * k / (hs.Length - 1), gb - gh * hs[k] / max);
                 pb.AddLine(gx + gw, gb);
                 pb.EndFigure(CanvasFigureLoop.Closed);
                 using var area = CanvasGeometry.CreatePath(pb);
-                using var fill = new CanvasLinearGradientBrush(dev, Color.FromArgb(150, RwC1.R, RwC1.G, RwC1.B), Color.FromArgb(40, RwC2.R, RwC2.G, RwC2.B)) { StartPoint = new Vector2(0, gb - gh), EndPoint = new Vector2(0, gb) };
+                using var fill = new CanvasLinearGradientBrush(dev, Color.FromArgb(110, RwC1.R, RwC1.G, RwC1.B), Color.FromArgb(20, RwC2.R, RwC2.G, RwC2.B)) { StartPoint = new Vector2(0, gb - gh), EndPoint = new Vector2(0, gb) };
                 ds.FillGeometry(area, fill);
                 using var pl = new CanvasPathBuilder(dev);
-                pl.BeginFigure(gx, gb - gh * hs[0] / max);
-                for (int k = 1; k < hs.Length; k++) pl.AddLine(gx + gw * k / (hs.Length - 1), gb - gh * hs[k] / max);
+                pl.BeginFigure(gx + gw * k0 / (hs.Length - 1), gb - gh * hs[k0] / max);
+                for (int k = k0 + 1; k < hs.Length; k++) pl.AddLine(gx + gw * k / (hs.Length - 1), gb - gh * hs[k] / max);
                 pl.EndFigure(CanvasFigureLoop.Open);
                 using var line = CanvasGeometry.CreatePath(pl);
-                ds.DrawGeometry(line, Color.FromArgb(230, 255, 255, 255), 3, RwRoundStroke);
+                ds.DrawGeometry(line, Color.FromArgb(200, 255, 255, 255), 3, RwRoundStroke);
             }
             var white = Color.FromArgb(255, 255, 255, 255);
             CaText(ds, name, DlX + 48, y + bannerH - 136, DlW - 560, 64, 52, white, wrap: false);
@@ -597,10 +599,13 @@ public sealed partial class WallStage
 
     private void DlBrowseUninstalled()
     {
+        // 跳到 Steam 页并把筛选设成「未安装」（筛选是各页共用的那一个，和右上漏斗里选的一样）
         RsCloseAll();
-        if (_prefs.GridFilter == CgFilterUninstalled) return;
-        SaveUi(_prefs with { GridFilter = CgFilterUninstalled });
-        CsRebuild();
+        bool changed = _prefs.GridFilter != CgFilterUninstalled;
+        if (changed) SaveUi(_prefs with { GridFilter = CgFilterUninstalled });
+        if (_cs == null) return;
+        if (_cs.Tab != 2) CsGoTab(2);   // Steam 页（RwTabs：0 首页、2 Steam、3 本地）
+        else if (changed) CsRebuild();
     }
 
     private void DlStartSteam()
@@ -619,5 +624,38 @@ public sealed partial class WallStage
     {
         await SteamDownloads.ClearRecords(steamCompleted);
         if (_dl is { } s) { s.SelKey = null; s.Snap = await SteamDownloads.Poll() ?? s.Snap; RsPaintSoon(); }
+    }
+}
+
+public sealed partial class WallStage
+{
+    /// <summary>
+    /// 单行首页 / 全部游戏里没装的游戏：左上角一颗和「正在玩」同款的深色小胶囊，里面一个白色下载箭头（12-16 jinyu：没装的游戏显示太弱）。
+    /// 封面本身不压暗、不改色。装好后（appmanifest 监视刷新游戏库）胶囊自己消失。
+    /// </summary>
+    private void RwMarkUninstalled(CsPage p)
+    {
+        foreach (var c in p.Cases.Values)
+        {
+            bool mark = c.Item is { Installed: false } g && g.XboxAumid == null && g.ExePath == null;
+            if (!mark)
+            {
+                if (c.NotInstalled != null) { c.Root.Children.Remove(c.NotInstalled); c.NotInstalled.Dispose(); c.NotInstalled = null; }
+                continue;
+            }
+            if (c.NotInstalled != null) continue;
+            float pw = 52, ph = 38;
+            var surf = CsDraw(pw, ph, ds =>
+            {
+                ds.FillRoundedRectangle(0, 0, pw, ph, ph / 2, ph / 2, Color.FromArgb(165, 0x14, 0x14, 0x1E));
+                ds.DrawRoundedRectangle(0.75f, 0.75f, pw - 1.5f, ph - 1.5f, ph / 2 - 0.75f, ph / 2 - 0.75f, Color.FromArgb(72, 0xFF, 0xFF, 0xFF), 1.5f);
+                DlIconDownload(ds, pw / 2, ph / 2 - 1, Color.FromArgb(255, 0xFA, 0xFA, 0xFA), 0.62f);
+            });
+            var badge = G.Sprite(G.C.CreateSurfaceBrush(surf), relative: false);
+            badge.Size = new Vector2(pw, ph);
+            badge.Offset = new Vector3(18, 19, 0);
+            c.Root.Children.InsertAtTop(badge);
+            c.NotInstalled = badge;
+        }
     }
 }

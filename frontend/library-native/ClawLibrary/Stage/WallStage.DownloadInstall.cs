@@ -137,7 +137,7 @@ public sealed partial class WallStage
             }));
         }
         // 安装
-        float by = MathF.Max(y + n * (ch + 20) + 30, 860);
+        float by = MathF.Max(y + n * (ch + 20) + 30, DiCoverY + DiCoverH - 84);   // 和封面底边对齐
         bool ok = s.Folders.Any(f => f.Index == s.Folder && (s.Size <= 0 || f.Free > s.Size));
         string label = s.Phase == 1 ? "正在开始…" : "安装";
         DiButton(ds, label, DiX + DiW - 300, by, 300, 84, ok && s.Phase == 0);
@@ -164,7 +164,7 @@ public sealed partial class WallStage
             string url = e.Url;
             s.Targets.Add((DiX, fy, DiW, ch, 36, () => { if (url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) SystemInfo.Open(url); else Cue(Sfx.Bump); }));
         }
-        float by = MathF.Max(y + s.Eulas.Count * (ch + 16) + 30, 860);
+        float by = MathF.Max(y + s.Eulas.Count * (ch + 16) + 30, DiCoverY + DiCoverH - 84);
         DiButton(ds, "接受并安装", DiX + DiW - 340, by, 340, 84, true);
         s.Targets.Add((DiX + DiW - 340, by, 340, 84, 42, () => _ = DiAccept(s)));
     }
