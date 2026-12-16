@@ -116,7 +116,9 @@ def make_plan(scan, channel="stable", profile="xess", fg="auto", compat_entries=
         api = {"dx12"}
         plan["launch"] = {"exe": scan["exe"], "args": "-force-d3d12", "offline": False,
                           "steam_appid": scan.get("appid")}
-        plan["notes"].append("Unity 游戏强制 DX12 启动 (-force-d3d12) 以启用 XeFG")
+        plan["notes"].append("Unity 游戏强制 DX12 启动 (-force-d3d12) 以启用 XeFG; 实验性: "
+                             "没打包 DX12 着色器的游戏会黑屏 (无限机兵 HDRP 就是这样), 需人工确认")
+        plan["experimental"] = True
     plan["api"] = sorted(api)
     main = inputs[0]
     plan["input"] = main

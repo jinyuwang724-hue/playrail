@@ -100,3 +100,29 @@ AI Limit 23.9 GB (DLSS), Monster Hunter Rise 36.9 GB (DLSS), Palworld 42.3 GB (D
 no confirmed FSR2/3-only game in the library. None has a scripted benchmark; fps can
 be read from the agent (`get_osd_state` etc. over the agent.json port/token) while
 someone plays.
+
+## Round 4 (2026-12-17) — AI Limit (test A: game without XeSS)
+Game: Unity 2022.3 HDRP, DX11, ships `nvngx_dlss.dll` 3.1.11 (no FSR/XeSS dlls).
+In-game 抗锯齿: TAA / SMAA / FSR3 (native-res AA) / DLAA (only listed when DLSS is
+available, i.e. with OptiScaler spoofing) / 关闭. The "DLAA" entry actually asks NGX for
+Quality mode: render 1282x722 -> 1920x1080.
+
+Method (owner away, no OSD — it caused image retention): game launched directly from a
+non-elevated shell with a temporary `steam_appid.txt` (a Steam-launched game runs elevated
+because Steam is, so injected keys are blocked by UIPI); scripted keys pass the title, load
+the save and stand still; frames counted with DXGI Desktop Duplication (frames reaching the
+screen, no overlay, no admin); screenshots the same way. Battery, 15 W limit, 1920x1080,
+v-sync on, same spot, 30 s each.
+
+| Config | fps |
+|---|---|
+| Native TAA | 41.2 / 41.9 (rerun) |
+| Native FSR3 (native-res AA) | 35.8 |
+| OptiScaler DLSS->XeSS, render 1282x722 (game's "DLAA") | 51.9 (+26 % vs TAA) |
+| OptiScaler XeSS at ratio 1.0 (XeSS as AA) | 39.0 |
+| OptiScaler DX12 + OptiFG->XeFG (-force-d3d12) | black screen: build has no DX12 HDRP kernels (`Kernel 'KDepthDownsample8DualUav' not found`) |
+
+Image: XeSS upscaled is as sharp as native TAA at this spot (crops in the session scratchpad).
+Rollback: 3051 files byte-identical; in-game AA set back to TAA.
+Code: Unity API from Player.log; `--fg xefg` (OptiFG->XeFG, Unity adds -force-d3d12, marked
+experimental); `--ratio`; rollback waits for DLLs to unlock.
