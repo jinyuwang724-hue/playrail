@@ -146,7 +146,8 @@ def make_plan(scan, channel="stable", profile="xess", fg="auto", compat_entries=
     if profile == "fsr4":
         for section, values in FSR4_LITE[channel].items():
             ini.setdefault(section, {}).update(values)
-        ini["FSR"]["Fsr4EnableWatermark"] = "true"
+        if os.environ.get("CLAW_UPSCALE_WATERMARK"):  # tests: prove FSR4 is really running
+            ini["FSR"]["Fsr4EnableWatermark"] = "true"
     dlss_input = main == "DLSS"
     # Spoofing as an NVIDIA GPU is what makes a DLSS-only game offer DLSS on Intel.
     ini["Spoofing"]["Dxgi"] = "true" if dlss_input else "false"

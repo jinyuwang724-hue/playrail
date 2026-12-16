@@ -358,12 +358,14 @@ def load_service():
 async def run():
     service_module = load_service()
     agent = Agent(lambda emit: service_module.Service(DATA, emit))
-    # OptiScaler integration: watch game processes (graphics API record, post-launch verdicts).
+    # OptiScaler integration: front-end methods, launch hook, process watcher.
     try:
-        from claw_upscale import runtime as upscale_runtime
-        upscale_runtime.start_in_agent(logging)
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))  # embedded runtime: ._pth leaves the app folder off sys.path
+        from claw_upscale import agent as upscale_agent
+        upscale_agent.hook(service_module, METHODS, logging)
     except Exception:
-        logging.exception("upscale watcher not started")
+        logging.exception("upscale not installed")
     try:
         await agent.start()
         await agent.stopped.wait()
