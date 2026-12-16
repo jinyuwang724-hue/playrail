@@ -185,7 +185,10 @@ public sealed partial class WallStage
 
     private static readonly string[] UpTagOrder = { "XeSS", "XeFG", "DLSS", "DLSS FG", "FSR4", "FSR3", "FSR2", "FSR FG" };
 
-    /// <summary>一排扁平小胶囊，居中在 cx；白字 + 半透明白底，圆角 = 半高。</summary>
+    /// <summary>标签圆角：不用胶囊（半高），用全局统一的小圆角——和封面同一比例（RwRound × 高 × 1.5 ≈ 8）。</summary>
+    private const float UpTagR = 8;
+
+    /// <summary>一排扁平小标签，居中在 cx；白字 + 半透明白底，统一小圆角。</summary>
     private static void UpDrawTags(CanvasDrawingSession ds, string[] tags, float cx, float y)
     {
         if (tags.Length == 0) return;
@@ -196,7 +199,7 @@ public sealed partial class WallStage
         float x = cx - (widths.Sum() + gap * (list.Length - 1)) / 2;
         for (int i = 0; i < list.Length; i++)
         {
-            ds.FillRoundedRectangle(x, y, widths[i], h, h / 2, h / 2, Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
+            ds.FillRoundedRectangle(x, y, widths[i], h, UpTagR, UpTagR, Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
             using var l = new CanvasTextLayout(ds, list[i], f, widths[i], h) { HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center };
             ds.DrawTextLayout(l, x, y, Color.FromArgb(0xE6, 0xFA, 0xFA, 0xFA));
             x += widths[i] + gap;
