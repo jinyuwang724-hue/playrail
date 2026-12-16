@@ -6,7 +6,7 @@
 //     1. 选择指令（Chooser）：完整 5 页签（手柄 26 键位 + 线稿联动 / 鼠标 9 键位 + 引线图 / 键盘 87 键 3D 键帽 + 组合预览 / 数字键盘媒体与小键盘 / 系统动作三栏卡片）；
 //     2. 单键触发与专用键页（Key）：多触发方式（普通按压 / 长按 / 双击 / 开始 / 释放 / 组合键）、生效场景、添加或删除触发、禁用与恢复原键位；
 //     3. 触发设置页（Settings）：长按时间、双击间隔、按住连发、切换、启动 / 结束延迟、可中断。
-//   严格仅在 _ccLight && _ccOpen && _gpOpen 时接管，不影响深色主题（Folia / Cases）及游戏内嵌手柄设置。
+//   仅在 _ccOpen && _gpOpen 时接管，不影响游戏内嵌手柄设置。
 using System.Numerics;
 using System.Text.Json.Nodes;
 using ClawLibrary.Data;
@@ -101,7 +101,7 @@ public sealed partial class WallStage
     private List<CgpRow> _cgpRows = new();
     private List<PerfRow> _cgpModalRows = new();
 
-    private bool CgpActive => _ccLight && _ccOpen && _gpOpen;
+    private bool CgpActive => _ccOpen && _gpOpen;
     private bool CgpModalOpen => CgpActive && _gpPicker != null;
 
     // ---------------- 生命周期 ----------------
@@ -140,11 +140,6 @@ public sealed partial class WallStage
         _cgpDrop = -1;
         _cgpModalDrop = -1;
         if (instant && _cgp != null) _cgp.Root.IsVisible = false;
-    }
-
-    private void CgpHide()
-    {
-        if (_cgp != null) _cgp.Root.IsVisible = false;
     }
 
     private CgpView CgpEnsure()

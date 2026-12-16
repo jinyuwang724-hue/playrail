@@ -159,16 +159,6 @@ public sealed partial class WallStage
         CgSyncCursor(page, cg, rw, move: false);
     }
 
-    private static float CgMeasureText(string text, float fontSize, int weight)
-    {
-        using var tf = new CanvasTextFormat { FontFamily = RmFont(text), FontSize = fontSize, FontWeight = RsWt(text, (ushort)weight), WordWrapping = CanvasWordWrapping.NoWrap };
-        using var lay = new CanvasTextLayout(CanvasDevice.GetSharedDevice(), text, tf, 1000, CgH);
-        return (float)lay.LayoutBounds.Width;
-    }
-
-    /// <summary>图标 + 文字的胶囊宽度（照参考图：左留 24 + 图标 26 + 距 14 + 文字 + 右留 28）。</summary>
-    private static float CgPillW(string text) => MathF.Ceiling(CgMeasureText(text, 27, 600) + 92f);
-
     /// <summary>按背景磨砂像素的真实相对亮度决定胶囊内图标与文字用深墨还是白字。</summary>
     private static (Color Ink, bool Shadow) CgPillInk(RwChrome rw, float x, float y, float w, float h, float R)
     {
@@ -240,88 +230,6 @@ public sealed partial class WallStage
         sprite.Offset = new Vector3(x - pad, CgY - pad, 0);
     }
 
-    /// <summary>搜索展开打字态：Cocoon 白色 / 暗色浮起输入胶囊 + 主题色边框。</summary>
-    private void CgPaintSearchInput(CgState cg, float x, float w)
-    {
-        float R = CsRaster, pad = 20;
-        int pw = (int)Math.Ceiling((w + pad * 2) * R), ph = (int)Math.Ceiling((CgH + pad * 2) * R);
-        if (cg.SearchSurf == null || (int)cg.SearchSurf.Size.Width != pw || (int)cg.SearchSurf.Size.Height != ph)
-        { cg.SearchSurf?.Dispose(); cg.SearchSurf = G.Surface(pw, ph); }
-        using (var ds = CanvasComposition.CreateDrawingSession(cg.SearchSurf))
-        {
-            ds.Clear(Colors.Transparent);
-            ds.Transform = Matrix3x2.CreateTranslation(pad - x, pad - CgY) * Matrix3x2.CreateScale(R);
-            ds.Antialiasing = CanvasAntialiasing.Antialiased;
-            DkPop(ds, x, CgY, w, CgH, CgR);
-            ds.DrawRoundedRectangle(x + 1.25f, CgY + 1.25f, w - 2.5f, CgH - 2.5f, CgR - 1f, CgR - 1f, CocoonPalette.Current.SelectedOption, 2.5f);
-            float cy = CgY + CgH / 2;
-            CgDrawSearchGlyph(ds, x + 37, cy, CocoonPalette.Current.SelectedOption, false);
-            if (_cgSearchBox == null || string.IsNullOrEmpty(_cgSearchBox.Text))
-            {
-                using var phf = new CanvasTextFormat { FontFamily = RmFont("搜索游戏"), FontSize = 27, FontWeight = RsWt("搜索游戏", 500), VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap };
-                ds.DrawText("搜索游戏…", new Windows.Foundation.Rect(x + 70, CgY, w - 130, CgH), RsSub, phf);
-            }
-            CgDrawClearGlyph(ds, x + w - 37, cy, RsSub, false);
-        }
-        ((CompositionSurfaceBrush)cg.Search.Brush).Surface = cg.SearchSurf;
-        cg.Search.Size = new Vector2(w + pad * 2, CgH + pad * 2);
-        cg.Search.Offset = new Vector3(x - pad, CgY - pad, 0);
-    }
-
-    private void CgDrawSearchContent(CanvasDrawingSession ds, float x, float w, Color ink, bool shadow)
-    {
-        float cy = CgY + CgH / 2;
-        if (string.IsNullOrEmpty(_cgQuery) || w <= CgH + 1)
-        {
-            CgDrawSearchGlyph(ds, x + w / 2, cy, ink, shadow);
-            return;
-        }
-        CgDrawSearchGlyph(ds, x + 36, cy, CocoonPalette.Current.SelectedOption, shadow);
-        var rect = new Windows.Foundation.Rect(x + 66, CgY, Math.Max(40, w - 122), CgH);
-        using var tf = new CanvasTextFormat
-        {
-            FontFamily = RmFont(_cgQuery), FontSize = 27, FontWeight = RsWt(_cgQuery, 600),
-            VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap,
-            TrimmingGranularity = CanvasTextTrimmingGranularity.Character, TrimmingSign = CanvasTrimmingSign.Ellipsis,
-        };
-        if (shadow) ds.DrawText(_cgQuery, new Windows.Foundation.Rect(rect.X, rect.Y + 1.4, rect.Width, rect.Height), Color.FromArgb(72, 0x10, 0x12, 0x18), tf);
-        ds.DrawText(_cgQuery, rect, ink, tf);
-        CgDrawClearGlyph(ds, x + w - 34, cy, ink, shadow);
-    }
-
-    private static void CgDrawSortContent(CanvasDrawingSession ds, float x, float w, string label, Color ink, bool shadow)
-    {
-        float cy = CgY + CgH / 2;
-        CgDrawSortBarsGlyph(ds, x + 36, cy, ink, shadow);
-        var rect = new Windows.Foundation.Rect(x + 62, CgY, Math.Max(40, w - 86), CgH);
-        using var tf = new CanvasTextFormat
-        {
-            FontFamily = RmFont(label), FontSize = 27, FontWeight = RsWt(label, 600),
-            VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap,
-        };
-        if (shadow) ds.DrawText(label, new Windows.Foundation.Rect(rect.X, rect.Y + 1.4, rect.Width, rect.Height), Color.FromArgb(72, 0x10, 0x12, 0x18), tf);
-        ds.DrawText(label, rect, ink, tf);
-    }
-
-    private static void CgDrawFilterContent(CanvasDrawingSession ds, float x, float w, string? activeLabel, Color ink, bool shadow)
-    {
-        float cy = CgY + CgH / 2;
-        if (activeLabel == null)
-        {
-            CgDrawFunnelGlyph(ds, x + w / 2, cy, ink, shadow);
-            return;
-        }
-        CgDrawFunnelGlyph(ds, x + 36, cy, CocoonPalette.Current.SelectedOption, shadow);
-        var rect = new Windows.Foundation.Rect(x + 62, CgY, Math.Max(40, w - 86), CgH);
-        using var tf = new CanvasTextFormat
-        {
-            FontFamily = RmFont(activeLabel), FontSize = 27, FontWeight = RsWt(activeLabel, 600),
-            VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap,
-        };
-        if (shadow) ds.DrawText(activeLabel, new Windows.Foundation.Rect(rect.X, rect.Y + 1.4, rect.Width, rect.Height), Color.FromArgb(72, 0x10, 0x12, 0x18), tf);
-        ds.DrawText(activeLabel, rect, ink, tf);
-    }
-
     /// <summary>搜索放大镜图标（矢量圆头）。</summary>
     private static void CgDrawSearchGlyph(CanvasDrawingSession ds, float cx, float cy, Color ink, bool shadow)
     {
@@ -368,17 +276,6 @@ public sealed partial class WallStage
             ds.Transform = t;
         }
         ds.DrawGeometry(geo, ink, 3.6f, RwRoundStroke);
-    }
-
-    private static void CgDrawClearGlyph(CanvasDrawingSession ds, float cx, float cy, Color ink, bool shadow)
-    {
-        void Paint(float dy, Color col)
-        {
-            ds.DrawLine(cx - 7.5f, cy - 7.5f + dy, cx + 7.5f, cy + 7.5f + dy, col, 3.6f, RwRoundStroke);
-            ds.DrawLine(cx + 7.5f, cy - 7.5f + dy, cx - 7.5f, cy + 7.5f + dy, col, 3.6f, RwRoundStroke);
-        }
-        if (shadow) Paint(1.2f, Color.FromArgb(72, 0x10, 0x12, 0x18));
-        Paint(0, ink);
     }
 
     /// <summary>添加游戏：圆头粗加号。</summary>
@@ -653,46 +550,6 @@ public sealed partial class WallStage
 
     // ---------------- 内联搜索（左顶栏下方搜索圆钮原位展开） ----------------
 
-    private void CgEnsureSearchBox()
-    {
-        if (_cgSearchBox != null) return;
-        _cgSearchBox = new TextBox
-        {
-            MinHeight = 0,
-            BorderThickness = new Thickness(0),
-            Padding = new Thickness(0),
-            VerticalContentAlignment = VerticalAlignment.Center,
-            IsSpellCheckEnabled = false,
-            IsTextPredictionEnabled = false,
-            Visibility = Visibility.Collapsed,
-        };
-        CgStyleSearchBox();
-        _cgSearchBox.KeyDown += (_, e) =>
-        {
-            if (!_cgSearchOpen || _cs?.Page is not { } p) return;
-            switch (e.Key)
-            {
-                case Windows.System.VirtualKey.Enter: e.Handled = true; CgSearchSubmit(p, jumpToCards: true); break;
-                case Windows.System.VirtualKey.Escape: e.Handled = true; CgSearchClose(p, clear: true); break;
-                case Windows.System.VirtualKey.Down: e.Handled = true; CgSearchSubmit(p, jumpToCards: true); break;
-            }
-        };
-        void HideClear()
-        {
-            if (FindChild(_cgSearchBox!, "DeleteButton") is FrameworkElement b && b.MaxWidth != 0)
-            { b.MaxWidth = 0; b.Opacity = 0; b.IsHitTestVisible = false; }
-        }
-        _cgSearchBox.Loaded += (_, _) => HideClear();
-        _cgSearchBox.TextChanged += (_, _) =>
-        {
-            HideClear();
-            if (_cgSearchOpen && _cs?.Page is { } p && _cg.TryGetValue(p, out var cg)) CgPaintSearchInput(cg, cg.SearchBox.X, cg.SearchBox.W);
-        };
-        _cgSearchBox.GotFocus += (_, _) => HideClear();
-        HookTouchKeyboard(_cgSearchBox);
-        _rootEl.Overlay.Children.Add(_cgSearchBox);
-    }
-
     private void CgStyleSearchBox()
     {
         if (_cgSearchBox == null) return;
@@ -725,27 +582,6 @@ public sealed partial class WallStage
         _cgSearchOpen = false;
         if (_cgSearchBox != null) _cgSearchBox.Visibility = Visibility.Collapsed;
         _rootEl.Focus(FocusState.Programmatic);
-    }
-
-    private void CgSearchOpen(CsPage page)
-    {
-        if (!_cg.TryGetValue(page, out var cg) || page.Rw is not { } rw) return;
-        if (cg.DropKind >= 0) CgDropClose(page, animate: false, restoreCursor: false);
-        CgEnsureSearchBox();
-        CgStyleSearchBox();
-        _cgSearchOpen = true;
-        if (rw.PanelFocus != CgSearchFocus)
-        {
-            RwRingTo(rw, rw.PanelFocus, show: false, move: false);
-            foreach (var v in new Visual[] { rw.Glow, rw.Line, rw.Rim }) v.Opacity = 0;
-            rw.PanelFocus = CgSearchFocus;
-            if (page.Tab == 0) CsLayoutRow(page, animate: true); else RwLayoutGrid(page, animate: true);
-        }
-        _cgSearchBox!.Text = _cgQuery ?? "";
-        CgPaint(page);
-        CgPlaceSearchBox();
-        Cue(Sfx.ModalShow);
-        FocusTextBox(_cgSearchBox, () => _cgSearchOpen);
     }
 
     private void CgSearchSubmit(CsPage page, bool jumpToCards)
@@ -1079,7 +915,6 @@ public sealed partial class WallStage
     private void CgOpenSettings()
     {
         Cue(Sfx.ModalShow);
-        _ccLight = true;
         CpReset();
         OpenControlCenter(quiet: true);
         LtApplyBg();

@@ -8,8 +8,6 @@ namespace ClawLibrary.Stage;
 
 public sealed partial class WallStage
 {
-    /// <summary>控制中心此刻用浅色皮（从左侧栏进的页面）。</summary>
-    private bool _ccLight;
     private static Color LtInk => Ck(Color.FromArgb(255, 0x1E, 0x1E, 0x24));
     private static Color LtAccent => CocoonPalette.Current.Deep;
     private SpriteVisual? _ccLightBg;
@@ -28,6 +26,6 @@ public sealed partial class WallStage
             _ccLightBg = G.Sprite(g);
             _cc.Children.InsertAbove(_ccLightBg, _ccDim);
         }
-        _ccLightBg.IsVisible = _ccLight;
+        _ccLightBg.IsVisible = true;
     }
 }

@@ -59,8 +59,6 @@ public sealed partial class WallStage
     private static Color RmInk => Ck(Color.FromArgb(255, 0x1E, 0x1E, 0x24));
     private static Color RmRed => Color.FromArgb(255, 0xF2, 0x4B, 0x5A);
 
-    private bool RmOpen => _rm is { Closing: false };
-
     // 按 Y 后的背景（逐像素比对 jinyu 的 Cocoon 视频，11-20）：
     //   压暗不是乘暗也不去饱和，而是一层深灰盖上去——壁纸每个像素都满足 out ≈ 0.24·in + 27（三个通道斜率一样），
     //   即 rgb(35,35,37) 不透明度 0.76 的遮罩：暗部被抬起、整体反差压扁。壁纸本身不模糊。

@@ -42,7 +42,6 @@ public sealed partial class WallStage
     private readonly List<TextBox> _akBoxes = new();
 
     private const float AkW = 920, AkCardPad = 40, AkFieldH = 104, AkLinkH = 84, AkLabelH = 44;
-    private static Color AkFieldBg => Ck(Color.FromArgb(255, 0xE6, 0xE7, 0xEC));
 
     private string AkText(int i) => i < _akBoxes.Count ? _akBoxes[i].Text.Trim() : "";
     private string? AkCheck(AkState ak, int i) => ak.Spec.Fields[i].Check(AkText(i));

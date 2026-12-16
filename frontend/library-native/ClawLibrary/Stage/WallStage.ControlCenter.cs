@@ -17,16 +17,13 @@ namespace ClawLibrary.Stage;
 
 public sealed partial class WallStage
 {
-    private bool _ccFadeClose;
     /// <summary>页面按 1280×800 设计、放大 1.5 倍到 1920×1200；_ccK = 设计 px → DIP。</summary>
     private const float CcBoost = 1.5f;
     private const double CcCloseMs = 280;
-    private static readonly Bezier CcScrollEase = new(0.42f, 0f, 0.58f, 1f);
     private static readonly Bezier CcCloseEase = new(0.4f, 0f, 0.2f, 1f);
     private static readonly Bezier EaseOutCss = new(0f, 0f, 0.58f, 1f);
-    private static readonly Color CcWhite = Gfx.Rgba(0xf4, 0xf4, 0xf5);
-    /// <summary>页面字色：浅色页（_ccLight）是墨色。</summary>
-    private Color CcText => _ccLight ? LtInk : CcWhite;
+    /// <summary>页面字色：墨色（跟着明暗模式）。</summary>
+    private Color CcText => LtInk;
 
     private ContainerVisual _top = null!;
     private ContainerVisual? _cc;
@@ -36,7 +33,7 @@ public sealed partial class WallStage
     private float _ccK = 1;
     private DispatcherQueueTimer? _ccTimer;
     /// <summary>游戏库里最后选中的游戏（相册、添加游戏等按它预选）。</summary>
-    private string? _ccGameId, _ccGameArt;
+    private string? _ccGameId;
     private SystemInfo.NetState _ccNet;
 
     public bool ControlCenterOpen => _ccOpen;
@@ -70,7 +67,6 @@ public sealed partial class WallStage
         Cue(Sfx.ModalShow);
         long t0 = NowMs;
         CgDismissOverlays();
-        _ccLight = true;
         _ccOpen = true;
         ++_ccVersion;
         EnsureControlCenterVisuals();
@@ -104,7 +100,6 @@ public sealed partial class WallStage
         _stFromLibrary = false;
         _lsFrom = null;
         _ccOpen = false;
-        _ccFadeClose = false;
         int v = ++_ccVersion;
         _ccTimer?.Stop();
         _root.StopAnimation("Opacity");
@@ -119,7 +114,6 @@ public sealed partial class WallStage
     private void HideControlCenter()
     {
         if (_cc == null) return;
-        _ccLight = false;
         LtApplyBg();
         CpReset();
         ClosePerf(instant: true);
@@ -133,9 +127,6 @@ public sealed partial class WallStage
         _cc.StopAnimation("Opacity");
         _cc.Opacity = 1;
     }
-
-    /// <summary>页面让位 / 回来时一起淡的部件：现在这一层没有自己的主页了，留空。</summary>
-    private IEnumerable<Visual> CcPageParts() { yield break; }
 
     // ---------------- 输入 ----------------
 
@@ -261,14 +252,6 @@ public sealed partial class WallStage
         _ccK = MathF.Min(vw * Chrome.Dpi / 1920f, vh * Chrome.Dpi / 1200f) / Chrome.Dpi * CcBoost;
     }
 
-    private CompositionRoundedRectangleGeometry RoundRect(float w, float h, float r)
-    {
-        var g = G.C.CreateRoundedRectangleGeometry();
-        g.Size = new Vector2(w, h);
-        g.CornerRadius = new Vector2(r, r);
-        return g;
-    }
-
     private CompositionDrawingSurface CcDraw(float w, float h, float raster, Action<CanvasDrawingSession> paint)
     {
         var surface = G.Surface((int)Math.Ceiling(w * raster), (int)Math.Ceiling(h * raster));
@@ -295,23 +278,6 @@ public sealed partial class WallStage
         if (delay > 0) a.DelayTime = Gfx.Ms(delay);
         return a;
     }
-
-    private ScalarKeyFrameAnimation Keys(double ms, params (float at, float value, Bezier? ease)[] keys)
-    {
-        var a = G.C.CreateScalarKeyFrameAnimation();
-        foreach (var (at, value, ease) in keys) a.InsertKeyFrame(Math.Clamp(at, 0f, 1f), value, ease is { } e ? G.Ease(e) : G.Linear);
-        a.Duration = Gfx.Ms(ms);
-        return a;
-    }
-
-    private ScalarKeyFrameAnimation Delayed(ScalarKeyFrameAnimation a, double delayMs)
-    {
-        a.DelayTime = Gfx.Ms(delayMs);
-        a.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
-        return a;
-    }
-
-    private static float Lerp(float a, float b, double t) => (float)(a + (b - a) * t);
 
     // ---------------- 顶栏图标（Wi-Fi） ----------------
 

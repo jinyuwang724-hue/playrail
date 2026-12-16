@@ -32,7 +32,6 @@ public sealed partial class WallStage
     private float StRightX => _gsItem != null ? 250 : PerfRightX;
     private float StRightW => _gsItem != null ? 990 : PerfRightW;
     /// <summary>首页：游戏库打开后先到哪（控制中心，或它下面的六个页面之一）。顺序和 BootTarget 一致。</summary>
-    private static readonly string[] BootNames = { "游戏库", "控制中心", "性能", "手柄", "显示与声音", "系统", "设置" };
 
     private UiPrefs _prefs = new();
     private ContainerVisual? _st;
@@ -146,25 +145,6 @@ public sealed partial class WallStage
     /// </summary>
     private bool _stFromLibrary;
 
-    /// <summary>
-    /// 游戏库 → 设置页：照 folia 设置面板的进场（SettingsModal 的 shell：240 ms ease-out，墙淡出、
-    /// 面板从下面 20 px、0.98 倍升起并淡入），不走游戏库卡飞进控制中心的形变。
-    /// </summary>
-    private void OpenSettingsFromLibrary()
-    {
-        if (_ccOpen) { OpenSettingsPage(); return; }
-        OpenControlCenter(quiet: true);
-        OpenSettingsPage();
-        _stFromLibrary = true;
-        if (_st == null || Reduced) return;
-        float k = _ccK;
-        _st.CenterPoint = new Vector3((float)View.Width / 2, (float)View.Height / 2, 0);
-        _st.Offset = new Vector3(0, 20 * k, 0);
-        _st.Scale = new Vector3(0.98f, 0.98f, 1);
-        _st.StartAnimation("Offset", ToV3(Vector3.Zero, 240, EaseOutCss, 40));
-        _st.StartAnimation("Scale", ToV3(Vector3.One, 240, EaseOutCss, 40));
-    }
-
     /// <summary>从游戏库进来的设置页按 B 回去：面板往下 16 px、0.985 倍淡出，墙淡入（folia 的 exit），控制中心收起。</summary>
     private void CloseSettingsToLibrary()
     {
@@ -173,7 +153,6 @@ public sealed partial class WallStage
         var st = _st;
         float k = _ccK;
         CloseSettingsPage();
-        foreach (var vis in CcPageParts()) { vis.StopAnimation("Opacity"); vis.Opacity = 0; }
         double ms = Reduced ? 1 : 240;
         if (!Reduced)
         {
@@ -195,7 +174,6 @@ public sealed partial class WallStage
             foreach (var p in new[] { "Offset", "Scale" }) st.StopAnimation(p);
             st.Offset = Vector3.Zero;
             st.Scale = Vector3.One;
-            foreach (var vis in CcPageParts()) { vis.StopAnimation("Opacity"); vis.Opacity = 1; }
         });
         Log.Info("settings page close → library");
     }
@@ -214,7 +192,6 @@ public sealed partial class WallStage
         _stScroll = 0;
         _stScrollY = float.NaN;
         PaintSt();
-        foreach (var vis in CcPageParts()) vis.StartAnimation("Opacity", ToScalar(0, 160, EaseOutCss));
         _st!.IsVisible = true;
         _st.Opacity = 0;
         _st.StartAnimation("Opacity", ToScalar(1, 240, EaseOutCss, 80));
@@ -251,11 +228,9 @@ public sealed partial class WallStage
         if (instant || Reduced)
         {
             _st.StopAnimation("Opacity"); _st.IsVisible = false; _st.Opacity = 1;
-            foreach (var vis in CcPageParts()) { vis.StopAnimation("Opacity"); vis.Opacity = 1; }
             return;
         }
         _st.StartAnimation("Opacity", ToScalar(0, 140, EaseOutCss));
-        foreach (var vis in CcPageParts()) vis.StartAnimation("Opacity", ToScalar(1, 220, EaseOutCss, 60));
         After(160, () => { if (v == _stVersion && !_stOpen && _st != null) { _st.IsVisible = false; _st.StopAnimation("Opacity"); _st.Opacity = 1; } });
         Log.Info("settings page close");
     }
@@ -507,9 +482,6 @@ public sealed partial class WallStage
         foreach (var d in dirs) _stRows.Add(new PerfRow { Sub = true, Title = Path.GetFileName(d), Value = "›", Press = () => StBrowseTo(d) });
         if (dirs.Length == 0) _stRows.Add(StInfo("（没有子文件夹）", ""));
     }
-
-    /// <summary>强调色变了：开着的页重画。</summary>
-    private void CcRepaintPages() { if (_stOpen) PaintSt(); if (_shOpen) ShPaintAll(); }
 
     private void BuildStGeneral(JsonObject? v, string later)
     {

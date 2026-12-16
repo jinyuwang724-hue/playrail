@@ -129,7 +129,6 @@ public sealed partial class WallStage
         _perfTicks = 1;
         PaintPerf();
         // 控制中心的滑条、标题、说明、左下图标淡出；右上状态留着
-        foreach (var vis in CcPageParts()) vis.StartAnimation("Opacity", ToScalar(0, 160, EaseOutCss));
         _perf!.IsVisible = true;
         _perf.Opacity = 0;
         _perf.StartAnimation("Opacity", ToScalar(1, 240, EaseOutCss, 80));
@@ -152,11 +151,9 @@ public sealed partial class WallStage
         if (instant || Reduced)
         {
             _perf.StopAnimation("Opacity"); _perf.IsVisible = false; _perf.Opacity = 1;
-            foreach (var vis in CcPageParts()) { vis.StopAnimation("Opacity"); vis.Opacity = 1; }
             return;
         }
         _perf.StartAnimation("Opacity", ToScalar(0, 140, EaseOutCss));
-        foreach (var vis in CcPageParts()) vis.StartAnimation("Opacity", ToScalar(1, 220, EaseOutCss, 60));
         After(160, () => { if (v == _perfVersion && !_perfOpen && _perf != null) { _perf.IsVisible = false; _perf.StopAnimation("Opacity"); _perf.Opacity = 1; } });
         Log.Info("perf page close");
     }
@@ -675,7 +672,7 @@ public sealed partial class WallStage
                     x -= width;
                     float textX = x + (width - widths[j]) / 2;
                     bool on = j == r.Choice;
-                    var col = on ? (_ccLight && !ink ? PerfAccent : f ? fg : Gfx.WithAlpha(fg, 0.92)) : Gfx.WithAlpha(fg, 0.38);
+                    var col = on ? (!ink ? PerfAccent : f ? fg : Gfx.WithAlpha(fg, 0.92)) : Gfx.WithAlpha(fg, 0.38);
                     PText(ds, r.Choices[j], fui, 17, Gfx.WithAlpha(col, a), textX, cy, widths[j] + 4);
                     if (on) ds.FillRectangle(textX, cy + 13, widths[j], 2, Gfx.WithAlpha(col, a));
                     targets?.Add(new(i, SettingsTargetKind.Choice, x, y, width, PerfRowH, j));
@@ -844,7 +841,7 @@ public sealed partial class WallStage
             }
             else
             {
-                ds.FillCircle(px, py, 4, _ccLight ? Microsoft.UI.Colors.White : Theme.Bg);
+                ds.FillCircle(px, py, 4, Microsoft.UI.Colors.White);
                 ds.DrawCircle(px, py, 4, Gfx.WithAlpha(CcText, alphaCurve), 1.6f);
             }
         }

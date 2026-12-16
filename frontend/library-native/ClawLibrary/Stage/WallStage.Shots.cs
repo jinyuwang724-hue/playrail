@@ -55,7 +55,7 @@ public sealed partial class WallStage
     private ContainerVisual? _sh;
     private SpriteVisual _shTitle = null!, _shTabsSprite = null!;
     private ContainerVisual _shBody = null!;
-    private bool _shOpen, _shLoading, _shLoaded;
+    private bool _shOpen, _shLoaded;
     private int _shVersion;
     private ShStyle _shStyle;
     private List<Capture> _shAll = new();
@@ -65,15 +65,10 @@ public sealed partial class WallStage
     private List<ShUnit> _shUnits = new();
     private int _shFocus;
     private HashSet<string> _shFavs = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, (int W, int H)?> _shSizes = new();
-    /// <summary>标题右边每一项的点击范围（设计 px，相对舞台）。</summary>
-    private readonly List<(float X, float W)> _shTabHits = new();
 
     // 大图
     private bool _shViewer, _shViewerChrome = true;
-    private int _shVIndex, _shVAction;
-    private string? _shArmed;
-    private long _shArmedAt;
+    private int _shVIndex;
 
     private ShTab? ShCurrentTab => _shTab >= 0 && _shTab < _shTabs.Count ? _shTabs[_shTab] : null;
     /// <summary>当前这一项里的全部截图（大图里 ← → 一张一张走）。</summary>
@@ -88,8 +83,7 @@ public sealed partial class WallStage
         EnsureShVisuals();
         _shOpen = true;
         _shViewer = false;
-        _shArmed = null;
-        if (_ccLight) CshOnOpen();   // Cocoon 相册（WallStage.CocoonShots.cs）
+        CshOnOpen();   // Cocoon 相册（WallStage.CocoonShots.cs）
         int v = ++_shVersion;
         _shFavs = Captures.LoadFavorites();
         _shFilter = filter;
@@ -98,7 +92,6 @@ public sealed partial class WallStage
         _shTabKey = "all";   // 每次打开都落在「全部」
         _shLoaded = false;  // 每次打开重新扫一遍（可能刚截了新图）
         ShRebuild();
-        foreach (var vis in CcPageParts()) vis.StartAnimation("Opacity", ToScalar(0, 160, EaseOutCss));
         _sh!.IsVisible = true;
         _sh.Opacity = 0;
         _sh.StartAnimation("Opacity", ToScalar(1, 240, EaseOutCss, 80));
@@ -116,12 +109,10 @@ public sealed partial class WallStage
         if (instant || Reduced)
         {
             _sh.StopAnimation("Opacity"); _sh.IsVisible = false; _sh.Opacity = 1;
-            foreach (var vis in CcPageParts()) { vis.StopAnimation("Opacity"); vis.Opacity = 1; }
             ShReleaseAll();
             return;
         }
         _sh.StartAnimation("Opacity", ToScalar(0, 140, EaseOutCss));
-        foreach (var vis in CcPageParts()) vis.StartAnimation("Opacity", ToScalar(1, 220, EaseOutCss, 60));
         After(160, () =>
         {
             if (v != _shVersion || _shOpen || _sh == null) return;
@@ -149,7 +140,6 @@ public sealed partial class WallStage
     private async Task ShLoad(int v)
     {
         // 不挡重复的读：快速关了又开时，旧的那次读完会因为版本号不对被丢掉，新的照常读
-        _shLoading = true;
         try
         {
             var lib = _lib;
@@ -180,7 +170,6 @@ public sealed partial class WallStage
             ShRebuild(keep);
         }
         catch (Exception ex) { Log.Warn($"shots load: {ex.Message}"); _shLoaded = true; if (_shOpen) ShRebuild(); }
-        finally { _shLoading = false; }
     }
 
     private async Task HideCloudShot(string id)
@@ -255,21 +244,10 @@ public sealed partial class WallStage
         return items;
     }
 
-    /// <summary>筛选的显示名（页签后面那行小字用）。</summary>
-    private string? ShFilterName() => _shFilter switch
-    {
-        null => null,
-        "fav" => "收藏",
-        "other" => "其他",
-        var key => _shAll.FirstOrDefault(c => c.GameId == key)?.Game ?? (_lib.ById.TryGetValue(key, out var g) ? g.Title : key),
-    };
-
     // ---------------- 截图跟着游戏走：游戏库展开卡上的「X 截图」 ----------------
 
     /// <summary>每款游戏（游戏库 Id）有几张截图：启动后后台扫一遍，截图页每次读完再更新。</summary>
     private Dictionary<string, int> _shotCounts = new();
-
-    internal int ShotCount(string id) => _shotCounts.TryGetValue(id, out var n) ? n : 0;
 
     private void SetShotCounts(List<Capture> list) =>
         _shotCounts = list.Where(c => c.GameId != null).GroupBy(c => c.GameId!).ToDictionary(g => g.Key, g => g.Count());
@@ -291,35 +269,12 @@ public sealed partial class WallStage
     /// <summary>View：打开 / 关上筛选。大图里不开。</summary>
     private void ShToggleFilter()
     {
-        if (CshActive) return;   // Cocoon 相册：左列就是筛选
-        if (_shViewer) return;
-        if (_shFilterOpen) { ShCloseFilter(); return; }
-        _shFilterItems = ShBuildFilterItems();
-        _shFilterFocus = Math.Max(0, _shFilterItems.FindIndex(i => i.Key == _shFilter));
-        _shFilterOpen = true;
-        ShPaintFilter();
     }
 
     private void ShCloseFilter()
     {
         _shFilterOpen = false;
         if (_shFilterSprite != null) _shFilterSprite.IsVisible = false;
-    }
-
-    private void ShFilterMove(Direction dir)
-    {
-        if (dir is not (Direction.Up or Direction.Down) || _shFilterItems.Count == 0) return;
-        int next = Math.Clamp(_shFilterFocus + (dir == Direction.Up ? -1 : 1), 0, _shFilterItems.Count - 1);
-        if (next == _shFilterFocus) return;
-        _shFilterFocus = next;
-        ShPaintFilter();
-    }
-
-    private void ShFilterPick()
-    {
-        if (_shFilterFocus < 0 || _shFilterFocus >= _shFilterItems.Count) return;
-        ShSetFilter(_shFilterItems[_shFilterFocus].Key);
-        ShCloseFilter();
     }
 
     private void ShSetFilter(string? key)
@@ -349,33 +304,7 @@ public sealed partial class WallStage
 
     private void ShMove(Direction dir)
     {
-        if (CshActive) { CshMove(dir); return; }
-        if (_shFilterOpen) { ShFilterMove(dir); return; }
-        if (_shViewer) { ShViewerMove(dir); return; }
-        if (_shUnits.Count == 0) return;
-        int next = _shFocus;
-        if (dir is Direction.Left or Direction.Right) next = Math.Clamp(_shFocus + (dir == Direction.Left ? -1 : 1), 0, _shUnits.Count - 1);
-        else if (_shStyle == ShStyle.Calendar) next = ShCalNeighbor(dir == Direction.Up);
-        if (next == _shFocus) return;
-        ShSetFocus(next);
-    }
-
-    /// <summary>日历里 ↑ ↓：上 / 下面一排里横向离得最近的一格（2×2 的大格也算一排）。</summary>
-    private int ShCalNeighbor(bool up)
-    {
-        var cur = _shUnits[_shFocus];
-        int best = _shFocus;
-        float bestGap = float.MaxValue, bestDx = float.MaxValue;
-        float cx = cur.X + cur.W / 2;
-        for (int i = 0; i < _shUnits.Count; i++)
-        {
-            var u = _shUnits[i];
-            float gap = up ? cur.Y - (u.Y + u.H) : u.Y - (cur.Y + cur.H);
-            if (gap < -1) continue;
-            float dx = Math.Abs(u.X + u.W / 2 - cx);
-            if (gap < bestGap - 1 || (Math.Abs(gap - bestGap) <= 1 && dx < bestDx)) { best = i; bestGap = gap; bestDx = dx; }
-        }
-        return best;
+        CshMove(dir);
     }
 
     private void ShSetFocus(int i)
@@ -387,16 +316,12 @@ public sealed partial class WallStage
 
     private void ShActivate()
     {
-        if (CshActive) { CshActivate(); return; }
-        if (_shFilterOpen) { ShFilterPick(); return; }
-        if (_shViewer) { ShRunAction(); return; }
-        if (_shUnits.Count == 0) return;
-        ShOpenViewer(ShFlat.IndexOf(_shUnits[_shFocus].Top));
+        CshActivate();
     }
 
     private void ShBack()
     {
-        if (CshActive && CshBack()) return;
+        if (CshBack()) return;
         if (_shFilterOpen) { ShCloseFilter(); return; }
         if (_shViewer) { ShCloseViewer(); return; }
         CloseShots();
@@ -405,31 +330,19 @@ public sealed partial class WallStage
     /// <summary>Y：收藏 / 取消收藏（日历里的连拍收藏最上面那张）。</summary>
     private void ShY()
     {
-        if (CshActive) { CshY(); return; }
-        if (_shFilterOpen) return;
-        var c = _shViewer ? ShViewerShot() : _shUnits.Count > 0 ? _shUnits[_shFocus].Top : null;
-        if (c != null) ShToggleFav(c);
+        CshY();
     }
 
     /// <summary>X：大图里藏起 / 露出文字；页面里换排版（存进 ui.ini）。</summary>
     private void ShX()
     {
-        if (CshActive) { CshX(); return; }
-        if (_shFilterOpen) return;
-        if (_shViewer) { _shViewerChrome = !_shViewerChrome; ShPaintViewer(); }
+        CshX();
     }
 
     /// <summary>LB / RB：换页签（全部 / Steam / 本地），筛选跟着走。大图里不换。</summary>
     private void ShSwitchTab(int delta)
     {
-        if (CshActive) { if (delta > 0) CshFavKey(); else Cue(Sfx.Bump); return; }   // Cocoon 相册：RB 收藏
-        if (_shViewer || _shFilterOpen || _shTabs.Count < 2) return;
-        _shTab = (_shTab + delta + _shTabs.Count) % _shTabs.Count;
-        _shTabKey = ShCurrentTab?.Key;
-        ShBuildUnits();
-        _shFocus = 0;
-        ShBuildBody();
-        ShPaintAll();
+        if (delta > 0) CshFavKey(); else Cue(Sfx.Bump);
     }
 
     private void ShToggleFav(Capture c)
@@ -471,8 +384,6 @@ public sealed partial class WallStage
         _shViewer = true;
         _shViewerChrome = true;
         _shVIndex = index;
-        _shVAction = 0;
-        _shArmed = null;
         ShShowViewer(true);
         ShPaintViewer();
     }
@@ -481,7 +392,6 @@ public sealed partial class WallStage
     {
         if (!_shViewer) return;
         _shViewer = false;
-        _shArmed = null;
         // 回到页面时焦点落在刚才看的那张
         if (ShViewerShot() is { } c)
         {
@@ -491,51 +401,6 @@ public sealed partial class WallStage
         ShShowViewer(false);
     }
 
-    private void ShViewerMove(Direction dir)
-    {
-        if (dir is Direction.Up or Direction.Down)
-        {
-            if (!_shViewerChrome) { _shViewerChrome = true; ShPaintViewer(); return; }
-            _shVAction = Math.Clamp(_shVAction + (dir == Direction.Up ? -1 : 1), 0, ShActions.Length - 1);
-            _shArmed = null;
-            ShPaintViewer();
-            return;
-        }
-        int next = Math.Clamp(_shVIndex + (dir == Direction.Left ? -1 : 1), 0, ShFlat.Count - 1);
-        if (next == _shVIndex) return;
-        _shVIndex = next;
-        _shArmed = null;
-        ShPaintViewer();
-    }
-
-    private static readonly string[] ShActions = { "收藏", "复制到剪贴板", "在文件夹中显示", "删除" };
-
-    private void ShRunAction()
-    {
-        if (ShViewerShot() is not { } c) return;
-        if (!_shViewerChrome) { _shViewerChrome = true; ShPaintViewer(); return; }
-        switch (_shVAction)
-        {
-            case 0: ShToggleFav(c); break;
-            case 1: _ = ShCopy(c); break;
-            case 2:
-                SystemInfo.Open("explorer.exe", $"/select,\"{c.Path}\"");
-                Toast("正在打开文件夹");
-                break;
-            case 3:
-                if (_shArmed != c.Path || NowMs - _shArmedAt > 3000)
-                {
-                    _shArmed = c.Path; _shArmedAt = NowMs;
-                    ShPaintViewer();
-                    int v = _shVersion;
-                    After(3100, () => { if (v == _shVersion && _shArmed == c.Path && NowMs - _shArmedAt >= 3000) { _shArmed = null; if (_shViewer) ShPaintViewer(); } });
-                    return;
-                }
-                _shArmed = null;
-                ShDelete(c);
-                break;
-        }
-    }
 
     private async Task ShCopy(Capture c)
     {
@@ -587,35 +452,7 @@ public sealed partial class WallStage
     {
         float k = _ccK;
         float x = (float)sx / k, y = (float)sy / k;
-        if (CshActive) { CshClick(x * 1.5f, y * 1.5f); return; }
-        if (_shViewer) { ShViewerClick(x, y); return; }
-        if (_shFilterOpen)
-        {
-            int row = ShFilterHit(x, y);
-            if (row >= 0) { _shFilterFocus = row; ShFilterPick(); }
-            else if (row == -1) ShCloseFilter();
-            return;
-        }
-        if (y >= 26 && y <= 70)
-            for (int i = 0; i < _shTabHits.Count; i++)
-                if (x >= _shTabHits[i].X && x <= _shTabHits[i].X + _shTabHits[i].W)
-                {
-                    if (i != _shTab) ShSwitchTab(i - _shTab);
-                    return;
-                }
-        int hit = ShHitUnit(x, y);
-        if (hit < 0) return;
-        if (hit == _shFocus) ShActivate(); else ShSetFocus(hit);
-    }
-
-    /// <summary>截图自测用（--state=shots0|1|2|v）：打开截图页，排版定在这一种（不存 ui.ini）。</summary>
-    internal void ShotsTestState(int style)
-    {
-        if (!_ccOpen) return;
-        if (_shOpen) CloseShots(instant: true);
-        OpenShots();
-        _shStyle = (ShStyle)style;
-        ShRebuild(ShFocusedPath());
+        CshClick(x * 1.5f, y * 1.5f);
     }
 
     // ---------------- 小工具 ----------------
@@ -624,16 +461,6 @@ public sealed partial class WallStage
 
     private static string ShDay(DateTime t) =>
         (t.Year == DateTime.Now.Year ? "" : $"{t.Year} 年 ") + $"{t.Month} 月 {t.Day} 日 · {ShWeek[(int)t.DayOfWeek]}";
-
-    private static string ShBytes(long b) => b >= 1 << 20 ? $"{b / 1048576.0:0.0} MB" : $"{Math.Max(1, b >> 10)} KB";
-
-    private (int W, int H)? ShSize(Capture c)
-    {
-        if (!_shSizes.TryGetValue(c.Path, out var s)) _shSizes[c.Path] = s = Captures.ImageSize(c.Path);
-        return s;
-    }
-
-    private string ShSizeText(Capture c) => ShSize(c) is { } s ? $"{s.W} × {s.H} · {ShBytes(c.Bytes)}" : ShBytes(c.Bytes);
 
     private Vector3KeyFrameAnimation ToV3(Vector3 to, double ms, Bezier ease, double delay = 0)
     {

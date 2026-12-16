@@ -323,23 +323,6 @@ public sealed partial class WallStage
     /// <summary>选 exe 的那一页是从游戏库竖条的 ＋ 进来的：在最上一层按 B 直接回游戏库，选好 exe 后添加完也回游戏库。</summary>
     private bool _stBrowseFromLibrary;
 
-    /// <summary>
-    /// 竖条 ＋：照 folia 的进场跳到我们自己的选 exe 页（设置 › 游戏库 › 添加游戏… 那一页，磁盘 → 文件夹 → exe），
-    /// 选好直接进添加游戏页；已经加过的进编辑。
-    /// </summary>
-    private async Task AddGameFromLibrary()
-    {
-        _ = LgRefresh();
-        if (!_ccOpen) OpenSettingsFromLibrary();
-        else if (!_stOpen) OpenSettingsPage();
-        _stCat = 1;
-        _stZone = 1;
-        _stBrowseFromLibrary = true;
-        _stBrowseExe = true;
-        StBrowseTo("");
-        await Task.CompletedTask;
-    }
-
     // ---------------- 屏幕键盘 ----------------
 
     private bool _kbPending;
@@ -386,7 +369,7 @@ public sealed partial class WallStage
         _dq.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             if (!stillWanted() || box.Visibility != Visibility.Visible) return;
-           
+
             box.Focus(FocusState.Programmatic);
             box.SelectAll();
         });

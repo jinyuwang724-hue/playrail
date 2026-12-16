@@ -26,24 +26,6 @@ public sealed partial class WallStage
         return fx;
     }
 
-    private void FxHide(ContainerVisual host, bool animate = true)
-    {
-        if (_focusFx.TryGetValue(host, out var fx)) fx.Hide(animate);
-    }
-
-    /// <summary>白底上的内容：把 paint 画在 rect 那一块（设计坐标）上，返回贴到 FocusFx 的画刷。</summary>
-    private CompositionSurfaceBrush FxInk(float x, float y, float w, float h, float raster, Action<CanvasDrawingSession> paint)
-    {
-        var surface = CcDraw(w, h, raster, ds =>
-        {
-            ds.Transform = Matrix3x2.CreateTranslation(-x, -y) * ds.Transform;
-            paint(ds);
-        });
-        var brush = G.C.CreateSurfaceBrush(surface);
-        brush.Stretch = CompositionStretch.Fill;
-        return brush;
-    }
-
     /// <summary>
     /// 设置列表（PaintRowList）的焦点：设置行没有图标，不铺白（11-19 jinyu），只有焦点框套住整行，行字本身画成粗体。
     /// 列表外面的裁剪框左右放宽，焦点框不被切掉。

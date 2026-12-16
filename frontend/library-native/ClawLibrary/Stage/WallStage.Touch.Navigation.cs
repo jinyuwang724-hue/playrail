@@ -12,12 +12,6 @@ public sealed partial class WallStage
     private readonly TouchPointerGesture _pagePointer = new();
     private TouchSurface _settingsTouchSurface;
     private string? _settingsTouchKey;
-    private SpriteVisual? _touchNavigation;
-    private int _touchNavigationMode = -1;
-    private float _touchNavigationScale;
-    private bool _touchFilterVisible;
-    private int _touchShotStyle = -1;
-    private bool _touchFilterOpen;
 
     private TouchSurface PointerSurface
     {
@@ -46,62 +40,9 @@ public sealed partial class WallStage
         return false;
     }
 
-    private float TouchScale => Math.Min((float)View.Width / 1280, (float)View.Height / 800);
-    // 0 = hidden, 2 = home control-centre menu. Child pages have no added back button.
-    private int TouchNavigationMode => _cs == null || _startupShield?.IsVisible == true ? 0
-        : _ob != null ? 0
-        : _lm is { Leaving: false } ? 0
-        : 0;   // 游戏库左上角的三道杠去掉了（≡ 键照旧打开控制中心）
-
-    private bool TouchFilterHit(double x, double y) => _shOpen && !_shViewer && !CshActive
-        && x >= 96 * TouchScale && x < 140 * TouchScale && y >= 24 * TouchScale && y < 72 * TouchScale;
-
-    private bool TouchNavigationHit(double x, double y) => TouchFilterHit(x, y) || TouchShotStyleHit(x, y)
-        || TouchNavigationMode == 2 && x >= 0 && x < 40 * TouchScale && y >= 24 * TouchScale && y < 72 * TouchScale;
-
-    private bool TouchShotStyleHit(double x, double y) => _shOpen && !_shViewer && !_shFilterOpen && !CshActive
-        && x >= 148 * TouchScale && x < 192 * TouchScale && y >= 24 * TouchScale && y < 72 * TouchScale;
-
-    private bool TouchNavigationClick(double x, double y)
-    {
-        if (!TouchNavigationHit(x, y)) return false;
-        if (TouchFilterHit(x, y)) { ShToggleFilter(); return true; }
-        if (TouchShotStyleHit(x, y)) { ShX(); return true; }
-        ToggleControlCenter();
-        return true;
-    }
-
-    private void TouchNavigationFrame(object? sender, object e)
-    {
-        int mode = TouchNavigationMode;
-        float k = TouchScale;
-        bool filter = _shOpen && !_shViewer && !CshActive;   // Cocoon 相册：不要左上角的筛选 / 排版小图标
-        if (mode == _touchNavigationMode && k == _touchNavigationScale && filter == _touchFilterVisible && _touchShotStyle == (int)_shStyle && _touchFilterOpen == _shFilterOpen) return;
-        _touchFilterOpen = _shFilterOpen;
-        _touchShotStyle = (int)_shStyle;
-        _touchFilterVisible = filter;
-        _touchNavigationMode = mode; _touchNavigationScale = k;
-        if (_touchNavigation == null)
-        {
-            _touchNavigation = G.Sprite(G.C.CreateSurfaceBrush(), relative: false);
-            _top.Children.InsertAtTop(_touchNavigation);
-        }
-        _touchNavigation.IsVisible = mode == 2 || filter;
-        if (mode == 0 && !filter) return;
-        _top.Children.Remove(_touchNavigation); _top.Children.InsertAtTop(_touchNavigation);
-        CcSet(_touchNavigation, CcDraw(filter ? 192 : 40, 48, k * Chrome.Dpi, ds =>
-        {
-            if (mode == 2) for (int row = 0; row < 3; row++) ds.DrawLine(12, 18 + row * 6, 28, 18 + row * 6, CcText, 1.8f);
-            if (filter) LineIcons.Draw(ds, "", 118, 24, 20, CcText);
-            if (filter && !_shFilterOpen) LineIcons.Draw(ds, _shStyle == ShStyle.Calendar ? "" : _shStyle == ShStyle.Projector ? "" : "", 170, 24, 20, CcText);
-        }));
-        _touchNavigation.Size = new Vector2((filter ? 192 : 40) * k, 48 * k);
-        _touchNavigation.Offset = new Vector3(0, 24 * k, 0);
-    }
-
     private bool UseSettingsPointer(double x, double y)
     {
-        if (CgpActive || !SettingsPageOpen || _agOpen || _shOpen || GsArtMode || TouchNavigationHit(x, y)) return false;
+        if (CgpActive || !SettingsPageOpen || _agOpen || _shOpen || GsArtMode) return false;
         if (!GsPadMapMode) return true;
         // Embedded controller diagram and the settings above it have separate hit maps.
         return x / _ccK < StRightX || SettingsTargetAt(x, y) != null;

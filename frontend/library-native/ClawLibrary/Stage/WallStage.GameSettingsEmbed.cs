@@ -312,15 +312,6 @@ public sealed partial class WallStage
         finally { _agZone = zone; }
     }
 
-    /// <summary>测试用（Bench --state=gs0..gs4 --game=…）：直接打开这款游戏的设置，停在某个分类。</summary>
-    internal void GameSettingsTestState(string id, int cat)
-    {
-        if (Lookup(id) is not { } item) { Log.Warn($"gs test: no game {id}"); return; }
-        OpenGameSettings(item);
-        _stCat = cat;
-        Repaint();
-    }
-
     // ---------------- 画 ----------------
 
     /// <summary>PaintSt 里：右栏换成按键选择 / 封面网格。</summary>

@@ -102,15 +102,12 @@ public sealed partial class WallStage
         _ = ObConnectAgentAsync();
         _top.Children.InsertAtTop(_ob);
         _obBack = new Backdrop(G) { Dpi = Chrome.Dpi };
-        _obBack.Configure(new BackgroundSettings { Kind = BackgroundKind.Filmstrip });
         _obBack.SetFilmCovers(ObGenericCovers(), a => _dq.TryEnqueue(() => { a(); ObBackLoop(); }));
         _obShade = G.Sprite(G.LinearGradient(90, View.Width, View.Height,
             (0, Gfx.Rgba(0, 0, 0, 0.88)), (0.55, Gfx.Rgba(0, 0, 0, 0.55)), (1, Gfx.Rgba(0, 0, 0, 0.2))));
         _ob.Children.InsertAtTop(_obBack.Root);
         _ob.Children.InsertAtTop(_obShade);
         ObMeasure();
-        _obBack.InstantColors = true;
-        _obBack.SetCover(null, a => _dq.TryEnqueue(() => { a(); ObBackLoop(); }));
         ObBackRun();
         ObShowPage(ObStep.Welcome, 0);
     }
@@ -160,9 +157,7 @@ public sealed partial class WallStage
         _obW = vw / _obK;
         _obH = vh / _obK;
         _obBack!.Dpi = Chrome.Dpi;
-        _obBack.BlurDip = 0;
         _obBack.Build(vw, vh);
-        _obBack.SetStrip(0, vw);
     }
 
     private void ObResize()
@@ -348,18 +343,9 @@ public sealed partial class WallStage
         return (float)l.LayoutBounds.Width;
     }
 
-    /// <summary>名字：显示名的第一段（「张三 (zhangsan@…)」只留「张三」）。</summary>
-    private static string ObName()
-    {
-        string n = SystemInfo.UserName().Trim();
-        int cut = n.IndexOfAny(new[] { '(', '（', '@' });
-        if (cut > 0) n = n[..cut].Trim();
-        return n.Length > 18 ? n[..18] : n;
-    }
-
     // ---------------- 按钮 ----------------
 
-    private const float ObBtnH = 76, ObBtnR = 8, ObBtnGap = 16, ObBtnMinW = 280;
+    private const float ObBtnH = 76, ObBtnGap = 16, ObBtnMinW = 280;
 
     // 主操作：白色实心胶囊 + A 键帽；次操作：只有字，聚焦 / 悬停时才铺一层浅色胶囊；轻量入口（语言）：小号图标 + 字，同次操作
     // 主操作有最小宽度：两个字的「开始」也是一条横向的胶囊，不会被键帽撑成一团
@@ -386,13 +372,6 @@ public sealed partial class WallStage
                 if (f != _obFocus) { _obFocus = f; ObRepaint(); }
                 return;
             }
-    }
-
-    /// <summary>SteamOS 式的焦点：控件外面一圈柔和的白光（两层渐淡），不画硬边框。</summary>
-    private static void ObGlow(CanvasDrawingSession ds, float x, float y, float w, float h, float r)
-    {
-        ds.DrawRoundedRectangle(x - 8, y - 8, w + 16, h + 16, r + 8, r + 8, Gfx.WithAlpha(CcWhite, 0.07), 10);
-        ds.DrawRoundedRectangle(x - 3.5f, y - 3.5f, w + 7, h + 7, r + 3.5f, r + 3.5f, Gfx.WithAlpha(CcWhite, 0.22), 4);
     }
 
     /// <summary>
@@ -1123,19 +1102,4 @@ public sealed partial class WallStage
         catch (Exception ex) { Log.Warn($"oobe: set home: {ex.Message}"); }
     }
 
-    private static bool ServiceInstalled(string name)
-    {
-        try { using var k = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{name}"); return k != null; }
-        catch { return false; }
-    }
-
-    private static bool PackageRegistered(string familyPrefix)
-    {
-        try
-        {
-            using var k = Registry.CurrentUser.OpenSubKey(@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages");
-            return k?.GetSubKeyNames().Any(n => n.StartsWith(familyPrefix, StringComparison.OrdinalIgnoreCase)) == true;
-        }
-        catch { return false; }
-    }
 }

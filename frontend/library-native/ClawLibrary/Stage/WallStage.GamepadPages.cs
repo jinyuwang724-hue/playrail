@@ -14,8 +14,6 @@ namespace ClawLibrary.Stage;
 public sealed partial class WallStage
 {
     /// <summary>快速设置键 / Claw 键在 Steam 大屏幕里做什么（工具箱后台的按键接管，settings.qamAction / msiAction）。</summary>
-    private static readonly string[] GpActions = { "MainMenu", "QuickAccess", "MagpieToggle", "None" };
-    private static readonly string[] GpSpecialChoices = { "原功能", "主菜单", "快速访问", "超分开关", "不做事" };
 
     // 按键映射页（手柄模式 / 桌面模式）的格子和布局在 WallStage.GamepadMap.cs。
 

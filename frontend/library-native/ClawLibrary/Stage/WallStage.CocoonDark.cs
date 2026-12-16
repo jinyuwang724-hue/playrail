@@ -81,8 +81,6 @@ public sealed partial class WallStage
     // 凸起的东西（卡片、圆钮）顶上一层很淡的光，凹下去的东西（开关底、下拉、滑轨）顶上压一道内阴影、下沿一条细亮线。
 
     private static Color DkRgb(uint rgb, byte a = 255) => Color.FromArgb(a, (byte)(rgb >> 16), (byte)(rgb >> 8 & 0xFF), (byte)(rgb & 0xFF));
-    private static Color DkWhite(byte a) => Color.FromArgb(a, 255, 255, 255);
-    private static Color DkBlack(byte a) => Color.FromArgb(a, 0, 0, 0);
 
     // 12-09 jinyu：所有「软凸起 / 浮雕感」的组件换成 iOS 的平面样式——不画上亮下暗的渐变、顶边高光线、贴身投影、内阴影。
     // 这几个函数亮 / 暗两种模式都走这里（名字沿用 Dk*）。填充色用苹果的 fill 系列（灰 #787880 / #767680 叠透明度）。
@@ -96,10 +94,6 @@ public sealed partial class WallStage
     /// <summary>凹槽类（关着的开关底、下拉胶囊、滑轨、输入框）：平的 secondarySystemFill，没有内阴影和亮边。</summary>
     private static void DkWell(CanvasDrawingSession ds, float x, float y, float w, float h, float r)
         => ds.FillRoundedRectangle(x, y, w, h, r, r, GfFill2);
-
-    /// <summary>圆钮（快捷开关关着、滑块两端的按钮）：平的 secondarySystemFill 圆。</summary>
-    private void DkOrb(CanvasDrawingSession ds, float cx, float cy, float r)
-        => ds.FillCircle(cx, cy, r, GfFill2);
 
     /// <summary>拨动开关关着时的底：浅色 = 浅灰底 + 灰圈；暗色 = 凹槽。ring = 浅色版灰圈的线宽。</summary>
     private static void CpToggleOffTrack(CanvasDrawingSession ds, float x, float y, float w, float h, float ring)

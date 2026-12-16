@@ -95,7 +95,6 @@ public sealed partial class WallStage
         if (c is { HasTo: true, Shown: true } && c.W > 0) HandOff(new Vector2(c.To.X + RmCurPad + c.W / 2, c.To.Y + RmCurPad + c.H / 2 + dy), new Vector2(c.W, c.H), c.Sprites);
     }
 
-    private bool HandTake(out Vector2 center, out Vector2 box) => HandTake(out center, out box, out _);
     private bool HandTake(out Vector2 center, out Vector2 box, out SpriteVisual[]? src)
     {
         center = box = default; src = null;

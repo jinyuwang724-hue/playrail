@@ -1205,8 +1205,6 @@ public sealed partial class WallStage
 
     // ---------------- 输入 ----------------
 
-    private bool RsActive => _rs != null;
-
     private void RsMove(Direction dir)
     {
         if (_rs is not { } rs || _rsEditing != null) return;

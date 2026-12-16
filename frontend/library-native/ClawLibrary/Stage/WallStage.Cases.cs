@@ -89,17 +89,7 @@ public sealed partial class WallStage
     private bool CsActive => _cs != null && !_ccOpen;
     private SystemInfo.NetState _csNetPainted;
 
-    // 展架（规格 2）
-    // 展架 A「等高」（第三轮原型）：每盒一样大，选中的上抬 16、其余压暗到 .74；信息区在卡盒排上方一条固定的线上，
-    // 什么都不会从它下面滑过去（以前放大的卡盒在切换途中会穿过信息区）
-    private const float ShW0 = 260, ShH0 = 390, ShGap = 32, ShW1 = 260, ShH1 = 390, ShLift = 16, ShBottom = CsH - 64, ShDim = 0.26f;
-    // 分类页（规格 4）
-    private const int GridCols = 5;
-    private const float GridGapX = 32, GridGapY = 48, CatTop = 140;
-    private static float GridW => (CsW - 2 * CsEdge - (GridCols - 1) * GridGapX) / GridCols;
-    private static float GridH => GridW * 1.5f;
-    private static float GridPitch => GridH + 12 + CapH + GridGapY;
-    private const float CapH = 70;
+    private const float CatTop = 140;
 
     // ---------------- 动画小工具 ----------------
 
@@ -478,7 +468,6 @@ public sealed partial class WallStage
         _csSpot = g.Id;
         if (_cs?.Page is { } bgp) { RwBgFollow(bgp); RiFollow(bgp); }   // 背景选「游戏封面」时跟着焦点换；片名台跟着换
         _ccGameId = g.Id;
-        _ccGameArt = g.Art is { } k && k.Has('p') ? k.File('p') : null;
     }
 
     // ---------------- 背景 ----------------
@@ -571,12 +560,6 @@ public sealed partial class WallStage
         CsNoteSpot();
     }
 
-    private void CsLayoutHome(CsPage p, bool animate)
-    {
-        CsLayoutRow(p, animate);
-        p.Prev = p.Sel;
-    }
-
     private void CsActivate()
     {
         if (_cs?.Page is not { } p) return;
@@ -587,11 +570,6 @@ public sealed partial class WallStage
         if (_rm != null) { RmActivate(); return; }
         if (HdOpenNow) { HdActivate(); return; }
         RwActivate(p);
-    }
-
-    private (float X, float Y, float W, float H) CsCaseRect(CsPage p, CsCase c)
-    {
-        return RwFocusRect(c);
     }
 
     private bool CsBack()
@@ -718,11 +696,4 @@ public sealed partial class WallStage
 
     // ---------------- 墙那边的挂钩 ----------------
 
-    /// <summary>墙的某些路径（启动画面、截屏）要「此刻选中的那张卡」的屏幕矩形。</summary>
-    private Windows.Foundation.Rect? CsScreenRect((float X, float Y, float W, float H) r)
-    {
-        if (_cs == null) return null;
-        var o = _cs.Root.Offset; float k = _cs.K;
-        return new Windows.Foundation.Rect(o.X + r.X * k, o.Y + r.Y * k, r.W * k, r.H * k);
-    }
 }

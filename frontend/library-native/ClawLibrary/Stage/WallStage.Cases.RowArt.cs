@@ -392,19 +392,6 @@ public sealed partial class WallStage
             }
     }
 
-    /// <summary>转圈：压暗一层 + 白色缺口圆弧，0.9 秒一圈。（已不用，留作对照）</summary>
-    private static void RaSpinner(CanvasDrawingSession ds, float cx, float cy, float r)
-    {
-        ds.FillCircle(cx, cy, r + 14, Color.FromArgb(150, 0, 0, 0));
-        float a0 = (float)(Environment.TickCount64 % 900 / 900.0 * Math.PI * 2);
-        using var pb = new CanvasPathBuilder(ds.Device);
-        pb.BeginFigure(cx + r * MathF.Cos(a0), cy + r * MathF.Sin(a0));
-        pb.AddArc(new Vector2(cx, cy), r, r, a0, MathF.PI * 1.5f);
-        pb.EndFigure(CanvasFigureLoop.Open);
-        using var arc = CanvasGeometry.CreatePath(pb);
-        ds.DrawGeometry(arc, Colors.White, 5, RwRoundStroke);
-    }
-
     private void RaRefreshHome(LibraryItem g)
     {
         _rwHero.Remove(g.Id);
@@ -412,24 +399,6 @@ public sealed partial class WallStage
     }
 
     // ---------------- 画 ----------------
-
-    /// <summary>标题栏中间：灰色胶囊里 LB · 封面 背景 标志 · RB，当前的那个是白底紫字。</summary>
-    private void RaPaintTabs(CanvasDrawingSession ds, RaState a)
-    {
-        float x = 880, y = 104, h = 74, w = 740;
-        ds.FillRoundedRectangle(x, y, w, h, 37, 37, Color.FromArgb(255, 0xE2, 0xE3, 0xE7));
-        RaShoulder(ds, x + 20, y + 19, "LB");
-        RaShoulder(ds, x + w - 56, y + 19, "RB");
-        float cellW = (w - 160) / RaKinds.Length;
-        for (int i = 0; i < RaKinds.Length; i++)
-        {
-            float cx = x + 80 + i * cellW;
-            bool on = i == a.Tab;
-            if (on) ds.FillRoundedRectangle(cx + 4, y + 8, cellW - 8, h - 16, 29, 29, Color.FromArgb(255, 0xFA, 0xFA, 0xFA));
-            using var f = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 34, HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center };
-            ds.DrawText(RaKinds[i].Title, new Windows.Foundation.Rect(cx, y, cellW, h), on ? CpAccentInk : RsSub, f);
-        }
-    }
 
     private static void RaShoulder(CanvasDrawingSession ds, float x, float y, string label)
     {

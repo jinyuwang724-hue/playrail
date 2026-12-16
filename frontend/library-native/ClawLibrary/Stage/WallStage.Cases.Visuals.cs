@@ -72,7 +72,7 @@ public sealed partial class WallStage
     }
 
     /// <summary>散放的卡带（分类页「最近」）。</summary>
-    private CompositionSurfaceBrush? _csOverlay, _csCartShell, _csCartBand, _csCartEdge, _csCartRing, _csAllFace, _csLabelOver;
+    private CompositionSurfaceBrush? _csOverlay, _csAllFace;
     private CompositionNineGridBrush? _csSoft;
     private CompositionBrush? _csShadowBrush;
     private CompositionLinearGradientBrush? _csShineBrush;
@@ -155,108 +155,8 @@ public sealed partial class WallStage
         _csShadowBrush = shadow;
 
         _csShineBrush = G.LinearGradient(114, 2.6, 1, (0.40, Gfx.Rgba(255, 255, 255, 0)), (0.5, Gfx.Rgba(255, 255, 255, 0.42)), (0.60, Gfx.Rgba(255, 255, 255, 0)));   // 斜向光带，和控制中心焦点卡同一个角度
-
-        // 卡带（11-05 换成用户 demo 里的「蓝钢插槽卡」，外形参考 TIC-80 的卡带模板 build/cart.png，MIT）：
-        // 400×255（1.57 : 1），圆角 6.8；外壳按每款游戏的主色上色（155° 浅 → 主色 72 % → 深），底下露 6 px 深色厚度；
-        // 上面一个大凹框放横幅标签（标签 304×142，= Steam 横幅 460:215），下面一个窄凹框带一个朝下的三角，底边一排金色触点。
-        // 凹框：内阴影 + 下沿 1 px 高光。选中特效是我们自己的（上移 10、转 −1.2°、3 px 白色内描边、投影 + 主色光晕、扫光），没照搬 demo。
-        _csCartShape = G.C.CreateSurfaceBrush(CcDraw(CartW, CartH, 1.5f, ds =>
-        {
-            using var shape = CartShape(ds);
-            ds.FillGeometry(shape, Colors.White);
-        }));
-        _csCartRecess = G.C.CreateSurfaceBrush(CcDraw(CartW, CartH, 1.5f, ds =>
-        {
-            using var r = CartRecess(ds);
-            ds.FillGeometry(r, Colors.White);
-        }));
-        _csCartTri = G.C.CreateSurfaceBrush(CcDraw(CartW, CartH, 1.5f, ds =>
-        {
-            using var tri = CanvasGeometry.CreatePolygon(ds, new[] { new Vector2(336, 188.7f), new Vector2(368, 188.7f), new Vector2(352, 209.1f) });
-            ds.FillGeometry(tri, Colors.White);
-        }));
-        // 外壳质感（中性色，叠在主色外壳上、凹框下）：上沿内高光、下沿内阴影、凹框下沿外高光
-        _csCartShell = G.C.CreateSurfaceBrush(CcDraw(CartW, CartH, 1.5f, ds =>
-        {
-            using var shape = CartShape(ds);
-            using (ds.CreateLayer(1, shape))
-            {
-                using (var top = CssGradient(ds, 180, 0, 0, CartW, 6, (0, Gfx.Rgba(255, 255, 255, 0.5)), (1, Gfx.Rgba(255, 255, 255, 0))))
-                    ds.FillRectangle(0, 0, CartW, 6, top);
-                using (var bot = CssGradient(ds, 0, 0, CartH - 8, CartW, 8, (0, Gfx.Rgba(0, 0, 0, 0.4)), (1, Gfx.Rgba(0, 0, 0, 0))))
-                    ds.FillRectangle(0, CartH - 8, CartW, 8, bot);
-                using var r = CartRecess(ds);
-                ds.FillGeometry(r, 0, 2, Gfx.Rgba(255, 255, 255, 0.39));
-            }
-        }));
-        // 凹框的内阴影（左上深）+ 触点
-        _csCartBand = G.C.CreateSurfaceBrush(CcDraw(CartW, CartH, 1.5f, ds =>
-        {
-            using var r = CartRecess(ds);
-            using (var cl = new CanvasCommandList(ds))
-            {
-                using (var c = cl.CreateDrawingSession())
-                using (var ring = CanvasGeometry.CreateRectangle(c, -20, -20, CartW + 40, CartH + 40).CombineWith(r, Matrix3x2.CreateTranslation(2, 2), CanvasGeometryCombine.Exclude))
-                    c.FillGeometry(ring, Gfx.Rgba(8, 10, 10, 0.8));
-                using var blur = new GaussianBlurEffect { Source = cl, BlurAmount = 2 };
-                using (ds.CreateLayer(1, r)) ds.DrawImage(blur);
-            }
-            // 触点：每 4 % 一组（暗铜 1 %、金 2 %、亮铜 0.5 %、缝 0.5 %）
-            float px = 15.2f, py = 238.4f, pw = 369.6f, ph = 12.75f, per = pw * 0.04f;
-            using var pins = CanvasGeometry.CreateRoundedRectangle(ds, px, py, pw, ph, 1, 1);
-            using (ds.CreateLayer(1, pins))
-            {
-                ds.FillRectangle(px, py, pw, ph, Gfx.Rgba(0x1c, 0x1f, 0x1f));
-                for (float x = px; x < px + pw; x += per)
-                {
-                    ds.FillRectangle(x, py, per * 0.25f, ph, Gfx.Rgba(0x80, 0x62, 0x43));
-                    ds.FillRectangle(x + per * 0.25f, py, per * 0.5f, ph, Gfx.Rgba(0xed, 0xc8, 0x76));
-                    ds.FillRectangle(x + per * 0.75f, py, per * 0.125f, ph, Gfx.Rgba(0xb2, 0x89, 0x49));
-                }
-            }
-        }));
-        _csCartEdge = G.C.CreateSurfaceBrush(CcDraw(CartW, CartH, 1.5f, ds =>
-        {
-            using var shape = CartShape(ds);
-            ds.DrawGeometry(shape, Gfx.Rgba(0, 0, 0, 0.25), 1);
-        }));
-        // 选中描边：外壳内侧 3 px 白
-        _csCartRing = G.C.CreateSurfaceBrush(CcDraw(CartW, CartH, 1.5f, ds =>
-        {
-            using var shape = CartShape(ds);
-            using (ds.CreateLayer(1, shape)) ds.DrawGeometry(shape, Colors.White, 6);
-        }));
     }
 
-    private const float CartW = 400, CartH = 255, CartDepth = 6, LabX = 48, LabY = 17.85f, LabW = 304, LabH = 142.1f;
-    private CompositionSurfaceBrush? _csCartShape, _csCartRecess, _csCartTri, _csCardRing;
-
-    private static CanvasGeometry CartShape(ICanvasResourceCreator rc) => CanvasGeometry.CreateRoundedRectangle(rc, 0, 0, CartW, CartH, 6.8f, 6.8f);
-
-    /// <summary>两个凹框：上面放标签（inset 4% 4% 34%），下面一条窄的（70 % – 85 %）。</summary>
-    private static CanvasGeometry CartRecess(ICanvasResourceCreator rc)
-    {
-        using var a = CanvasGeometry.CreateRoundedRectangle(rc, 16, 10.2f, 368, 158.1f, 6.4f, 6.4f);
-        using var b = CanvasGeometry.CreateRoundedRectangle(rc, 16, 178.5f, 368, 38.25f, 4, 4);
-        return a.CombineWith(b, Matrix3x2.Identity, CanvasGeometryCombine.Union);
-    }
-
-    /// <summary>标签：圆角 4（Steam 横幅比例）。</summary>
-    private static CanvasGeometry LabelShape(ICanvasResourceCreator rc) => CanvasGeometry.CreateRoundedRectangle(rc, 0, 0, LabW, LabH, 4, 4);
-
-    /// <summary>外壳主色：取游戏主色的色相，饱和度夹在 30–52 %，亮度 42 %（demo 里几款的范围）。</summary>
-    private static Color CartSlotColor(Color a)
-    {
-        double r = a.R / 255.0, g = a.G / 255.0, b = a.B / 255.0, max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b)), d = max - min, l = (max + min) / 2;
-        double h = 0, s = 0;
-        if (d > 1e-6)
-        {
-            s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-            h = max == r ? (g - b) / d + (g < b ? 6 : 0) : max == g ? (b - r) / d + 2 : (r - g) / d + 4;
-            h *= 60;
-        }
-        return Gfx.Hsl(h, Math.Clamp(s * 100, s < 0.08 ? 8 : 30, 52), 42);
-    }
 
     // ---------------- 主色和焦点 ----------------
 
@@ -551,79 +451,8 @@ public sealed partial class WallStage
         c.Caption?.Dispose();
     }
 
-    /// <summary>选中 / 取消选中：描边、光晕、投影和压暗按 400 ms 过渡；新选中的扫一道高光。</summary>
-    private void CsSelect(CsCase c, bool on, bool shine, double delay = 200, bool dimOthers = true)
-    {
-        if (c.Selected == on && !shine) return;
-        c.Selected = on;
-        double ms = CsMs(400);
-        c.Ring.StartAnimation("Opacity", CsS(on ? 1 : 0, ms, CsQuart));
-        c.Glow.StartAnimation("Opacity", CsS(on ? 1 : 0, CsMs(550), CsQuart));
-        c.Shadow.StartAnimation("Opacity", CsS(on ? 0.7f : 0.45f, ms, CsQuart));
-        c.Shadow.StartAnimation("Offset", CsV3(new Vector3(-CsSoftPad + 15, -CsSoftPad + 15 + (on ? 22 : 10), 0), ms, CsQuart));
-        if (dimOthers) c.Dim.StartAnimation("Opacity", CsS(on ? 0 : ShDim, ms, CsQuart));
-        if (on && shine && !Reduced)
-        {
-            var a = G.C.CreateVector3KeyFrameAnimation();
-            a.InsertKeyFrame(0, new Vector3(-2.56f, 0, 0), G.Linear);
-            a.InsertKeyFrame(1, new Vector3(0.96f, 0, 0), G.Ease(Bezier.EaseOut));
-            a.Duration = Gfx.Ms(1000);
-            a.DelayTime = Gfx.Ms(delay);
-            a.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
-            c.Shine.StartAnimation("RelativeOffsetAdjustment", a);
-        }
-    }
-
     // ---------------- 文字 ----------------
 
-    private static string CsRel(LibraryItem g)
-    {
-        if (g.LastPlayedDays is not int d) return "未玩过";
-        if (d == 0) return "今天";
-        if (d == 1) return "昨天";
-        if (d < 7) return $"{d} 天前";
-        var t = DateTimeOffset.FromUnixTimeSeconds(g.LastPlayed ?? 0).LocalDateTime;
-        return t.Year == DateTime.Now.Year ? $"{t.Month}月{t.Day}日" : $"{t.Year}年{t.Month}月";
-    }
-
-    private static string CsPlaytime(LibraryItem g) => g.PlaytimeH is double h && h >= 1 ? $"{h:0} 小时" : "不到 1 小时";
-
-    /// <summary>开发商 · 年份；本地条目的副标题只是来源名，不重复写。</summary>
-    private static string CsMaker(LibraryItem g) => g.Subtitle is "本地" or "非 Steam" ? "" : g.Subtitle;
-
-    private static string CsBucket(LibraryItem g)
-    {
-        if (g.LastPlayedDays is not int d) return "未玩过";
-        if (d == 0) return "今天";
-        if (d == 1) return "昨天";
-        if (d < 7) return "本周";
-        if (d < 31) return "本月";
-        return DateTimeOffset.FromUnixTimeSeconds(g.LastPlayed ?? 0).LocalDateTime.Year.ToString();
-    }
-
-    private static string CsMetaFull(LibraryItem g)
-    {
-        var parts = new List<string>();
-        if (g.LastPlayedDays != null) { parts.Add(CsRel(g)); parts.Add("已玩 " + CsPlaytime(g)); }
-        if (CsMaker(g) is { Length: > 0 } m) parts.Add(m);
-        return string.Join(" · ", parts);
-    }
-
-    private static string CsMetaShort(LibraryItem g) => g.LastPlayedDays == null ? CsMaker(g) : $"{CsRel(g)} · {CsPlaytime(g)}";
-
-    /// <summary>卡下面的两行：标题（17 px）和上次游玩 / 开发商（15 px，60% 白）。</summary>
-    private SpriteVisual CsCaption(LibraryItem g, float w, bool bold)
-    {
-        return CsSprite(w, CapH, ds =>
-        {
-            using var t = TextKit.Layout(ds, g.Title, TextKit.Ui(bold ? (ushort)600 : (ushort)500), 24, w, CanvasHorizontalAlignment.Left);
-            ds.DrawTextLayout(t, 0, 0, Gfx.Rgba(242, 242, 242));
-            var meta = CsMetaShort(g);
-            if (meta.Length == 0) return;
-            using var m = TextKit.Layout(ds, meta, TextKit.Ui(400), 20, w, CanvasHorizontalAlignment.Left);
-            ds.DrawTextLayout(m, 0, 38, Gfx.Rgba(242, 242, 242, 0.6));
-        });
-    }
     /// <summary>连续曲率圆角（苹果那种）：四个角是超椭圆弧（n = 4.6），占的边长比同半径的圆角长一截，和直边之间没有突变。</summary>
     private static CanvasGeometry BtShape(ICanvasResourceCreator rc, float x, float y, float w, float h, float r)
     {

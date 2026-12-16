@@ -113,7 +113,7 @@ public sealed partial class WallStage
             var r = new FrameRecorder { Full = true };
             if (r.Start(HostWindow)) { await Task.Delay(250); await r.StopAndSaveAsync(Path.Combine(dir, name), System.Diagnostics.Stopwatch.GetTimestamp()); }
         }
-        _ccLight = true; CpReset(); OpenControlCenter(quiet: true); LtApplyBg(); _lsFrom = "sys";
+        CpReset(); OpenControlCenter(quiet: true); LtApplyBg(); _lsFrom = "sys";
         OpenSystem();
         await Task.Delay(1500);
         for (int i = 0; i < 60; i++)
@@ -149,7 +149,7 @@ public sealed partial class WallStage
             var r = new FrameRecorder { Full = true };
             if (r.Start(HostWindow)) { await Task.Delay(250); await r.StopAndSaveAsync(Path.Combine(dir, name), System.Diagnostics.Stopwatch.GetTimestamp()); }
         }
-        _ccLight = true; CpReset(); OpenControlCenter(quiet: true); LtApplyBg(); _lsFrom = "sys";
+        CpReset(); OpenControlCenter(quiet: true); LtApplyBg(); _lsFrom = "sys";
         OpenSystem();
         await Task.Delay(1500);
         for (int i = 0; i < 60; i++)
@@ -201,7 +201,7 @@ public sealed partial class WallStage
             var r = new FrameRecorder { Full = true };
             if (r.Start(HostWindow)) { await Task.Delay(250); await r.StopAndSaveAsync(Path.Combine(dir, name), System.Diagnostics.Stopwatch.GetTimestamp()); }
         }
-        _ccLight = true; CpReset(); OpenControlCenter(quiet: true); LtApplyBg(); _lsFrom = "sys";
+        CpReset(); OpenControlCenter(quiet: true); LtApplyBg(); _lsFrom = "sys";
         OpenSystem();
         await Task.Delay(1500);
         for (int i = 0; i < 60; i++)
@@ -259,7 +259,7 @@ public sealed partial class WallStage
             var r = new FrameRecorder { Full = true };
             if (r.Start(HostWindow)) { await Task.Delay(250); await r.StopAndSaveAsync(Path.Combine(dir, name), System.Diagnostics.Stopwatch.GetTimestamp()); }
         }
-        _ccLight = true; CpReset(); OpenControlCenter(quiet: true); LtApplyBg(); _lsFrom = "sys";
+        CpReset(); OpenControlCenter(quiet: true); LtApplyBg(); _lsFrom = "sys";
         OpenSystem();
         await Task.Delay(1500);
         for (int i = 0; i < 60; i++)

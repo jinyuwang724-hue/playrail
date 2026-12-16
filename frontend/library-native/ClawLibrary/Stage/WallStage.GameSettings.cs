@@ -10,7 +10,6 @@
 using System.Text.Json.Nodes;
 using ClawLibrary.Data;
 using ClawLibrary.Engine;
-using static ClawLibrary.Engine.Geometry;
 
 namespace ClawLibrary.Stage;
 
@@ -22,18 +21,6 @@ public sealed partial class WallStage
     private LibraryItem? _gsItem;
     private JsonObject? _gsState;
     private bool _gsLoading;
-
-    private void OpenGameSettings(LibraryItem item)
-    {
-        if (!item.Installed) return;
-        _gsItem = item;
-        _gsState = null;
-        _gsLosslessError = null;
-        _stCat = 0;
-        OpenSettingsFromLibrary();
-        _ = GsLoad();
-        Log.Info($"game settings open {item.Id} {item.Title}");
-    }
 
     private JsonObject GsRequest(bool withKeys = false)
     {

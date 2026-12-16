@@ -12,7 +12,6 @@ using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.Graphics.Canvas.Text;
 using Microsoft.UI.Composition;
 using Windows.UI;
-using static ClawLibrary.Engine.Geometry;
 
 namespace ClawLibrary.Stage;
 

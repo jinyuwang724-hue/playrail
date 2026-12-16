@@ -18,7 +18,7 @@ public sealed partial class WallStage
             var r = new FrameRecorder { Full = true };
             if (r.Start(HostWindow)) { await Task.Delay(250); await r.StopAndSaveAsync(Path.Combine(dir, name), System.Diagnostics.Stopwatch.GetTimestamp()); }
         }
-        _ccLight = true; CpReset(); OpenControlCenter(quiet: true); LtApplyBg(); _lsFrom = "set";
+        CpReset(); OpenControlCenter(quiet: true); LtApplyBg(); _lsFrom = "set";
         OpenSettingsPage();
         await Task.Delay(2500);
         await StRefresh();
@@ -64,7 +64,7 @@ public sealed partial class WallStage
     {
         await Task.Delay(3000);
         string dir = Path.Combine(App.CacheDir, "rec");
-        _ccLight = true; CpReset(); OpenControlCenter(quiet: true); LtApplyBg(); _lsFrom = "set";
+        CpReset(); OpenControlCenter(quiet: true); LtApplyBg(); _lsFrom = "set";
         OpenSettingsPage();
         await Task.Delay(2500);
         await StRefresh();

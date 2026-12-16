@@ -27,7 +27,7 @@ namespace ClawLibrary.Stage;
 public sealed partial class WallStage
 {
     // ---------------- 版式 ----------------
-    private const float HdEdge = 38, HdRight = 1882;
+    private const float HdEdge = 38;
     // 12-05 jinyu：只做一页，顶部正中那排页签（主页 / 相册 / 好友）删掉，控制中心往上挪 130 补上空出来的地方
     private const float HdCcY = 82, HdCcW = 450, HdCcH = 213, HdCcStep = 486, HdCcR = 36;
     private const float HdQvY = 407, HdQvW = 520, HdQvStep = 556, HdQvR = 36;
@@ -1071,7 +1071,6 @@ public sealed partial class WallStage
     private void HdGo(string id)
     {
         Log.Info($"home down → {id}");
-        _ccLight = true;
         CpReset();
         OpenControlCenter(quiet: true);
         LtApplyBg();
@@ -1095,8 +1094,6 @@ public sealed partial class WallStage
         {
             if (_hdFrom != id || !_ccOpen || LsAnyPageOpen) return;
             _hdFrom = null;
-            foreach (var vis in CcPageParts()) { vis.StopAnimation("Opacity"); vis.Opacity = 0; }
-            _ccFadeClose = true;
             CloseControlCenter();
             if (_hd is { } hd) { _ = HdLoadNotices(hd, ask: false); _ = HdLoadShots(hd); }
             Log.Info($"home down ← {id}");

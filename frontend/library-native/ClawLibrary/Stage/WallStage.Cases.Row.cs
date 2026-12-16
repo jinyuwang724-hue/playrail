@@ -36,7 +36,6 @@ public sealed partial class WallStage
     private static Color RwC1 => CocoonPalette.Current.Start;
     private static Color RwC2 => CocoonPalette.Current.End;
     private const double RwPeriodMs = 1800;
-    private const int RwSteps = 45;
     // 随包字体只在打包运行时能按 ms-appx 加载；不打包的录屏版退回系统字体（只影响自测录屏的字形）
     private static readonly bool RwPackaged = RwIsPackaged();
     private static bool RwIsPackaged() { try { return Windows.ApplicationModel.Package.Current != null; } catch { return false; } }
@@ -47,7 +46,6 @@ public sealed partial class WallStage
 
     // 面板（设计单位，按截图实测）：x, y, w, h, 圆角, 种类（0 = 灰色磨砂状态面板，1 = 淡灰圆按钮）
     private static readonly (float X, float Y, float W, float H, float R, int Kind) RwPanelL = (38, 23, 264, 112, 36, 0);   // 不放 LB 提示（11-20 jinyu）：截图里的面板去掉肩键那一格，头像往左挪 64
-    private static readonly (float X, float Y, float W, float H, float R, int Kind) RwMore = (1818, 187, 74, 74, 37, 1);
     private const float RwPanelRRight = 1882, RwClockW0 = 168;
     private const float RwPanelPad = 20;   // 面板贴图四周留给投影的边
 
@@ -627,24 +625,6 @@ public sealed partial class WallStage
     /// <summary>首页顶栏的字和图标墨色：浅色磨砂上深灰，暗色磨砂上近白。</summary>
     private static Color RwInk => LgInkOverride ?? (CocoonPalette.Dark ? Color.FromArgb(255, 0xEE, 0xEF, 0xF3) : Color.FromArgb(255, 0x21, 0x21, 0x21));
 
-    /// <summary>LB / RB：上圆下方的小墓碑（33×38，上圆角 16.5、下圆角 7），深灰半透明底 + 浅灰粗体字。</summary>
-    private static void RwShoulder(CanvasDrawingSession ds, float x, float y, float w, float h, string label)
-    {
-        float rt = w / 2, rb = 7;
-        using var pb = new CanvasPathBuilder(ds);
-        pb.BeginFigure(x, y + rt);
-        pb.AddArc(new Vector2(x + w, y + rt), rt, rt, 0, CanvasSweepDirection.Clockwise, CanvasArcSize.Small);
-        pb.AddLine(x + w, y + h - rb);
-        pb.AddArc(new Vector2(x + w - rb, y + h), rb, rb, 0, CanvasSweepDirection.Clockwise, CanvasArcSize.Small);
-        pb.AddLine(x + rb, y + h);
-        pb.AddArc(new Vector2(x, y + h - rb), rb, rb, 0, CanvasSweepDirection.Clockwise, CanvasArcSize.Small);
-        pb.EndFigure(CanvasFigureLoop.Closed);
-        using var geo = CanvasGeometry.CreatePath(pb);
-        ds.FillGeometry(geo, Color.FromArgb(133, 62, 64, 76));
-        using var f = new CanvasTextFormat { FontFamily = RwPoppinsB, FontSize = 19, FontWeight = new Windows.UI.Text.FontWeight(700), HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center };
-        ds.DrawText(label, new Windows.Foundation.Rect(x - 4, y + 2, w + 8, h), Color.FromArgb(255, 0xA9, 0xAD, 0xBA), f);
-    }
-
     /// <summary>贴纸：同一组图形先描 10 px 白边（圆角接头）带一点投影，再填色。</summary>
     private static void RwSticker(CanvasDrawingSession ds, CanvasGeometry outline, float strokeW)
     {
@@ -724,43 +704,6 @@ public sealed partial class WallStage
 
     private Microsoft.Graphics.Canvas.Svg.CanvasSvgDocument? _rwSteamSvg;
 
-    /// <summary>面板里的焦点：圆环（11-20 jinyu：图标是圆的，圆环更合适）。主题两色斜向渐变 + 第二色光晕，线宽同封面焦点框。</summary>
-    private static void RwFocusCircle(CanvasDrawingSession ds, float cx, float cy, float r)
-    {
-        var dev = ds.Device;
-        using var glow = new CanvasCommandList(dev);
-        using (var g = glow.CreateDrawingSession()) g.DrawCircle(cx, cy, r, RwC2, RwSw * 1.6f);
-        using (var blur = new GaussianBlurEffect { Source = glow, BlurAmount = 4 * ds.Transform.M11 }) ds.DrawImage(blur);
-        using var br = new CanvasLinearGradientBrush(dev, RwC1, RwC2) { StartPoint = new Vector2(cx - r, cy - r), EndPoint = new Vector2(cx + r, cy + r) };
-        ds.DrawCircle(cx, cy, r, br, RwSw * 0.85f);
-        ds.DrawCircle(cx, cy, r + RwSw * 0.425f, Color.FromArgb(70, 0xfa, 0xfa, 0xfa), 1.2f);
-    }
-
-    /// <summary>（旧）面板里的焦点：和封面焦点框同一种四角括号，缩小到图标大小（主题两色斜向渐变）。</summary>
-    private static void RwMiniBrackets(CanvasDrawingSession ds, float cx, float cy, float size)
-    {
-        var dev = ds.Device;
-        float h = size / 2, r = 18, leg = 7;
-        using var pb = new CanvasPathBuilder(dev);
-        void Corner(float sx, float sy)
-        {
-            // 从竖腿起，经圆弧到横腿
-            var a = new Vector2(cx + sx * h, cy + sy * (h - r - leg));
-            pb.BeginFigure(a);
-            pb.AddLine(cx + sx * h, cy + sy * (h - r));
-            pb.AddArc(new Vector2(cx + sx * (h - r), cy + sy * h), r, r, 0, sx * sy > 0 ? CanvasSweepDirection.Clockwise : CanvasSweepDirection.CounterClockwise, CanvasArcSize.Small);
-            pb.AddLine(cx + sx * (h - r - leg), cy + sy * h);
-            pb.EndFigure(CanvasFigureLoop.Open);
-        }
-        Corner(-1, -1); Corner(1, -1); Corner(1, 1); Corner(-1, 1);
-        using var geo = CanvasGeometry.CreatePath(pb);
-        using var glow = new CanvasCommandList(dev);
-        using (var g = glow.CreateDrawingSession()) g.DrawGeometry(geo, RwC2, 7, RwRoundStroke);
-        using (var blur = new GaussianBlurEffect { Source = glow, BlurAmount = 4 * ds.Transform.M11 }) ds.DrawImage(blur);
-        using var br = new CanvasLinearGradientBrush(dev, RwC1, RwC2) { StartPoint = new Vector2(cx - h, cy - h), EndPoint = new Vector2(cx + h, cy + h) };
-        ds.DrawGeometry(geo, br, 3.5f, RwRoundStroke);
-    }
-
     private void RwDrawRight(CanvasDrawingSession ds, RwChrome rw, float shift, string clock, string ampm, Color? ink = null)
     {
         var dev = ds.Device;
@@ -808,11 +751,6 @@ public sealed partial class WallStage
         ds.DrawTextLayout(l1, tx1, ty1, ink ?? RwInk);
         ds.DrawTextLayout(l2, tx2, ty2, ink ?? RwInk);
         ds.Transform = t0;
-    }
-
-    private static void RwDrawMore(CanvasDrawingSession ds)
-    {
-        for (int i = 0; i < 3; i++) ds.FillRoundedRectangle(1832 + i * 16.3f, 217, 14, 14, 4.5f, 4.5f, RwInk);
     }
 
     // ---------------- 焦点框：四角括号 ----------------
@@ -1303,7 +1241,7 @@ public sealed partial class WallStage
 
     // Cocoon 在圆按钮上的焦点：同一套四角括号变成圆，被上下左右四个缺口分成四段弧（jinyu 11-20 截图）。
     // 线宽、光晕、边光、流光都和封面焦点框一样；只是画在图标外面一圈，焦点左右移动时弹簧滑过去。
-    private const float RwRingR = 36, RwRingPad = 30, RwRingSpan = 52;   // 每段弧 52°，缺口 38°
+    private const float RwRingR = 36, RwRingPad = 30;   // 每段弧 52°，缺口 38°
     private static float RwRingSize => (RwRingR + RwRingPad) * 2;
     private Vector2? _rwRingFrom;
 

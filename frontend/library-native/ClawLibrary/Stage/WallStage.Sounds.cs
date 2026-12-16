@@ -63,14 +63,6 @@ public sealed partial class WallStage
         r.Press?.Invoke();
     }
 
-    /// <summary>Bench：把整套音效按顺序放一遍（不管设置开没开），结束时记下混音器写了多少块。</summary>
-    internal void SoundTestState()
-    {
-        SoundFx.SetActive(true);
-        PreviewSounds();
-        After(10000, () => Log.Info($"sfx test: {SoundFx.Plays_} plays, engine {AudioEngine.Info()}"));
-    }
-
     /// <summary>开机：墙第一次画出来时响一下（音效开着才响）。</summary>
     private void PlayStartupSound() => SoundFx.Play(Sfx.Startup);
 }

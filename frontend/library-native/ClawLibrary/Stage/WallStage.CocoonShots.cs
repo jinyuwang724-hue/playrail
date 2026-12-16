@@ -1,5 +1,5 @@
 // 从 Cocoon 左侧栏进的「相册」（11-27 jinyu 确认的设计稿：claude.ai/artifact/T7xW33fuZ8VcU1DhFpFCib）。
-// 只在 _ccLight（Cocoon 主题从侧栏进）时接管截图页；数据、收藏、复制、打开文件夹、删除都还是 WallStage.Shots.cs 那一套，
+// 接管截图页（相册）；数据、收藏、复制、打开文件夹、删除都还是 WallStage.Shots.cs 那一套，
 // 这里只管画和输入：
 //   主页（1920×1200）：左上「B ←」胶囊 +「相册」；左列 = 筛选（全部 / 收藏 / 有截图的游戏 / 其他，带张数），
 //     选中 = 白卡 + 紫字；右列按天分组，三列 16:9 圆角缩略图，收藏的右上角一颗白底星星；右列延伸到屏幕顶、顶部渐隐。
@@ -26,7 +26,7 @@ namespace ClawLibrary.Stage;
 
 public sealed partial class WallStage
 {
-    private bool CshActive => _ccLight && _ccOpen && _shOpen;
+    private bool CshActive => _ccOpen && _shOpen;
 
     // 几何（1920×1200 设计单位）
     private const float CshLeftX = 44, CshLeftW = 562, CshSlot = 124, CshCols = 3, CshGapX = 28, CshGapY = 28, CshDateH = 58, CshGroupGap = 30;

@@ -64,7 +64,7 @@ public sealed partial class WallStage
     private bool _agEmbed;
     private AgPage _agPage;
     private AgDraft? _agDraft;
-    private int _agZone, _agIndex, _agTab, _agKind, _agVersion;
+    private int _agZone, _agIndex, _agTab;
     private float _agScroll;
     private TextBox? _agBox;
     /// <summary>正在打字的东西：query（搜索词）/ name（名称）/ newcat（新分类）。</summary>
@@ -127,7 +127,6 @@ public sealed partial class WallStage
         }
         _agDraft = d;
         _agOpen = true;
-        _agVersion++;
         if (_st != null) _st.IsVisible = false;
         _ag.IsVisible = true;
         _ag.Opacity = 0;
@@ -820,17 +819,6 @@ public sealed partial class WallStage
         After(600, () => { if (_agBounce == b) b.IsVisible = false; });
     }
 
-    private void AgFlash(Rect r)
-    {
-        float k = _ccK;
-        _agFlash.Size = new Vector2((float)r.Width * k, (float)r.Height * k);
-        _agFlash.Offset = new Vector3((float)r.X * k, (float)r.Y * k, 0);
-        if (Reduced) return;
-        _agFlash.StopAnimation("Opacity");
-        _agFlash.Opacity = 0.55f;
-        _agFlash.StartAnimation("Opacity", ToScalar(0, 320, EaseOutCss));
-    }
-
     private void AgBack()
     {
         if (_agOffKind != null) { AgCloseOfficial(); return; }
@@ -1058,27 +1046,6 @@ public sealed partial class WallStage
         var bb = tl.LayoutBounds;
         ds.DrawTextLayout(tl, 40 - (float)bb.X, 32 - (float)bb.Y, CcText);
         return 40 + (float)bb.Width + 28;
-    }
-
-    /// <summary>标题右边的页签（截图页同款）：名字 17，后面小号数字；当前白字 + 2 px 下划线，其余 45 %。</summary>
-    private void AgTabs(CanvasDrawingSession ds, IReadOnlyList<(string Name, string? Count)> tabs, int current, float x0)
-    {
-        const float cy = 48, Pad = 12, Gap = 6;
-        var ui = TextKit.Ui(400);
-        float x = x0;
-        for (int i = 0; i < tabs.Count; i++)
-        {
-            bool cur = i == current;
-            float nw = PWidth(ds, tabs[i].Name, ui, 17);
-            float cw = tabs[i].Count is { } c ? PWidth(ds, c, AgMono, 13) : 0;
-            var col = cur ? CcText : Gfx.WithAlpha(CcText, 0.45);
-            PText(ds, tabs[i].Name, ui, 17, col, x + Pad, cy, nw + 4);
-            if (tabs[i].Count is { } count) PText(ds, count, AgMono, 13, Gfx.WithAlpha(CcText, cur ? 0.5 : 0.4), x + Pad + nw + Gap, cy + 1, cw + 4);
-            if (cur) ds.FillRectangle(x + Pad, cy + 13, nw, 2, CcText);
-            float w = Pad + nw + (cw > 0 ? Gap + cw : 0) + Pad;
-            _agTabHits.Add((new Rect(x, 26, w, 44), i));
-            x += w + 8;
-        }
     }
 
     /// <summary>一张图：有图就画（cover 铺满 / contain 放进去），没图是一块淡底 + 图片图标；焦点白框。</summary>
@@ -1495,20 +1462,6 @@ public sealed partial class WallStage
             });
         }
         catch (Exception ex) { Log.Warn($"preview {Path.GetFileName(path)}: {ex.Message}"); }
-    }
-
-    /// <summary>截图自测用（--state=add0..5 --exe=… --name=…，名字里的 _ 当空格）：打开设置页，直接进添加游戏。</summary>
-    internal void AddGameTestState(string exe)
-    {
-        if (!_ccOpen) return;
-        OpenSettingsPage();
-        _ = LgRefresh();
-        AgOpenNew(exe);
-        if (Program.Args.FirstOrDefault(a => a.StartsWith("--name=")) is { } n && _agDraft is { } d)
-        {
-            d.Query = n[7..].Replace('_', ' ');
-            _ = AgSearch(d);
-        }
     }
 
     private bool _agPaintQueued;

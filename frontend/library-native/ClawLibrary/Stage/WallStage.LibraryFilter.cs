@@ -28,7 +28,7 @@ public sealed partial class WallStage
         }
         if (preservePosition) _ccGameId = MatchId(_ccGameId);
         _lib = next;
-        if (_ccGameId != null && !_lib.Games.Any(g => g.Id == _ccGameId)) { _ccGameId = null; _ccGameArt = null; }
+        if (_ccGameId != null && !_lib.Games.Any(g => g.Id == _ccGameId)) _ccGameId = null;
         _allTabs = null;
         ApplyTabPrefs();
         _ = BuildMissingArtAsync();

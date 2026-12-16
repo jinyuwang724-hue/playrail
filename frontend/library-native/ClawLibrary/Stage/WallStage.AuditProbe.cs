@@ -81,7 +81,7 @@ public sealed partial class WallStage
             if (_syOpen) CloseSystem(instant: true);
             if (_stOpen) CloseSettingsPage(instant: true);
             await Task.Delay(400);
-            _ccLight = true; CpReset(); OpenControlCenter(quiet: true); LtApplyBg(); _lsFrom = id;
+            CpReset(); OpenControlCenter(quiet: true); LtApplyBg(); _lsFrom = id;
             switch (id)
             {
                 case "perf": OpenPerf(); break;
@@ -335,7 +335,7 @@ public sealed partial class WallStage
             if (_syOpen) CloseSystem(instant: true);
             if (_stOpen) CloseSettingsPage(instant: true);
             await Task.Delay(400);
-            _ccLight = true; CpReset(); OpenControlCenter(quiet: true); LtApplyBg(); _lsFrom = "pad";
+            CpReset(); OpenControlCenter(quiet: true); LtApplyBg(); _lsFrom = "pad";
             OpenGamepad();
             await Task.Delay(3000);
             await GpRefresh();
@@ -345,7 +345,7 @@ public sealed partial class WallStage
                 for (int i = 0; ; i++)
                 {
                     MarkInput();
-                    if (!_gpOpen) { _ccLight = true; CpReset(); OpenControlCenter(quiet: true); _lsFrom = "pad"; OpenGamepad(); await Task.Delay(2500); }
+                    if (!_gpOpen) { CpReset(); OpenControlCenter(quiet: true); _lsFrom = "pad"; OpenGamepad(); await Task.Delay(2500); }
                     _gpPicker = null; _cgpDrop = -1;
                     _cgpCat = cat; _cgpZone = 1; _cgpFocus = i; CgpPaint();
                     if (i >= _cgpRows.Count) break;

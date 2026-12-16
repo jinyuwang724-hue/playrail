@@ -43,7 +43,7 @@ public sealed partial class WallStage
     private bool _rqBypass;
 
     // 竖版封面 200×300（游戏库自己的封面，不裁成方形）；卡片宽 920，高按内容量
-    private const float RqW = 920, RqCoverW = 200, RqCoverH = 300, RqCoverY = 148, RqPad = 40, RqTextW = 800, RqBtnH = 112;
+    private const float RqW = 920, RqCoverW = 200, RqCoverH = 300, RqCoverY = 148, RqPad = 40, RqBtnH = 112;
 
     /// <summary>
     /// 排版：标题栏 37–111；封面 148–448；切换游戏时说明文字从 492 起（36 号，行距 1.3，最宽 800），

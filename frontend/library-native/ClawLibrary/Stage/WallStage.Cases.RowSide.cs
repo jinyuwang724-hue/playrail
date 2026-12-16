@@ -176,25 +176,6 @@ public sealed partial class WallStage
         catch (Exception ex) { Log.Warn($"side panel blur anim: {ex.Message}"); }
     }
 
-    /// <summary>12-11：右顶栏胶囊挪进面板（画成面板大小、取整页画面）/ 放回顶栏原处、原大小。</summary>
-    private void SpCapLift(SpState sp, bool up)
-    {
-        if (sp.Page.Rw is not { } rw || sp.CapLifted == up) return;
-        sp.CapLifted = up;
-        var v = rw.PanelR;
-        try
-        {
-            (v.Parent as ContainerVisual)?.Children.Remove(v);
-            if (up) sp.Panel.Children.InsertAtBottom(v);
-            else if (rw.PanelL.Parent == rw.Ui) rw.Ui.Children.InsertAbove(v, rw.PanelL);
-            else rw.Ui.Children.InsertAtTop(v);
-            // 12-11 jinyu「快捷面板上的 icon、容器，模糊在此基础上再加 2，增强可视度」：面板开着时这块玻璃比全局再多 SpBlurPlusDp
-            RwBigCap = up; RwBigCapBare = up; RwBigCapSrc = up ? sp.Page.Root : null; RwBigCapBlurDp = up ? SpBlurPlusDp : 0;
-            if (!rw.Disposed) RwPaintPanels(sp.Page);
-        }
-        catch (Exception ex) { Log.Warn($"side panel capsule lift: {ex.Message}"); RwBigCap = RwBigCapBare = false; RwBigCapSrc = null; }
-    }
-
     /// <summary>收好后藏起来：裁剪回到胶囊大小、子页 / 下拉还原，下次打开直接用。</summary>
     private static void SpCapRestore(SpState sp)
     {

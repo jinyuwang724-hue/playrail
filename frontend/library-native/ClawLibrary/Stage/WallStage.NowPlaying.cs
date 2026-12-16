@@ -4,7 +4,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using ClawLibrary.Data;
-using static ClawLibrary.Engine.Geometry;
 
 namespace ClawLibrary.Stage;
 
@@ -38,7 +37,6 @@ public sealed partial class WallStage
     private const string GamesKey = @"Software\ClawToolbox\Games";
 
     private GameSession? RunningGame(string? id) => _game is { Pending: false } g && g.Item.Id == id ? g : null;
-    internal bool IsRunningGame(string id) => RunningGame(id) != null;
 
     private void RefreshRunningGameActions(string id)
     {
@@ -335,31 +333,6 @@ public sealed partial class WallStage
         return folder == null ? 0 : OpenWindows.List().FirstOrDefault(w => InGameFolder(w.Pid, folder))?.Hwnd ?? 0;
     }
 
-    private bool IsGameWindow(GameSession g, nint window)
-    {
-        GetWindowThreadProcessId(window, out uint pid);
-        if (pid == 0) return false;
-        if (g.WindowStart != 0 && g.WindowPid == pid && ReadGameProcessStart(pid) == g.WindowStart) return true;
-        return g.Source == SessionSource.Wrapper ? WrapperRunning(g.Item.Id)?.Pid == pid :
-            InGameFolder(pid, SteamGameFolder(g));
-    }
-
-    private async Task EndForegroundGameAsync(nint window)
-    {
-        GetWindowThreadProcessId(window, out uint pid);
-        long start = ReadGameProcessStart(pid);
-        if (start == 0 || !LibraryWindow.OwnsForeground(window)) { Toast("没能确认要结束的游戏"); return; }
-        try
-        {
-            _agent ??= new AgentClient();
-            await _agent.Call("close_game", System.Text.Json.Nodes.JsonValue.Create((int)pid));
-            if (ReadGameProcessStart(pid) == start && Alive((int)pid, DateTime.FromFileTime(start)))
-                throw new InvalidOperationException("游戏进程没有退出");
-            Toast("已结束游戏");
-        }
-        catch (Exception ex) { Log.Warn($"end foreground game: {ex.Message}"); Toast("没能结束游戏"); }
-    }
-
     private static long ReadGameProcessStart(uint pid)
     {
         nint process = OpenProcessQs(0x1000, false, pid);
@@ -463,16 +436,6 @@ public sealed partial class WallStage
 
 public sealed partial class WallStage
 {
-    /// <summary>录屏用：游戏结束的那一段（不记时长、不改排序、不拉前台）。</summary>
-    internal void DemoGameEnded()
-    {
-        if (_game is not { } g) return;
-        _game = null;
-        string note = "已退出 · 本次玩了 23 分钟";
-        if (_lm is { } lm && !lm.Leaving) { lm.Mode = LmMode.Ended; lm.Note = note; PaintLaunchCopy(lm); }
-        var ended = _lm;
-        After(1800, () => { if (_lm == ended && ended != null) { ended.From = ended.From; EndLaunchMotion("back"); } });
-    }
 }
 
 public sealed partial class WallStage

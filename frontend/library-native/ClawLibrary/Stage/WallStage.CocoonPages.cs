@@ -83,7 +83,7 @@ public sealed partial class WallStage
     private int _cpDrop = -1, _cpDropSel;
 
     // 添加 / 编辑本地游戏页（_agOpen）是盖在设置页上的独立页面，输入归它自己
-    private bool CpActive => _ccLight && _ccOpen && (_perfOpen || _dsOpen || _syOpen || _stOpen) && !GsOverlay && !_agOpen;
+    private bool CpActive => _ccOpen && (_perfOpen || _dsOpen || _syOpen || _stOpen) && !GsOverlay && !_agOpen;
     private bool CpSectioned => _perfOpen || _dsOpen || _syOpen || _cpComp == "disp";   // 组合页两边用同一个行高，跨过去时左列不跳
     private int CpZone => _stOpen ? _stZone : _cpZone;
 
@@ -266,7 +266,7 @@ public sealed partial class WallStage
     private bool CpPaint()
     {
         foreach (var cv in _cpViews.Values) cv.Root.IsVisible = false;
-        if (_ccLight && CpHost is { } ch && _cpViews.TryGetValue(ch, out var shown)) shown.Root.IsVisible = true;
+        if (CpHost is { } ch && _cpViews.TryGetValue(ch, out var shown)) shown.Root.IsVisible = true;
         if (!CpActive || CpHost is not { } host) return false;
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         try { return CpPaintCore(host); }
@@ -910,16 +910,6 @@ public sealed partial class WallStage
         return (float)l.LayoutBounds.Width;
     }
 
-    private static void CpChev(CanvasDrawingSession ds, float x, float cy, bool left)
-    {
-        using var pb = new CanvasPathBuilder(ds.Device);
-        float d = left ? 1 : -1;
-        pb.BeginFigure(x + 8 * d, cy - 12); pb.AddLine(x, cy); pb.AddLine(x + 8 * d, cy + 12);
-        pb.EndFigure(CanvasFigureLoop.Open);
-        using var g = CanvasGeometry.CreatePath(pb);
-        ds.DrawGeometry(g, RsSub, 4, RwRoundStroke);
-    }
-
     /// <summary>
     /// 滚到焦点行露出来（上下各留 60；展开的下拉整行露出来），焦点框到焦点行 / 展开的选项 / 焦点分类。
     /// 手指拖过列表后（Manual）不再自动滚，直到下一次用手柄走焦点。
@@ -1155,16 +1145,6 @@ public sealed partial class WallStage
         if (CpOpts(r) == null || i == r.Choice) return;
         if (r.Select != null) r.Select(i);
         else if (r.Step != null) r.Step(i - r.Choice);
-    }
-
-    /// <summary>下拉行的 ←→：直接换到上一个 / 下一个选项（不循环）。</summary>
-    private void CpPickStep(PerfRow r, int d)
-    {
-        var opts = CpOpts(r)!;
-        int to = Math.Clamp(r.Choice + d, 0, opts.Length - 1);
-        if (to == r.Choice) { Cue(Sfx.Bump); return; }
-        Cue(Sfx.Nav, pan: d < 0 ? 0.2f : 0.8f);
-        CpChoose(r, to);
     }
 
     /// <summary>性能类页面：分类里的第一行 / 下一行（不跨分类）。</summary>

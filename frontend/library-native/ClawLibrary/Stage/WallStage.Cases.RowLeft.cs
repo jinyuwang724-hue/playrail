@@ -25,7 +25,6 @@ public sealed partial class WallStage
     private const float LsW = 672, LsRad = 30;
     private static readonly Color LsScrim = Color.FromArgb(140, 24, 24, 28);
     private static Color LsSep => Ck(Color.FromArgb(255, 0xE6, 0xE7, 0xEA));
-    private static Color LsGrey => Ck(Color.FromArgb(255, 0x8E, 0x90, 0x98));
 
     private static readonly (string Id, string Label)[] LsMain =
     {
@@ -316,27 +315,9 @@ public sealed partial class WallStage
 
     // 选中卡：行内左右各让 18、上下各让 22，圆角和面板一样 30（11-26 jinyu：侧栏焦点框形状别扭——
     // 原来括号套的是一个看不见的、两头半圆的大胶囊，半径 78，和行、面板都对不上）
-    private const float LsCardX = 18, LsCardInY = 22, LsCardR = LsRad, LsCardPad = 28;
+    private const float LsCardX = 18, LsCardInY = 22, LsCardR = LsRad;
     private static float LsCardW => LsW - 2 * LsCardX;
     private static float LsCardH => LsRowH - 2 * LsCardInY;
-
-    private void LsEnsureCard(LsState ls)
-    {
-        if (ls.Card != null) return;
-        float w = LsCardW + LsCardPad * 2, h = LsCardH + LsCardPad * 2, R = CsRaster;
-        ls.CardSurf = G.Surface((int)Math.Ceiling(w * R), (int)Math.Ceiling(h * R));
-        using (var ds = CanvasComposition.CreateDrawingSession(ls.CardSurf))
-        {
-            ds.Clear(Colors.Transparent);
-            ds.Transform = Matrix3x2.CreateTranslation(LsCardPad, LsCardPad) * Matrix3x2.CreateScale(R);
-            RsSoftShadow(ds, 0, 6, LsCardW, LsCardH, LsCardR, 12, 0.12f);
-            ds.FillRoundedRectangle(0, 0, LsCardW, LsCardH, LsCardR, LsCardR, Ck(Color.FromArgb(255, 0xFF, 0xFF, 0xFF)));
-            ds.DrawRoundedRectangle(0.5f, 0.5f, LsCardW - 1, LsCardH - 1, LsCardR, LsCardR, Ck(Color.FromArgb(255, 0xE8, 0xE9, 0xEC)), 1);
-        }
-        ls.Card = G.Sprite(G.C.CreateSurfaceBrush(ls.CardSurf), relative: false);
-        ls.Card.Size = new Vector2(w, h);
-        ls.List.Children.InsertAtBottom(ls.Card);   // 在行的文字和图标下面
-    }
 
     private void LsFocus(LsState ls, bool move)
     {
@@ -378,7 +359,7 @@ public sealed partial class WallStage
     {
         Log.Info($"left panel → {id}");
         LsCloseUnder(ls);
-        _ccLight = true;   // Cocoon 样式页面（WallStage.CocoonPages.cs）
+          // Cocoon 样式页面（WallStage.CocoonPages.cs）
         CpReset();
         OpenControlCenter(quiet: true);
         LtApplyBg();
@@ -398,7 +379,6 @@ public sealed partial class WallStage
     private void LsReopenPage(string id, int focus)
     {
         Log.Info($"reopen page {id} after resize");
-        _ccLight = true;
         CpReset();
         OpenControlCenter(quiet: true);
         LtApplyBg();
@@ -429,8 +409,6 @@ public sealed partial class WallStage
             if (_lsFrom != id || !_ccOpen || LsAnyPageOpen) return;
             _lsFrom = null;
             // 页面退场时控制中心首页会淡回来：这里不要它
-            foreach (var vis in CcPageParts()) { vis.StopAnimation("Opacity"); vis.Opacity = 0; }
-            _ccFadeClose = true;
             CloseControlCenter();
             if (_cs?.Page is { } p && p.Rw is { Disposed: false })
                 LsOpen(p, Math.Max(0, Array.FindIndex(LsMain, e => e.Id == id)));

@@ -126,7 +126,6 @@ public sealed partial class MainWindow : Window
     private string _pendingRoute;
     private LibraryTray? _tray;
     private bool _exiting;
-    private int _routeRevision;
 
     public MainWindow(string route = "activate", nint returnWindow = 0)
     {
@@ -203,7 +202,6 @@ public sealed partial class MainWindow : Window
 
     private void ActivateRouteCore(string route, nint returnWindow = 0)
     {
-        ++_routeRevision;
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         bool viaShell = route.EndsWith(App.ViaShell, StringComparison.Ordinal);
         if (viaShell) route = route[..^App.ViaShell.Length];

@@ -133,7 +133,7 @@ public sealed partial class WallStage : IDisposable
     {
         var xr = _rootEl.XamlRoot;
         double w = Math.Max(1, xr.Size.Width), h = Math.Max(1, xr.Size.Height);
-        View = new View(w, h, Engine.Geometry.ScaleFor(w), w / 2);
+        View = new View(w, h, View.ScaleFor(w), w / 2);
         Chrome.Dpi = (float)xr.RasterizationScale;
         G.RasterScale = (float)(View.Scale * xr.RasterizationScale);
     }
@@ -397,7 +397,6 @@ public sealed partial class WallStage : IDisposable
     {
         if (ConsumeScreensaverWake()) return;
         MarkInput();
-        if (TouchNavigationClick(sx, sy)) return;
         if (_ob != null) { ObClick(sx, sy); return; }
         // 启动 / 正在游戏画面开着：点它自己的按钮，别的地方吞掉
         if (_lm is { Leaving: false }) { LaunchMotionClick(sx, sy); return; }
@@ -482,7 +481,6 @@ public sealed partial class WallStage : IDisposable
         _rootEl.PointerReleased += OnPointerReleased;
         _rootEl.PointerCanceled += OnPointerCanceled;
         _rootEl.PointerCaptureLost += OnPointerCanceled;
-        CompositionTarget.Rendering += TouchNavigationFrame;
         _rootEl.PointerWheelChanged += (_, e) =>
         {
             if (ConsumeScreensaverWake()) { e.Handled = true; return; }
@@ -573,7 +571,7 @@ public sealed partial class WallStage : IDisposable
         if (_ob == null && !_ccOpen && HdPointerDown(e, pt)) return;   // 单行首页负一屏
         if (_ob == null && !_ccOpen && LsPointerDown(e, pt)) return;   // 单行首页左侧栏
         if (_ob == null && !_ccOpen && SpPointerDown(e, pt)) return;   // 单行首页右侧栏
-        if (_ob == null && _ccOpen && e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch && pt.Position.X <= EdgeBackPx && !TouchNavigationHit(pt.Position.X, pt.Position.Y))
+        if (_ob == null && _ccOpen && e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch && pt.Position.X <= EdgeBackPx)
         {
             MarkInput();
             _edge = (pt.Position.X, pt.Position.Y, pt.PointerId);
@@ -646,7 +644,7 @@ public sealed partial class WallStage : IDisposable
         _drag = (pt.Position.X, pt.Position.Y, pt.Timestamp, dx / dt * 1000, dy / dt * 1000, moved, d.id);
         if (intent != TouchResult.Tap)
         {
-            if (_ob != null || _lm is { Leaving: false } || TouchNavigationHit(_dragFrom.x, _dragFrom.y)) { }
+            if (_ob != null || _lm is { Leaving: false }) { }
             else if (_ccOpen) { if (intent == TouchResult.Vertical) CcDrag(dx, dy); }
             else PanBy(dx, dy);
         }
@@ -694,7 +692,7 @@ public sealed partial class WallStage : IDisposable
         e.Handled = true;
         if (result is TouchResult.None or TouchResult.Canceled) return;
         if (result == TouchResult.Tap) { ClickAt(pt.Position.X, pt.Position.Y); return; }
-        if (_ob != null || _lm is { Leaving: false } || TouchNavigationHit(_dragFrom.x, _dragFrom.y)) return;
+        if (_ob != null || _lm is { Leaving: false }) return;
         if (_ccOpen) { if (result == TouchResult.Horizontal) CcSwipe(pt.Position.X - _dragFrom.x, pt.Position.Y - _dragFrom.y); return; }
         CsDragEnd();
     }
@@ -738,7 +736,6 @@ public sealed partial class WallStage : IDisposable
 
     public void Dispose()
     {
-        CompositionTarget.Rendering -= TouchNavigationFrame;
         _pagePointer.Reset();
         DisposeStartupReadiness();
         DisposeShortcutMotion();
@@ -759,5 +756,4 @@ public sealed partial class WallStage : IDisposable
     }
 
     internal Window HostWindow => _window;
-    internal Input.GamepadPoller? Pad => _pad;
 }

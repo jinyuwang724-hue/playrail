@@ -26,7 +26,7 @@ public sealed partial class WallStage
     private bool _syOpen, _syBusy, _syAgentDown, _syOldAgent;
     private string? _syError;
     private long _syReadAt;
-    private int _syFocus, _syVersion, _syBackupPick;
+    private int _syFocus, _syVersion;
     private SettingsWriteQueue? _syWrites;
     private float _syScroll, _syScrollY = float.NaN;
     /// <summary>后台的系统状态（get_system_state 的结果）。本地改动直接写在这里。</summary>
@@ -45,7 +45,6 @@ public sealed partial class WallStage
     private static readonly string[] SyHibernateNames = { "不休眠", "30 分钟", "1 小时", "3 小时" };
     private static readonly int[] SyDisplay = { 180, 300, 600, 1800 };
     private static readonly string[] SyDisplayNames = { "3 分钟", "5 分钟", "10 分钟", "30 分钟" };
-    private const string SyOwnHome = "ClawToolbox.Library_";
 
     // ---------------- 开 / 关 ----------------
 
@@ -62,7 +61,6 @@ public sealed partial class WallStage
         _syScroll = 0;
         _syScrollY = float.NaN;
         PaintSy();
-        foreach (var vis in CcPageParts()) vis.StartAnimation("Opacity", ToScalar(0, 160, EaseOutCss));
         _sy!.IsVisible = true;
         _sy.Opacity = 0;
         _sy.StartAnimation("Opacity", ToScalar(1, 240, EaseOutCss, 80));
@@ -86,11 +84,9 @@ public sealed partial class WallStage
         if (instant || Reduced)
         {
             _sy.StopAnimation("Opacity"); _sy.IsVisible = false; _sy.Opacity = 1;
-            foreach (var vis in CcPageParts()) { vis.StopAnimation("Opacity"); vis.Opacity = 1; }
             return;
         }
         _sy.StartAnimation("Opacity", ToScalar(0, 140, EaseOutCss));
-        foreach (var vis in CcPageParts()) vis.StartAnimation("Opacity", ToScalar(1, 220, EaseOutCss, 60));
         After(160, () => { if (v == _syVersion && !_syOpen && _sy != null) { _sy.IsVisible = false; _sy.StopAnimation("Opacity"); _sy.Opacity = 1; } });
         Log.Info("system page close");
     }
@@ -374,14 +370,6 @@ public sealed partial class WallStage
         }
     }
 
-    /// <summary>
-    /// 驱动、BIOS、手柄固件更新：后台直接从微星和 Intel 官网找（第一次打开系统页时自动查一次）。
-    /// 「检查驱动和固件更新」重新查；每个更新一行，A 下载并静默安装；两个以上时有「全部更新」
-    /// （BIOS、手柄固件不在里面，要单独按两下确认）。
-    /// </summary>
-    private PerfRow SyAct(string title, string key, string idle, Action run) =>
-        new() { Title = title, Value = _syArmed == key ? "再按一次确认" : idle, Press = run };
-
     /// <summary>三级页面「全部更新」是否开着（系统页里「查看全部更新」进来，B 回系统页）。</summary>
     private bool _syUpdatesOpen;
 
@@ -396,20 +384,6 @@ public sealed partial class WallStage
         PaintSy();
     }
 
-    /// <summary>系统页那一行的摘要：一共几个可更新（Windows + 微星 + Intel），或正在检查、已是最新。</summary>
-    private static string SyUpdateSummary(JsonObject? v)
-    {
-        if (v == null) return "—";
-        var u = v["vendorUpdates"] as JsonObject;
-        var w = v["updates"] as JsonObject;
-        bool checking = Str(u?["state"]) == "checking" || Str(w?["state"]) == "checking";
-        int vendor = (u?["items"] as JsonArray)?.OfType<JsonObject>().Count(i => Str(i["result"]) is not ("done" or "restart")) ?? 0;
-        int windows = Str(w?["state"]) == "done" ? Int(w!["count"]) : 0;
-        if (Str(u?["active"]) != null) return "正在更新…";
-        if (checking) return "正在检查…";
-        return vendor + windows > 0 ? $"{vendor + windows} 个可更新" : "已是最新";
-    }
-
     /// <summary>更新状态卡上选中的按钮：-1 = 默认（有「全部更新」时选它）。</summary>
     private int _syHeadSel = -1;
 
@@ -421,7 +395,7 @@ public sealed partial class WallStage
     {
         await Task.Delay(1500);
         Log.Info("resume to system › updates after GPU loss");
-        _ccLight = true; CpReset(); OpenControlCenter(quiet: true); LtApplyBg(); _lsFrom = "sys";
+        CpReset(); OpenControlCenter(quiet: true); LtApplyBg(); _lsFrom = "sys";
         OpenSystem();
         // 等第一次读到系统状态再定焦点：读到之前「电池」那几行还没有，行号会错位
         for (int i = 0; i < 20 && _syView == null; i++) { await SyRefresh(); if (_syView == null) await Task.Delay(500); }
@@ -659,16 +633,6 @@ public sealed partial class WallStage
                 Press = () => { },
             });
         }
-    }
-
-    private static string SyHomeName(string? aumid)
-    {
-        if (string.IsNullOrEmpty(aumid)) return "—";
-        if (aumid.StartsWith(SyOwnHome, StringComparison.OrdinalIgnoreCase)) return "本前端";
-        if (aumid.StartsWith("Microsoft.GamingApp", StringComparison.OrdinalIgnoreCase)) return "Xbox";
-        string family = aumid.Split('!')[0].Split('_')[0];
-        int dot = family.LastIndexOf('.');
-        return dot >= 0 ? family[(dot + 1)..] : family;
     }
 
     // ---------------- 输入 ----------------
