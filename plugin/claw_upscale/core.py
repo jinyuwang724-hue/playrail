@@ -72,7 +72,7 @@ def set_verdict(key, **values):
 
 
 def settings():
-    return {"channel": "stable", "profile": "xess", "fg": "auto", **_read("settings.json", {})}
+    return {"channel": "stable", "profile": "auto", "fg": "auto", **_read("settings.json", {})}
 
 
 def make_plan(key, channel=None, profile=None, fg=None, force=False, scan_entry=None):

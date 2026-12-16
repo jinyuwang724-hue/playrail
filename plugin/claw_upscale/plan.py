@@ -61,7 +61,7 @@ def risk_of(scan, entry):
     return risks, offline
 
 
-def make_plan(scan, channel="stable", profile="xess", fg="auto", compat_entries=None, runtime=None,
+def make_plan(scan, channel="stable", profile="auto", fg="auto", compat_entries=None, runtime=None,
               existing=None, force=False):
     plan = {"key": scan["key"], "name": scan["name"], "channel": channel, "profile": profile,
             "exe": scan.get("exe"), "exe_dir": scan.get("exe_dir"), "status": "ready", "reasons": [],
@@ -111,18 +111,25 @@ def make_plan(scan, channel="stable", profile="xess", fg="auto", compat_entries=
         api = set(loaded)  # what the game really loaded beats the import table
         plan["notes"].append("API 按实际运行记录: " + "/".join(sorted(api)))
     plan["api"] = sorted(api)
-    main = inputs[0]
-    plan["input"] = main
+    # Owner's policy (2026-12-16):
+    #  1. native XeSS in the game -> use it, don't patch (fastest on the B390, measured)
+    #  2. DLSS (and maybe FSR) but no XeSS -> OptiScaler, DLSS input, XeSS output
+    #  3. only FSR2/FSR3/FSR3.1 (no DLSS, no XeSS) -> OptiScaler upgrades FSR to FSR4 (INT8 Lite)
     xess_ver = (scan.get("versions") or {}).get("XeSS", "")
-    native_xess = "XeSS" in inputs and xess_ver[:1].isdigit() and int(xess_ver.split(".")[0]) >= 2
-    if native_xess and profile == "xess" and not force:
-        # Measured on the B390 (Cyberpunk 2077, 2026-12-16): the game's own XeSS 2
-        # (+ its own XeFG) beat OptiScaler's DLSS->XeSS path. Nothing to install.
+    if "XeSS" in inputs and not force and profile in ("auto", "xess"):
         plan.update(status="native", reasons=[f"游戏原生 XeSS {xess_ver}" +
                     (" + XeFG" if "XeFG" in (scan.get("features") or []) else "") +
-                    ", 在 B390 上直接用游戏自带的更快; 想用 FSR4 再装"])
+                    ", 直接用游戏自带的; 不装 OptiScaler"])
         return plan
-
+    non_xess = [i for i in inputs if i != "XeSS"] or inputs
+    main = non_xess[0]
+    if profile == "auto":
+        profile = "xess" if main == "DLSS" else "fsr4"
+    plan["profile"] = profile
+    plan["input"] = main
+    plan["mode"] = {"xess": f"{main} 输入 → XeSS", "fsr4": f"{main} 输入 → FSR4 INT8 Lite"}[profile]
+    if main == "DLSS" and any(i.startswith("FSR") for i in inputs):
+        plan["alternatives"] = ["fsr4"]  # also offer FSR input -> FSR4
     existing = set(existing or ())
     proxy, from_compat = choose_proxy(scan, (entry or {}).get("dlls", []) if entry else [], existing)
     if not proxy:
