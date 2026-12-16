@@ -72,7 +72,7 @@ public sealed partial class WallStage
     private static readonly string[] PowerModes = { "autotdp", "auto", "manual" };
     private static readonly string[] PowerModeNames = { "Auto", "按电源", "手动" };
     /// <summary>强调色跟着背景的主题色走（当前游戏封面的代表色），背景还没取到色时用 folia 的橙。</summary>
-    private Color PerfAccent => _ccLight ? LtAccent : FixedAccent ?? _ccBack?.Accent ?? Gfx.Rgba(0xfd, 0x8a, 0x5a);
+    private Color PerfAccent => LtAccent;
 
     private AgentClient? _agentClient;
     private AgentClient? _agent
@@ -136,7 +136,7 @@ public sealed partial class WallStage
         _perfTimer ??= MakePerfTimer();
         _perfTimer.Start();
         _ = PerfRefresh(true);
-        Log.Info($"perf page open (cover {_ccBack?.CoverColorsText()} → accent #{PerfAccent.R:x2}{PerfAccent.G:x2}{PerfAccent.B:x2})");
+        Log.Info($"perf page open (accent #{PerfAccent.R:x2}{PerfAccent.G:x2}{PerfAccent.B:x2})");
     }
 
     private void ClosePerf(bool instant = false)
@@ -159,17 +159,6 @@ public sealed partial class WallStage
         foreach (var vis in CcPageParts()) vis.StartAnimation("Opacity", ToScalar(1, 220, EaseOutCss, 60));
         After(160, () => { if (v == _perfVersion && !_perfOpen && _perf != null) { _perf.IsVisible = false; _perf.StopAnimation("Opacity"); _perf.Opacity = 1; } });
         Log.Info("perf page close");
-    }
-
-    /// <summary>进性能页时让位的控制中心部件（右上状态不在里面）。</summary>
-    private IEnumerable<Visual> CcPageParts()
-    {
-        if (_ccRow != null) yield return _ccRow;
-        if (_ccTitle != null) yield return _ccTitle;
-        if (_ccLabel != null) yield return _ccLabel;
-        if (_ccBentoRoot != null) yield return _ccBentoRoot;
-        foreach (var b in _ccDock) yield return b.El;
-        if (_ccChrome != null) yield return _ccPowerLayer;
     }
 
     private void EnsurePerfVisuals()

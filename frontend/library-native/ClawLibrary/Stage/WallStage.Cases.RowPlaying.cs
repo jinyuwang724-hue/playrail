@@ -73,7 +73,6 @@ public sealed partial class WallStage
     /// </summary>
     private void RwMarkRunning(CsPage p)
     {
-        if (p.Style != HomeStyle.Row) return;
         foreach (var c in p.Cases.Values)
         {
             bool run = c.Item != null && RunningGame(c.Item.Id) != null;
@@ -225,7 +224,7 @@ public sealed partial class WallStage
     /// <summary>游戏库回到前台、有游戏在跑（单行样式）：不弹整屏面板，焦点落到正在跑的那张卡上。</summary>
     private bool RwFocusRunning(GameSession g)
     {
-        if (_cs?.Page is not { Style: HomeStyle.Row } p) return false;
+        if (_cs?.Page is not { } p) return false;
         RwMarkRunning(p);
         if (_rm != null || _rs != null || _rq != null) return true;
         int k = p.Items.FindIndex(x => x.Id == g.Item.Id);
@@ -240,7 +239,7 @@ public sealed partial class WallStage
     /// <summary>X：焦点卡正在跑就弹「退出游戏」。</summary>
     private bool RwQuitFocused()
     {
-        if (_cs?.Page is not { Style: HomeStyle.Row } p || _rm != null || _rs != null || _rq != null) return false;
+        if (_cs?.Page is not { } p || _rm != null || _rs != null || _rq != null) return false;
         if (p.Rw is { PanelFocus: >= 0 } || p.Sel >= p.Items.Count || RunningGame(p.Items[p.Sel].Id) is not { } g) return false;
         RqShow(p, g, null);
         return true;

@@ -21,7 +21,7 @@ public sealed partial class WallStage
         }
         try
         {
-            if (_cs?.Page is not { Style: HomeStyle.Row } p) throw new InvalidOperationException("not row home");
+            if (_cs?.Page is not { } p) throw new InvalidOperationException("not row home");
             _recBg0 = _prefs.CocoonBg; int bg0 = _recBg0;
             if (bg0 != 0) { SaveUi(_prefs with { CocoonBg = 0 }); RwBgChanged(); }
             var t0 = System.Diagnostics.Stopwatch.StartNew();

@@ -330,7 +330,6 @@ public sealed partial class WallStage
     private async Task AddGameFromLibrary()
     {
         _ = LgRefresh();
-        _backgroundSettingsOpen = false;
         if (!_ccOpen) OpenSettingsFromLibrary();
         else if (!_stOpen) OpenSettingsPage();
         _stCat = 1;

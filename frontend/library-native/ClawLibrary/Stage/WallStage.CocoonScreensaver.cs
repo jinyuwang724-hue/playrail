@@ -53,6 +53,13 @@ public sealed partial class WallStage
         public bool Disposed;
     }
 
+    /// <summary>这款游戏的横幅图路径（优先 'g' 大背景）。</summary>
+    private static string? BnPath(LibraryItem g, bool cat)
+    {
+        var k = g.Art;
+        return k == null ? null : !cat && k.Has('g') ? k.File('g') : k.Has('h') ? k.File('h') : k.Has('q') ? k.File('q') : k.Has('p') ? k.File('p') : null;
+    }
+
     private CcSaverState? _ccSs;
     private readonly Dictionary<string, CcSlideAnalysis> _ccSsCache = new(StringComparer.OrdinalIgnoreCase);
 
@@ -63,7 +70,7 @@ public sealed partial class WallStage
 
     private bool CcSaverEnter()
     {
-        if (_cs == null || _ccSs != null || CurrentTheme != UiTheme.Cocoon) return false;
+        if (_cs == null || _ccSs != null) return false;
         var games = CsList(1);
         var fallbackQueue = new List<CcSaverSlide>();
         foreach (var g in games)
@@ -189,8 +196,8 @@ public sealed partial class WallStage
         ss.Disposed = true;
         if (_cs?.Page?.Rw is { Disposed: false } rw)
             rw.Ui.StartAnimation("Opacity", CsS(1, CsMs(400), CsQuart));
-        if (_cs != null && _csInsert == null)
-            _cs.Header.StartAnimation("Opacity", CsS(CsNoHeader ? 0 : 1, CsMs(400), CsQuart));
+        if (_cs != null)
+            _cs.Header.StartAnimation("Opacity", CsS(0, CsMs(400), CsQuart));
         _cs?.Pages.StartAnimation("Opacity", CsS(1, CsMs(400), CsQuart));
         ss.Root.StartAnimation("Opacity", CsS(0, CsMs(480), Bezier.EaseOut));
         After(CsMs(510), () =>
@@ -210,7 +217,7 @@ public sealed partial class WallStage
         if (ss == null) return false;
         var g = ss.Game;
         ConsumeScreensaverWake();
-        if (g != null && _cs != null && _prefs.Home != HomeStyle.Wall)
+        if (g != null && _cs != null)
         {
             _csSpot = g.Id;
             _csSpotForce = g.Id;
@@ -223,7 +230,7 @@ public sealed partial class WallStage
     private void CcSaverPowerChanged()
     {
         if (_ccSs is not { Disposed: false } ss) return;
-        _screensaverNextSwitch = NowMs + CsSaverHoldMs;
+        _screensaverNextSwitch = NowMs + CcSaverHoldMs;
         if (_screensaverPowerWanted)
         {
             foreach (var sp in ss.Img)
@@ -253,7 +260,7 @@ public sealed partial class WallStage
 
         var slide = ss.Queue[ss.Round % ss.Queue.Count];
         ss.Game = slide.Game;
-        _screensaverNextSwitch = NowMs + CsSaverHoldMs;
+        _screensaverNextSwitch = NowMs + CcSaverHoldMs;
         int round = ss.Round;
 
         _ = Task.Run(() => CcAnalyzeSlideAsync(slide.Path)).ContinueWith(t =>

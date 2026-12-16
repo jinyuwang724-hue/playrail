@@ -9,7 +9,6 @@ public sealed partial class WallStage
     internal async Task RecLeftAsync()
     {
         await Task.Delay(2500);
-        var style = _prefs.Home;
         string dir = Path.Combine(App.CacheDir, "rec");
         async Task Still(string name)
         {
@@ -32,7 +31,6 @@ public sealed partial class WallStage
         async Task Keys(params (Direction D, int Ms)[] steps) { foreach (var (d, ms) in steps) { Move(d); await Task.Delay(ms); } }
         try
         {
-            if (_cs != null && _prefs.Home != HomeStyle.Row) { SaveUi(_prefs with { Home = HomeStyle.Row }); CsMorphStyle(); await Task.Delay(1500); }
             await Still("home");
             await Rec("open", () => { PadView(); return Task.CompletedTask; }, 900);
             await Still("panel");
@@ -78,7 +76,6 @@ public sealed partial class WallStage
             await Still("closed");
         }
         catch (Exception ex) { Log.Error("recleft", ex); }
-        if (_cs != null && style != HomeStyle.Row) { SaveUi(_prefs with { Home = style }); CsMorphStyle(); }
         Log.Info("recleft done");
     }
 }

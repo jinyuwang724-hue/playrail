@@ -102,7 +102,7 @@ public sealed partial class WallStage
         _ = ObConnectAgentAsync();
         _top.Children.InsertAtTop(_ob);
         _obBack = new Backdrop(G) { Dpi = Chrome.Dpi };
-        _obBack.Configure(_backgroundSettings with { Kind = BackgroundKind.Filmstrip });
+        _obBack.Configure(new BackgroundSettings { Kind = BackgroundKind.Filmstrip });
         _obBack.SetFilmCovers(ObGenericCovers(), a => _dq.TryEnqueue(() => { a(); ObBackLoop(); }));
         _obShade = G.Sprite(G.LinearGradient(90, View.Width, View.Height,
             (0, Gfx.Rgba(0, 0, 0, 0.88)), (0.55, Gfx.Rgba(0, 0, 0, 0.55)), (1, Gfx.Rgba(0, 0, 0, 0.2))));
@@ -178,11 +178,6 @@ public sealed partial class WallStage
         _obClosing = true;
         Log.Info($"oobe: done (home {_obHome}, lang {ObLangs[_obLang].Code})");
         SaveUi(_prefs with { Oobe = OobeVersion, Lang = ObLangs[_obLang].Code });
-        if (UiPrefs.FreshInstall && _backgroundSettings.Kind != BackgroundKind.Filmstrip && !File.Exists(Path.Combine(App.CacheDir, "background.ini")))
-        {
-            _backgroundSettings = _backgroundSettings with { Kind = BackgroundKind.Filmstrip };
-            ApplyBackgroundSettings();
-        }
         Cue(Sfx.Launch);
         // 引导里换了语言：游戏库已按启动时的语言画好，重启一次换成新语言
         if ((ObLangs[_obLang].Code == "en-US") != I18n.BootEn)
@@ -211,7 +206,6 @@ public sealed partial class WallStage
             _ob = null; _obPage = null; _obShade = null;
             _obLive.Clear(); _obCards.Clear(); _obHits.Clear(); _obHovers.Clear(); _obSpinners.Clear();
             _obAvatar?.Dispose(); _obAvatar = null;
-            UpdateBackdropRunning();
         });
     }
 
@@ -220,7 +214,7 @@ public sealed partial class WallStage
     private void ObBackRun()
     {
         if (_obBack == null) return;
-        _obBack.Run(_backdropOn && !Reduced && _windowActive);
+        _obBack.Run(!Reduced && _windowActive);
         ObBackLoop();
     }
 

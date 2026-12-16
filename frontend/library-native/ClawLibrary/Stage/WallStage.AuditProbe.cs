@@ -1,5 +1,5 @@
 // --state=recaudit / recauditlist（12-14 jinyu「按钮按了不生效、失败也没提示」）：全按钮巡检。
-// 依次打开 性能 / 显示与声音 / 系统 / 设置，每个分类每一行像手柄那样操作一遍（走 CcActivate / CcMove / CcChromeBack，和真按键同一条路）：
+// 依次打开 性能 / 显示与声音 / 系统 / 设置，每个分类每一行像手柄那样操作一遍（走 CcActivate / CcMove / CcBack，和真按键同一条路）：
 //   开关：按两次（改了再改回）；下拉：选旁边一项再选回来；滑块 / 步进：挪一格再挪回；
 //   动作按钮：危险的（重启、安装、恢复默认…）只记下不按，其余按一次，开了子页 / 下拉 / 确认就退回来。
 // 每次操作后记：这段时间的后台调用（成功 / 失败 / 毫秒）、弹出的提示、警告日志、行的值；再从后台重新读一次，
@@ -17,14 +17,14 @@ public sealed partial class WallStage
     /// <summary>动作按钮：标题 / 值 / 胶囊里带这些字的不按（会改系统、删东西、装东西、要选文件）。</summary>
     private static readonly Regex AuditRiskyAction = new("重启|关机|睡眠|休眠|恢复|重置|安装|卸载|更新|下载|删除|清除|清空|结束|退出|禁用|注销|固件|BIOS|确认|还原|备份|导入|导出|校准|移除|断开|测试|立即|全部|重试|格式化|登录|登出|账号|密钥|浏览|选择|文件夹|添加|扫描|关闭|停止|打开|新建|复制|预设|Steam|账户|首次设置|快捷键|原版|重新载入|重启软件");
     /// <summary>开关 / 下拉：改一下就会打断巡检本身或者动到别的软件的，不碰。</summary>
-    private static readonly Regex AuditRiskyChange = new("分辨率|缩放|输出设备|输入设备|手柄模式|厂商|MSI Center|Winhanced|开机|自启|启动项|首页|主页|休眠|睡眠|HDR|全屏体验|语言|^主题$|管理员");
+    private static readonly Regex AuditRiskyChange = new("分辨率|缩放|输出设备|输入设备|手柄模式|厂商|MSI Center|Winhanced|开机|自启|启动项|首页|主页|休眠|睡眠|HDR|全屏体验|语言|管理员");
     private static readonly HashSet<string> AuditSkipCats = new() { "开机自启", "禁用第三方软件", "更新", "更新记录" };
     private static readonly Regex AuditBadToast = new("失败|错误|没能|没有|连不上|无法|不支持|未连接|太旧|读不到|超时");
 
     /// <summary>12-15 全测（recauditfull）：危险的开关 / 下拉也改了再改回，安全的动作真按（要确认的按到底）；只有 AuditNever 里的不按。</summary>
     private static readonly Regex AuditNever = new("^(重启软件|退出软件|恢复默认|还原所选备份|解除 Steam 账号绑定|更换 Steam 账户|删除这个预设|重新运行首次设置|安装或更新后台|恢复原厂自动控制|恢复当前默认曲线|恢复原始核心设置|重新载入游戏库|SteamGridDB 密钥|IGDB 刮削密钥|新建预设|复制预设|添加游戏配置…|停止小黄鸭后台|打开小黄鸭原版|缩放快捷键|保存为预设)$");
     /// <summary>全测里单独测的（改了以后界面整个换掉，通用流程找不回这一行）。</summary>
-    private static readonly HashSet<string> AuditSpecial = new() { "界面语言", "主题", "预览屏保" };
+    private static readonly HashSet<string> AuditSpecial = new() { "界面语言", "预览屏保" };
 
     /// <summary>12-16 --state=recpress：只按这些标题（rec\press.txt 第一行页面，后面每行一个标题），连 AuditNever 里的也按。</summary>
     internal static HashSet<string>? AuditPressOnly;
@@ -109,7 +109,7 @@ public sealed partial class WallStage
         async Task<bool> EnterCat(string id, string cat)
         {
             if (!PageIs(id)) await Open(id);
-            for (int k = 0; k < 4 && CpZone == 1; k++) { CcChromeBack(); await Task.Delay(300); }
+            for (int k = 0; k < 4 && CpZone == 1; k++) { CcBack(); await Task.Delay(300); }
             var rows = SettingsRows;
             var cs = CpCats(rows);
             int at = cs.FindIndex(c => c.Name == cat);
@@ -275,7 +275,7 @@ public sealed partial class WallStage
                 int i1 = FindRow(title, near);
                 string after = i1 >= 0 ? Desc(SettingsRows[i1], kind) : "(没了)";
                 // 退回来
-                for (int k = 0; k < 5 && Modal() != modal0; k++) { CcChromeBack(); await Task.Delay(600); }
+                for (int k = 0; k < 5 && Modal() != modal0; k++) { CcBack(); await Task.Delay(600); }
                 var (c, w, t) = Since(m);
                 rec["after"] = after; rec["opened"] = modal1 != modal0 ? modal1 : null;
                 rec["calls"] = Arr(c); rec["warns"] = Arr(w); rec["toasts"] = Arr(t);
@@ -305,7 +305,7 @@ public sealed partial class WallStage
             // 改回去
             var m2 = Mark();
             if (after1 != before) { await Change(kind, title, near, -dir); await Task.Delay(1800); await Reload(); }
-            for (int k = 0; k < 5 && Modal() != modal0; k++) { CcChromeBack(); await Task.Delay(500); }
+            for (int k = 0; k < 5 && Modal() != modal0; k++) { CcBack(); await Task.Delay(500); }
             j = FindRow(title, near);
             string after3 = j >= 0 ? Desc(SettingsRows[j], kind) : "(没了)";
             var second = Since(m2);
@@ -615,13 +615,13 @@ public sealed partial class WallStage
         }
 
 
-        // ---------------- 全测：单独测的三项（语言、主题、预览屏保） ----------------
+        // ---------------- 全测：单独测的两项（语言、预览屏保） ----------------
 
         async Task AuditSpecials()
         {
             async Task<(int i, PerfRow? r)> At(string title)
             {
-                if (!await EnterCat("set", title == "主题" ? "外观与主题" : "通用")) return (-1, null);
+                if (!await EnterCat("set", "通用")) return (-1, null);
                 int i = FindRow(title, 0);
                 return (i, i >= 0 ? SettingsRows[i] : null);
             }
@@ -645,24 +645,6 @@ public sealed partial class WallStage
                     rec["before"] = was ? "English" : "简体中文"; rec["after"] = sample; rec["restored"] = I18n.En == was ? "yes" : "no";
                     rec["calls"] = Arr(c); rec["warns"] = Arr(w); rec["toasts"] = Arr(t);
                     rec["verdict"] = !changed ? "no-reaction" : I18n.En != was ? "not-restored" : "ok";
-                    Write(rec);
-                }
-            }
-            // 主题：换到另一套，看当前主题真的变了，再换回来
-            {
-                var (i, r) = await At("主题");
-                var rec = new JsonObject { ["page"] = "set", ["cat"] = "外观与主题", ["title"] = "主题", ["kind"] = "pick" };
-                if (r == null) { rec["verdict"] = "missing"; Write(rec); }
-                else
-                {
-                    var was = CurrentTheme; var m = Mark();
-                    Pick(r, (int)was == 0 ? 1 : 0); await Task.Delay(3500);
-                    var now = CurrentTheme;
-                    ApplyTheme(was); await Task.Delay(3500);
-                    var (c, w, t) = Since(m);
-                    rec["before"] = was.ToString(); rec["after"] = now.ToString(); rec["restored"] = CurrentTheme.ToString();
-                    rec["calls"] = Arr(c); rec["warns"] = Arr(w); rec["toasts"] = Arr(t);
-                    rec["verdict"] = w.Count > 0 && t.Count == 0 ? "silent-fail" : now == was ? "no-reaction" : CurrentTheme != was ? "not-restored" : "ok";
                     Write(rec);
                 }
             }

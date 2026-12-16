@@ -133,8 +133,7 @@ public sealed partial class WallStage
         if (ConsumeScreensaverWake()) return;
         if (LsOpenNow) { Cue(Sfx.Bump); return; }
         MarkInput();
-        if (MorphIntercept()) return;
-        if (!CsActive || _cs?.Page is not { Style: HomeStyle.Row } p || _csInsert != null || _csSearchOpen || _cgSearchOpen || _rm != null || _rs != null || _rq != null) return;
+        if (!CsActive || _cs?.Page is not { } p || _cgSearchOpen || _rm != null || _rs != null || _rq != null) return;
         if (_spEdit != null) return;
         CgDismissOverlays();
         if (SpOpenNow) SpClose(); else SpOpen(p);
@@ -1830,7 +1829,7 @@ public sealed partial class WallStage
     /// <summary>按下：面板关着时点右上胶囊 = 开；开着时点面板外 / 状态行 = 关，滑块和刻度条按住拖，其他按下去松手时算点。</summary>
     private bool SpPointerDown(PointerRoutedEventArgs e, Microsoft.UI.Input.PointerPoint pt)
     {
-        if (!CsActive || _cs?.Page is not { Style: HomeStyle.Row } page || _csInsert != null || _rm != null || _rs != null || _rq != null) return false;
+        if (!CsActive || _cs?.Page is not { } page || _rm != null || _rs != null || _rq != null) return false;
         var (x, y) = CsLocal(pt.Position.X, pt.Position.Y);
         if (_spEdit != null)
         {
@@ -1908,7 +1907,7 @@ public sealed partial class WallStage
         var (x, y) = CsLocal(pt.X, pt.Y);
         bool tap = Math.Abs(x - t.X0) + Math.Abs(y - t.Y0) < 24;
         if (!tap) return true;
-        if (t.What == "open") { if (_cs?.Page is { Style: HomeStyle.Row } p) WithCue(Sfx.MenuIn, () => SpOpen(p)); return true; }
+        if (t.What == "open") { if (_cs?.Page is { } p) WithCue(Sfx.MenuIn, () => SpOpen(p)); return true; }
         if (_sp is not { Open: true } sp) return true;
         if (t.What == "drop")
         {

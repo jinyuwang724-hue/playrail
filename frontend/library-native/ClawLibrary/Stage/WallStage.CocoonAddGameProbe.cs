@@ -10,7 +10,6 @@ public sealed partial class WallStage
     internal async Task RecAddAsync()
     {
         await Task.Delay(2500);
-        var style = _prefs.Home;
         string dir = Path.Combine(App.CacheDir, "rec");
         string gal = Program.Args.FirstOrDefault(a => a.StartsWith("--galdir="))?[9..] ?? @"D:\gal";
         async Task Still(string name)
@@ -29,7 +28,6 @@ public sealed partial class WallStage
         string? FirstExe(string sub) => Directory.Exists(Path.Combine(gal, sub)) ? Directory.EnumerateFiles(Path.Combine(gal, sub), "*.exe", SearchOption.AllDirectories).OrderByDescending(f => new FileInfo(f).Length).FirstOrDefault() : null;
         try
         {
-            if (_cs != null && _prefs.Home != HomeStyle.Row) { SaveUi(_prefs with { Home = HomeStyle.Row }); CsMorphStyle(); await Task.Delay(1500); }
             await LgRefresh();
             if (!CaOpenSheet(CaBrowsePage(null))) throw new InvalidOperationException("no row page");
             await Task.Delay(1200);
@@ -87,7 +85,6 @@ public sealed partial class WallStage
         }
         catch (Exception ex) { Log.Error("recadd", ex); }
         RsCloseAll(instant: true);
-        if (_cs != null && style != HomeStyle.Row) { SaveUi(_prefs with { Home = style }); CsMorphStyle(); }
         Log.Info("recadd done");
     }
 }

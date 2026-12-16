@@ -89,7 +89,6 @@ public sealed partial class WallStage
         _shOpen = true;
         _shViewer = false;
         _shArmed = null;
-        _shStyle = (ShStyle)Math.Clamp(_prefs.ShotsStyle, 0, 2);
         if (_ccLight) CshOnOpen();   // Cocoon 相册（WallStage.CocoonShots.cs）
         int v = ++_shVersion;
         _shFavs = Captures.LoadFavorites();
@@ -287,23 +286,6 @@ public sealed partial class WallStage
         catch (Exception ex) { Log.Warn($"shot counts: {ex.Message}"); }
     }
 
-    /// <summary>墙上展开卡按 X：这款有截图就开控制中心、等出场形变走完，进截图页并筛好它。</summary>
-    private bool TryOpenShotsForExpanded()
-    {
-        if (_ccOpen || _expandedKey is not { } key || Engine.Geometry.SlotByKey(key) is not { } slot) return false;
-        if (ItemFor(slot) is not { } id || Lookup(id) is not { Kind: ItemKind.Game } item || ShotCount(item.Id) == 0) return false;
-        OpenControlCenter();
-        void Enter(int tries)
-        {
-            if (!_ccOpen) return;
-            if (MorphBusy && tries > 0) { After(50, () => Enter(tries - 1)); return; }
-            OpenShots(item.Id);
-        }
-        Enter(60);
-        Log.Info($"shots for game {item.Id}");
-        return true;
-    }
-
     // ---------------- 筛选面板 ----------------
 
     /// <summary>View：打开 / 关上筛选。大图里不开。</summary>
@@ -417,7 +399,6 @@ public sealed partial class WallStage
         if (CshActive && CshBack()) return;
         if (_shFilterOpen) { ShCloseFilter(); return; }
         if (_shViewer) { ShCloseViewer(); return; }
-        if (_shFromLibrary) { _shFromLibrary = false; CloseShots(instant: true); CloseControlCenter(); return; }   // 从游戏库按钮进来的：直接回游戏库
         CloseShots();
     }
 
@@ -435,18 +416,7 @@ public sealed partial class WallStage
     {
         if (CshActive) { CshX(); return; }
         if (_shFilterOpen) return;
-        if (_shViewer) { _shViewerChrome = !_shViewerChrome; ShPaintViewer(); return; }
-        ShSetStyle((ShStyle)(((int)_shStyle + 1) % 3));
-        Toast($"截图排版：{ShStyleNames[(int)_shStyle]}");
-    }
-
-    private void ShSetStyle(ShStyle style)
-    {
-        if (_prefs.ShotsStyle != (int)style) SaveUi(_prefs with { ShotsStyle = (int)style });
-        if (!_shOpen) return;
-        string? keep = ShFocusedPath();
-        _shStyle = style;
-        ShRebuild(keep);
+        if (_shViewer) { _shViewerChrome = !_shViewerChrome; ShPaintViewer(); }
     }
 
     /// <summary>LB / RB：换页签（全部 / Steam / 本地），筛选跟着走。大图里不换。</summary>

@@ -82,7 +82,7 @@ public sealed partial class WallStage
     /// <summary>外观与主题里换了背景：当前首页马上重新取。</summary>
     private void RwBgChanged()
     {
-        if (_cs?.Page is { Style: HomeStyle.Row } p && p.Rw is { Disposed: false }) RwLoadWallpaper(p, entry: false);
+        if (_cs?.Page is { } p && p.Rw is { Disposed: false }) RwLoadWallpaper(p, entry: false);
     }
 
     /// <summary>

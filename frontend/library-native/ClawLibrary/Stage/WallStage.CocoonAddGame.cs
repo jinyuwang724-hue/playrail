@@ -59,7 +59,7 @@ public sealed partial class WallStage
     /// <summary>设置 › 游戏库 › 添加游戏（Cocoon 主题）：关掉控制中心，在首页上开添加面板。</summary>
     private bool CaOpenAdd()
     {
-        if (CurrentTheme != UiTheme.Cocoon || _cs?.Page == null) return false;
+        if (_cs?.Page == null) return false;
         CaOpenSheet(CaBrowsePage(null));   // 在设置上面压一层（11-29 jinyu：不要先跳回游戏库）
         return true;
     }
@@ -67,7 +67,7 @@ public sealed partial class WallStage
     /// <summary>设置 › 收进文件夹里的游戏（Cocoon 主题）：直接进整个文件夹的结果页。</summary>
     private bool CaOpenFolders()
     {
-        if (CurrentTheme != UiTheme.Cocoon || _cs?.Page == null || _prefs.Folders.Length == 0) return false;
+        if (_cs?.Page == null || _prefs.Folders.Length == 0) return false;
         if (CaOpenSheet(CaBrowsePage(null))) CaStartBatch(_prefs.Folders.Length == 1 ? _prefs.Folders[0] : null);
         return true;
     }

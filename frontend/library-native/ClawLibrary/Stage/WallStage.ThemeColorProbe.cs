@@ -9,7 +9,6 @@ public sealed partial class WallStage
     internal async Task RecAccentAsync()
     {
         await Task.Delay(2500);
-        var style = _prefs.Home;
         string dir = Path.Combine(App.CacheDir, "rec");
         async Task Still(string name)
         {
@@ -22,7 +21,6 @@ public sealed partial class WallStage
         try
         {
             VerifyCocoonColorScience();
-            if (_cs != null && _prefs.Home != HomeStyle.Row) { SaveUi(_prefs with { Home = HomeStyle.Row }); CsMorphStyle(); await Task.Delay(1500); }
             PadView(); await Task.Delay(900);
             if (!LsOpenNow) throw new InvalidOperationException("panel not open");
             for (int i = 0; i < 7; i++) { Move(Direction.Up); await Task.Delay(110); }
@@ -58,7 +56,6 @@ public sealed partial class WallStage
             if (LsOpenNow) { PadView(); await Task.Delay(500); }
         }
         catch (Exception ex) { Log.Error("recaccent", ex); }
-        if (_cs != null && style != HomeStyle.Row) { SaveUi(_prefs with { Home = style }); CsMorphStyle(); }
         Log.Info("recaccent done");
     }
 
@@ -123,7 +120,7 @@ public sealed partial class WallStage
         }
         try
         {
-            if (_cs?.Page is not { Style: HomeStyle.Row } p) throw new InvalidOperationException("not row home");
+            if (_cs?.Page is not { } p) throw new InvalidOperationException("not row home");
             SaveUi(_prefs with { CocoonBg = 0 }); RwBgChanged(); await Task.Delay(1800);
             await Still("cover");
             await Rec("follow", () => { Move(Direction.Right); }, 1400);
@@ -163,7 +160,7 @@ public sealed partial class WallStage
         }
         try
         {
-            if (_cs?.Page is not { Style: HomeStyle.Row } p) throw new InvalidOperationException("not row home");
+            if (_cs?.Page is not { } p) throw new InvalidOperationException("not row home");
             RmShow(p); await Task.Delay(900);
             if (_rm == null) throw new InvalidOperationException("menu not open");
             await Still("menu");

@@ -21,7 +21,7 @@ public sealed partial class WallStage
         }
         try
         {
-            if (_cs?.Page is not { Style: HomeStyle.Row } p) throw new InvalidOperationException("not row home");
+            if (_cs?.Page is not { } p) throw new InvalidOperationException("not row home");
             for (int guard = 0; guard < 30 && p.Sel < p.Items.Count && !Achievements.Available(p.Items[p.Sel].Platform, p.Items[p.Sel].Id); guard++)
             {
                 Move(Direction.Right); await Task.Delay(350);

@@ -20,7 +20,6 @@ public sealed partial class WallStage
         }
         try
         {
-            if (_cs != null && _prefs.Home != HomeStyle.Row) { Log.Info("reccur: home is not Row, skipped"); return; }
             await Still("home");
             PadRT(); await Task.Delay(800); await Still("side");
             Move(Direction.Down); await Task.Delay(400); Move(Direction.Down); await Task.Delay(400); await Still("side-rows");

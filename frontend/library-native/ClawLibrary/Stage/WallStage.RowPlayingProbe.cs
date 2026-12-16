@@ -9,7 +9,6 @@ public sealed partial class WallStage
     internal async Task RecPlayAsync()
     {
         await Task.Delay(2500);
-        var style = _prefs.Home;
         string dir = Path.Combine(App.CacheDir, "rec");
         async Task Rec(string name, int ms)
         {
@@ -20,9 +19,8 @@ public sealed partial class WallStage
         }
         try
         {
-            if (_cs != null && _prefs.Home != HomeStyle.Row) { SaveUi(_prefs with { Home = HomeStyle.Row }); CsMorphStyle(); await Task.Delay(1500); }
             await Task.Delay(800);
-            if (_cs?.Page is not { Style: HomeStyle.Row, Tab: 0 } rp || rp.Sel >= rp.Items.Count) throw new InvalidOperationException("no row page");
+            if (_cs?.Page is not { Tab: 0 } rp || rp.Sel >= rp.Items.Count) throw new InvalidOperationException("no row page");
             var shell = System.Diagnostics.Process.GetProcessesByName("explorer").FirstOrDefault() ?? throw new InvalidOperationException("no explorer");
             var item = rp.Items[rp.Sel];
             _game = new GameSession { Item = item, Source = SessionSource.Window, Pending = false, Pid = shell.Id, ProcessStart = shell.StartTime, Started = DateTime.Now.AddMinutes(-12) };
@@ -40,7 +38,6 @@ public sealed partial class WallStage
             RwMarkRunning(rp);
         }
         catch (Exception ex) { Log.Error("recplay", ex); _game = null; }
-        if (_cs != null && style != HomeStyle.Row) { SaveUi(_prefs with { Home = style }); CsMorphStyle(); }
         Log.Info("recplay done");
     }
 }

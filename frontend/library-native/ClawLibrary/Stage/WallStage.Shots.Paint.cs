@@ -167,8 +167,9 @@ public sealed partial class WallStage
 
     // ---------------- 筛选面板 ----------------
 
+    private static readonly Color ShPaperColor = Gfx.Rgba(0xec, 0xe8, 0xe1), ShInkColor = Gfx.Rgba(0x2a, 0x27, 0x24);
     private const float ShFltW = 400, ShFltTop = 96, ShFltRow = 48, ShFltHead = 52, ShFltRows = 11;
-    private float ShFltX => 1280 - CcEdgeX - ShFltW;
+    private float ShFltX => 1280 - 40 - ShFltW;
     /// <summary>筛选面板露出来的第一行（焦点超出时整窗挪）；点击命中用。</summary>
     private int _shFltFirst;
 
@@ -641,13 +642,13 @@ public sealed partial class WallStage
         card.PaperDrawn = key;
         CcSet(card.Paper, CcDraw(p.CardW, p.CardH, ShRaster, ds =>
         {
-            ds.FillRoundedRectangle(0, 0, p.CardW, p.CardH, 4, 4, PaperColor);
+            ds.FillRoundedRectangle(0, 0, p.CardW, p.CardH, 4, 4, ShPaperColor);
             var rnd = new Random(c.Path.GetHashCode());
             for (int i = 0; i < 2600; i++)
                 ds.FillRectangle((float)rnd.NextDouble() * p.CardW, (float)rnd.NextDouble() * p.CardH, 1, 1, Gfx.WithAlpha(Colors.Black, 0.035f));
             ds.DrawRectangle(p.PhotoX - 0.5f, p.PhotoY - 0.5f, p.PhotoW + 1, p.PhotoH + 1, Gfx.WithAlpha(Colors.Black, 0.08f), 1);
             float cy = p.PhotoY + p.PhotoH + (p.CardH - p.PhotoY - p.PhotoH) / 2;
-            PText(ds, c.Time.ToString("HH:mm"), TextKit.TitleCjk, 26, InkColor, 24, cy, 200);
+            PText(ds, c.Time.ToString("HH:mm"), TextKit.TitleCjk, 26, ShInkColor, 24, cy, 200);
             string md = c.Time.ToString("MM.dd");
             var dateFont = new FontSpec(TextKit.Cormorant, 500, true);
             float dw = PWidth(ds, md, dateFont, 15);

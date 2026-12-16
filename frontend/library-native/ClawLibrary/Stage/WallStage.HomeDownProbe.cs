@@ -58,7 +58,7 @@ public sealed partial class WallStage
         {
             Log.Info($"reclgd glass={RwGlass} rgb={LgRgbOn} panels={_glass.Count} live={_glass.Values.Count(g => g.Live != null)}");
             for (int k = 0; k < 4 && _cs?.Page is { Tab: not 0 }; k++) { CsSwitchTab(-1); await Task.Delay(1500); }
-            if (_cs?.Page is not { Style: HomeStyle.Row, Tab: 0 }) { Log.Info("reclgd: not row home"); return; }
+            if (_cs?.Page is not { Tab: 0 }) { Log.Info("reclgd: not row home"); return; }
             await Task.Delay(1500);   // 12-04：停在首页当前那张卡上（不再挪到赛博朋克，jinyu 以为背景变红了）
             await Still("home");
             var rec = new FrameRecorder { Full = true };
@@ -101,7 +101,7 @@ public sealed partial class WallStage
         try
         {
             for (int k = 0; k < 4 && _cs?.Page is { Tab: not 0 }; k++) { CsSwitchTab(-1); await Task.Delay(1500); }
-            if (_cs?.Page is not { Style: HomeStyle.Row, Tab: 0 }) return;
+            if (_cs?.Page is not { Tab: 0 }) return;
             await Task.Delay(3000);
             // 滑动时的 GPU 占用：新画法 / 旧画法各连续上下滚 10 s（外面按时间对性能计数器）
             async Task Churn(string name)
@@ -138,7 +138,7 @@ public sealed partial class WallStage
         try
         {
             for (int k = 0; k < 4 && _cs?.Page is { Tab: not 0 }; k++) { CsSwitchTab(-1); await Task.Delay(1500); }
-            if (_cs?.Page is not { Style: HomeStyle.Row, Tab: 0 }) return;
+            if (_cs?.Page is not { Tab: 0 }) return;
             await Task.Delay(2500);
             foreach (int gap in new[] { 20, 0, 60 })
             {
@@ -166,7 +166,7 @@ public sealed partial class WallStage
         try
         {
             for (int k = 0; k < 4 && _cs?.Page is { Tab: not 0 }; k++) { CsSwitchTab(-1); await Task.Delay(1500); }
-            if (_cs?.Page is not { Style: HomeStyle.Row, Tab: 0 }) return;
+            if (_cs?.Page is not { Tab: 0 }) return;
             await Task.Delay(3000);
             var c = new FrameRecorder { CountOnly = true }; c.Start(HostWindow);
             async Task Phase(string name) { long q0 = System.Diagnostics.Stopwatch.GetTimestamp(); Log.Info("lgidle " + name); await Task.Delay(8000); var sl = c.Slice(q0, System.Diagnostics.Stopwatch.GetTimestamp()); Log.Info($"lgidle {name} fps {sl.Fps:0} gaps {sl.Long}"); }
@@ -178,7 +178,6 @@ public sealed partial class WallStage
             await Phase("noglass-noflow");
             foreach (var g in _glass.Values) if (g.Live != null) g.Live.Root.IsVisible = true;
             await Phase("noflow");
-            _bnClock?.StopAnimation("t");
             await Phase("noflow-nodrift");
             c.StopCount();
         }
@@ -196,7 +195,7 @@ public sealed partial class WallStage
         try
         {
             for (int k = 0; k < 4 && _cs?.Page is { Tab: not 0 }; k++) { CsSwitchTab(-1); await Task.Delay(1500); }
-            if (_cs?.Page is not { Style: HomeStyle.Row, Tab: 0 } p) return;
+            if (_cs?.Page is not { Tab: 0 } p) return;
             await Task.Delay(2500);
             await Still("home");
             RmShow(p); await Task.Delay(900); await Still("menu");
@@ -217,7 +216,7 @@ public sealed partial class WallStage
         try
         {
             for (int k = 0; k < 4 && _cs?.Page is { Tab: not 0 }; k++) { CsSwitchTab(-1); await Task.Delay(1500); }
-            if (_cs?.Page is not { Style: HomeStyle.Row, Tab: 0 }) return;
+            if (_cs?.Page is not { Tab: 0 }) return;
             await Task.Delay(2500);
             Log.Info($"lgprof video={_ah != null} glass={RwGlass} rgb={LgRgbOn}");
             FrameRecorder? one = null;
@@ -288,7 +287,7 @@ public sealed partial class WallStage
         try
         {
             for (int k = 0; k < 4 && _cs?.Page is { Tab: not 0 }; k++) { CsSwitchTab(-1); await Task.Delay(1500); }
-            if (_cs?.Page is not { Style: HomeStyle.Row, Tab: 0 }) return;
+            if (_cs?.Page is not { Tab: 0 }) return;
             await Task.Delay(1500);
             async Task Run(string name)
             {
@@ -342,7 +341,7 @@ public sealed partial class WallStage
         try
         {
             for (int k = 0; k < 4 && _cs?.Page is { Tab: not 0 }; k++) { CsSwitchTab(-1); await Task.Delay(1500); }
-            if (_cs?.Page is not { Style: HomeStyle.Row, Tab: 0 } p) { Log.Info("reclgab: not home"); return; }
+            if (_cs?.Page is not { Tab: 0 } p) { Log.Info("reclgab: not home"); return; }
             int steps = int.TryParse(Environment.GetEnvironmentVariable("LGAB_STEPS"), out var s) ? s : 4;
             for (int i = 0; i < steps; i++) { Move(Direction.Right); await Task.Delay(350); }
             await Task.Delay(3500);
@@ -414,7 +413,7 @@ public sealed partial class WallStage
         try
         {
             for (int k = 0; k < 4 && _cs?.Page is { Tab: not 0 }; k++) { CsSwitchTab(-1); await Task.Delay(1500); }
-            if (_cs?.Page is not { Style: HomeStyle.Row, Tab: 0 }) { Log.Info("rec1p: not row home"); return; }
+            if (_cs?.Page is not { Tab: 0 }) { Log.Info("rec1p: not row home"); return; }
             await Keys((Direction.Right, 400));
             await Still("home");
             await Rec("open", () => Keys((Direction.Down, 50)), 800);
@@ -471,7 +470,7 @@ public sealed partial class WallStage
         try
         {
             for (int k = 0; k < 4 && _cs?.Page is { Tab: not 0 }; k++) { CsSwitchTab(-1); await Task.Delay(1500); }
-            if (_cs?.Page is not { Style: HomeStyle.Row, Tab: 0 }) { Log.Info("recstore: not row home"); return; }
+            if (_cs?.Page is not { Tab: 0 }) { Log.Info("recstore: not row home"); return; }
             Move(Direction.Down); await Task.Delay(8000);   // 商店数据第一次读
             if (_hd is { } hd0) Log.Info($"recstore rows: {string.Join(", ", hd0.Rows.Select(r => $"{r.Kind}={(r.Shown ? r.Cards.Count : 0)}@{r.Y:0}"))} end {hd0.End:0}");
             Move(Direction.Down); await Task.Delay(400); Move(Direction.Down); await Task.Delay(400);
@@ -524,7 +523,7 @@ public sealed partial class WallStage
         async Task Keys(params (Direction D, int Ms)[] steps) { foreach (var (d, ms) in steps) { Move(d); await Task.Delay(ms); } }
         try
         {
-            if (_cs?.Page is not { Style: HomeStyle.Row }) { Log.Info("rechd: not row home"); return; }
+            if (_cs?.Page is not { }) { Log.Info("rechd: not row home"); return; }
             await Rec("open", () => Keys((Direction.Down, 50)), 900);
             await Task.Delay(4000);   // 新闻 / 好友 / 截图读完
             await Still("cc");

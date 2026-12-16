@@ -1114,7 +1114,7 @@ public sealed partial class WallStage
     /// <summary>负一屏开着：接管点按和拖动；首页卡片排上往上划 = 打开负一屏。</summary>
     private bool HdPointerDown(PointerRoutedEventArgs e, Microsoft.UI.Input.PointerPoint pt)
     {
-        if (!CsActive || _cs?.Page is not { Style: HomeStyle.Row, Tab: 0 } page || _csInsert != null || _rm != null || _rs != null || _rq != null || SpOpenNow || LsOpenNow) return false;
+        if (!CsActive || _cs?.Page is not { Tab: 0 } page || _rm != null || _rs != null || _rq != null || SpOpenNow || LsOpenNow) return false;
         var (x, y) = CsLocal(pt.Position.X, pt.Position.Y);
         if (_hd is not { Open: true } hd)
         {
@@ -1143,7 +1143,7 @@ public sealed partial class WallStage
         if (_hd is not { Open: true } hd)
         {
             // 首页往上划：页面直接跟着手指往上走（下面这部分从屏幕下沿接上来），这一下拖动从此归这里管
-            if (t.Axis == -1 && dy < -24 && Math.Abs(dy) > Math.Abs(dx) * 1.4 && _cs?.Page is { Style: HomeStyle.Row } p)
+            if (t.Axis == -1 && dy < -24 && Math.Abs(dy) > Math.Abs(dx) * 1.4 && _cs?.Page is { } p)
             {
                 HdOpen(p, touch: true);
                 if (_hd is not { Open: true } opened) { _hdTouch = null; return false; }

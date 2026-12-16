@@ -414,7 +414,7 @@ public sealed partial class WallStage
     {
         var b = rw.Bat; var n = rw.Net;
         var now = DateTime.Now;
-        return $"{_cs?.Tab}|{now:hh:mm tt}|{b.Percent}|{b.Charging}|{n.Online}|{n.Wlan}|{_railModel.Avatar != null}|{CsRaster}";
+        return $"{_cs?.Tab}|{now:hh:mm tt}|{b.Percent}|{b.Charging}|{n.Online}|{n.Wlan}|{_avatar != null}|{CsRaster}";
     }
 
     private static string RwClock(DateTime t) => $"{(t.Hour % 12 == 0 ? 12 : t.Hour % 12)}:{t.Minute:00}";
@@ -976,7 +976,7 @@ public sealed partial class WallStage
             var off = new Vector3(RwSlotX(i, scroll), RwY, 0);
             if (!p.Cases.TryGetValue(i, out var c))
             {
-                c = CsNewCase(i < p.Items.Count ? p.Items[i] : null, i, new Vector2(RwW, RwH), radiusK: RwRound, circle: true);
+                c = CsNewCase(i < p.Items.Count ? p.Items[i] : null, i, new Vector2(RwW, RwH), radiusK: RwRound);
                 c.Root.CenterPoint = new Vector3(RwW / 2, RwH / 2, 0);
                 c.Ring.Opacity = 0; c.Dim.Opacity = 0; c.Glow.Opacity = 0;
                 // 新出现的卡从上一轮的位置开始（滑进来），不是凭空出现在终点
@@ -1187,7 +1187,7 @@ public sealed partial class WallStage
         if (p.Sel >= p.Items.Count) { Cue(Sfx.Bump); return; }
         var g = p.Items[p.Sel];
         if (RunningGame(g.Id) is { } running) { ResumeGame(running); return; }
-        if (p.Cases.TryGetValue(p.Sel, out var c)) CsLaunch(g, c.Root, RwFocusRect(c));
+        if (p.Cases.TryGetValue(p.Sel, out var c)) CsLaunch(g, c.Root);
     }
 
     // ---------------- Steam / 本地页：竖封面网格 ----------------
@@ -1205,7 +1205,7 @@ public sealed partial class WallStage
         root.Size = new Vector2(CsW, CsH);
         ContainerVisual content = G.C.CreateLayerVisual();   // 组件层：开菜单时整层模糊
         content.Size = new Vector2(CsW, CsH);
-        var page = new CsPage { Root = root, Bg = null!, Content = content, Tab = tab, Style = HomeStyle.Row, Items = items, Built = NowMs };
+        var page = new CsPage { Root = root, Bg = null!, Content = content, Tab = tab, Items = items, Built = NowMs };
         page.Bg = RwBuild(page, entry);
         page.Bg.Opacity = 0;
         page.Rw!.CardW = RgW; page.Rw.CardH = RgH;
@@ -1253,7 +1253,7 @@ public sealed partial class WallStage
             var off = Slot(i, sr);
             if (!p.Cases.TryGetValue(i, out var c))
             {
-                c = CsNewCase(p.Items[i], i, new Vector2(RgW, RgH), radiusK: RwRound, circle: true);
+                c = CsNewCase(p.Items[i], i, new Vector2(RgW, RgH), radiusK: RwRound);
                 c.Root.CenterPoint = new Vector3(RgW / 2, RgH / 2, 0);
                 c.Ring.Opacity = 0; c.Dim.Opacity = 0; c.Glow.Opacity = 0;
                 c.Root.Offset = move ? Slot(i, psr) : off;
@@ -1375,4 +1375,19 @@ public sealed partial class WallStage
         else if (show && !move && HandTake(out var hc, out var hs, out var hsrc))
             FlyFrom(all, hc, hs, to, new Vector2(RwRingSize, RwRingSize), new Vector2(2 * RwRingR, 2 * RwRingR), hsrc);
     }
+
+    /// <summary>A：启动。11-28 jinyu：不放插卡和启动画面，卡片按下去弹一下，正在游戏的标记等会话起来自己出现。</summary>
+    private void CsLaunch(LibraryItem g, Visual source)
+    {
+        Cue(Sfx.Activate);
+        if (_cs?.Page is { } rp && !Reduced)
+        {
+            float fk = RwFocusOf(rp);
+            source.StopAnimation("Scale");
+            source.Scale = new Vector3(fk * 0.92f, fk * 0.92f, 1);
+            source.StartAnimation("Scale", RwSpring(new Vector3(fk, fk, 1), 900));
+        }
+        LaunchOrInstall(g);
+    }
+
 }

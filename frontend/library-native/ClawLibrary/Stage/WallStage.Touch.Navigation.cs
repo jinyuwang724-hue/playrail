@@ -34,8 +34,8 @@ public sealed partial class WallStage
             if (_syOpen) return new(9, _syUpdatesOpen ? 1 : 0, _syVersion);
             if (_perfOpen) return new(10, _perfCurveEdit ? 1 : 0, _perfVersion);
             if (_dsOpen) return new(11);
-            if (_ccOpen) return new(12, _ccFocus, (int)_ccZone);
-            return new(13, _stack.Count, (_expandedKey != null ? 1 : 0) + (_searchOpen ? 2 : 0) + (_backgroundSettingsOpen ? 4 : 0));
+            if (_ccOpen) return new(12);
+            return new(13, _cs?.Page?.Tab ?? 0);
         }
     }
 
@@ -48,7 +48,7 @@ public sealed partial class WallStage
 
     private float TouchScale => Math.Min((float)View.Width / 1280, (float)View.Height / 800);
     // 0 = hidden, 2 = home control-centre menu. Child pages have no added back button.
-    private int TouchNavigationMode => _stack.Count == 0 || _startupShield?.IsVisible == true ? 0
+    private int TouchNavigationMode => _cs == null || _startupShield?.IsVisible == true ? 0
         : _ob != null ? 0
         : _lm is { Leaving: false } ? 0
         : 0;   // 游戏库左上角的三道杠去掉了（≡ 键照旧打开控制中心）

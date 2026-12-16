@@ -72,15 +72,6 @@ public sealed partial class WallStage
     }
 
     /// <summary>散放的卡带（分类页「最近」）。</summary>
-    private sealed class CsCart
-    {
-        public required ContainerVisual Root, Body;
-        public required SpriteVisual Glow, Ring, Label, Stripe, Caption, Shine;
-        public LoadedImageSurface? Surface;
-        public required LibraryItem Item;
-        public int Index;
-    }
-
     private CompositionSurfaceBrush? _csOverlay, _csCartShell, _csCartBand, _csCartEdge, _csCartRing, _csAllFace, _csLabelOver;
     private CompositionNineGridBrush? _csSoft;
     private CompositionBrush? _csShadowBrush;
@@ -406,7 +397,6 @@ public sealed partial class WallStage
             t.A.Color = a;
             t.B.Color = Gfx.Mix(a, 0.45, Colors.Black);
         }
-        if (_cs != null && CsSpotItem()?.Id == g.Id) CsSetBackground(g, force: true);
     }
 
     // ---------------- 卡盒 ----------------
@@ -420,26 +410,17 @@ public sealed partial class WallStage
         return p;
     }
 
-    private CsCase CsNewCase(LibraryItem? g, int index, Vector2 size, bool hiRes = false, bool wide = false, float radiusK = 0.105f, bool circle = false)
+    private CsCase CsNewCase(LibraryItem? g, int index, Vector2 size, float radiusK = 0.105f)
     {
         CsEnsureShared();
         var tint = CsTint(g);
         var root = G.Container(relative: false);
         root.Size = size;
         var shadow = G.Sprite(_csShadowBrush);
-        if (circle)
-        {
-            // Cocoon 封面在同色系横幅背景上容易融边：阴影略往外展并沉一点，稳住卡片轮廓
-            shadow.Size = new Vector2(CsSoftPad * 2 - 14, CsSoftPad * 2 - 14);
-            shadow.Offset = new Vector3(-CsSoftPad + 7, -CsSoftPad + 7 + 12, 0);
-            shadow.Opacity = 0.52f;
-        }
-        else
-        {
-            shadow.Size = new Vector2(CsSoftPad * 2 - 30, CsSoftPad * 2 - 30);
-            shadow.Offset = new Vector3(-CsSoftPad + 15, -CsSoftPad + 15 + 10, 0);
-            shadow.Opacity = 0.45f;
-        }
+        // Cocoon 封面在同色系横幅背景上容易融边：阴影略往外展并沉一点，稳住卡片轮廓
+        shadow.Size = new Vector2(CsSoftPad * 2 - 14, CsSoftPad * 2 - 14);
+        shadow.Offset = new Vector3(-CsSoftPad + 7, -CsSoftPad + 7 + 12, 0);
+        shadow.Opacity = 0.52f;
         var glow = G.Sprite(tint.Glow);
         glow.Size = new Vector2(CsSoftPad * 2 - 20, CsSoftPad * 2 - 20);
         glow.Offset = new Vector3(-CsSoftPad + 10, -CsSoftPad + 10 + 18, 0);
@@ -448,24 +429,14 @@ public sealed partial class WallStage
         // 11-17 jinyu：卡盒不再是复古卡盒，改成和控制中心同一种连续曲率圆角的纯封面（半径 ≈ 宽 × 0.105，大封面 ≈ 28）。
         // 路径按建卡时的尺寸画一次，卡片尺寸动画时整条裁切按比例缩放（卡片始终是 2:3，圆角不会变形）。
         float w0 = Math.Max(size.X, 1), h0 = Math.Max(size.Y, 1), r0 = Math.Min(w0, h0 * 0.6667f) * radiusK;   // 横版大卡按高度算，和竖卡同一个圆角
-        if (wide || circle)
         {
-            // 「单行」的卡（circle）用普通圆弧圆角，和四角括号焦点框同心（11-20 jinyu）
-            // 横卡要连续变宽（竖卡 ↔ 横卡的切换动画）：裁切用跟着尺寸走的圆角矩形，圆角不随宽度变形
+            // 卡片用普通圆弧圆角，和四角括号焦点框同心（11-20 jinyu）；裁切跟着尺寸走，圆角不随宽度变形
             var rr = G.C.CreateRoundedRectangleGeometry();
-            rr.CornerRadius = new Vector2(circle ? r0 : r0 * 1.15f);
+            rr.CornerRadius = new Vector2(r0);
             var se = G.C.CreateExpressionAnimation("v.Size");
             se.SetReferenceParameter("v", root);
             rr.StartAnimation("Size", se);
             face.Clip = G.C.CreateGeometricClip(rr);
-        }
-        else using (var sq = BtShape(G.Device, 0, 0, w0, h0, r0))
-        {
-            var clip = G.C.CreateGeometricClip(G.C.CreatePathGeometry(new CompositionPath(sq)));
-            var scaleExpr = G.C.CreateExpressionAnimation($"Vector2(v.Size.X / {w0.ToString(System.Globalization.CultureInfo.InvariantCulture)}, v.Size.Y / {h0.ToString(System.Globalization.CultureInfo.InvariantCulture)})");
-            scaleExpr.SetReferenceParameter("v", root);
-            clip.StartAnimation("Scale", scaleExpr);
-            face.Clip = clip;
         }
         var back = G.Sprite(g != null ? tint.B : G.Solid(Gfx.Rgba(0x23, 0x23, 0x26)));
         var artBrush = G.C.CreateSurfaceBrush();
@@ -481,23 +452,11 @@ public sealed partial class WallStage
         };
         if (g != null)
         {
-            string? path = wide && CsWideArt(g) is { } wa ? wa : g.Art is { } k ? (wide ? (k.Has('g') ? k.File('g') : k.Has('h') ? k.File('h') : k.Has('x') ? k.File('x') : k.Has('q') ? k.File('q') : null)
-                : hiRes && k.Has('q') ? k.File('q') : k.Has('p') ? k.File('p') : k.Has('v') ? k.File('v') : null) : null;
-            if (wide && CsWideArt(g) == null) { artBrush.HorizontalAlignmentRatio = (float)CsLookOf(g).Fx; artBrush.VerticalAlignmentRatio = 0.3f; }
-            if (wide && g.Art is { } pk && (pk.Has('q') ? pk.File('q') : pk.Has('p') ? pk.File('p') : null) is { } pp)
-            {
-                var ab = G.C.CreateSurfaceBrush();
-                ab.Stretch = CompositionStretch.UniformToFill;
-                c.AltSurface = Images.AcquireReuse(pp, (int)Math.Ceiling(HeW0 * CsRaster * 1.36f), (int)Math.Ceiling(HeW0 * CsRaster * 2.04f));
-                ab.Surface = c.AltSurface;
-                c.Alt = G.Sprite(ab);
-                c.Alt.Opacity = 0;
-                face.Children.InsertAtTop(c.Alt);
-            }
+            string? path = g.Art is { } k ? (k.Has('p') ? k.File('p') : k.Has('v') ? k.File('v') : null) : null;
             if (path != null)
             {
-                int px = (int)Math.Ceiling(size.X * CsRaster * (hiRes ? 1 : 1.36f));
-                c.Surface = wide ? Images.AcquireReuse(path, (int)Math.Ceiling(size.X * CsRaster * 1.2f), (int)Math.Ceiling(size.X * CsRaster * 0.6f)) : Images.AcquireReuse(path, px, px * 3 / 2);
+                int px = (int)Math.Ceiling(size.X * CsRaster * 1.36f);
+                c.Surface = Images.AcquireReuse(path, px, px * 3 / 2);
                 artBrush.Surface = c.Surface;
             }
         }
@@ -512,7 +471,6 @@ public sealed partial class WallStage
         face.Children.InsertAtTop(c.Shine);
         c.Dim.Opacity = 0;
         face.Children.InsertAtTop(c.Dim);
-        if (circle)
         {
             // 双层极细内轮廓：外层 1.5px 轻暗边防亮黄/亮白同色背景融边，内层 1px 微白边在暗底上提亮轮廓
             var edgeVis = G.C.CreateShapeVisual();
@@ -537,23 +495,6 @@ public sealed partial class WallStage
         c.Ring.Offset = new Vector3(-6, -6, 0);
         // 焦点框（和控制中心同一套）：同一个形状外扩一圈，3 px 间隙 + 2.5 px 白线，外面再一圈 6 px 白 28 % 的晕
         var ringBox = G.C.CreateContainerShape();
-        if (wide)
-        {
-            foreach (var (pad, rad, col, th) in new[] { (5f, r0 * 1.15f + 5, Gfx.Rgba(255, 255, 255, 0.28), 6f), (3f, r0 * 1.15f + 3, Colors.White, 2.5f) })
-            {
-                var g2 = G.C.CreateRoundedRectangleGeometry();
-                g2.CornerRadius = new Vector2(rad);
-                g2.Offset = new Vector2(6 - pad, 6 - pad);
-                var e2 = G.C.CreateExpressionAnimation($"Vector2(v.Size.X + {pad * 2}, v.Size.Y + {pad * 2})");
-                e2.SetReferenceParameter("v", root);
-                g2.StartAnimation("Size", e2);
-                var sh = G.C.CreateSpriteShape(g2);
-                sh.StrokeBrush = G.Solid(col); sh.StrokeThickness = th;
-                ringBox.Shapes.Add(sh);
-            }
-            c.Ring.Shapes.Add(ringBox);
-        }
-        else
         {
         using (var halo = BtShape(G.Device, 1, 1, w0 + 10, h0 + 10, r0 + 5))
         using (var line = BtShape(G.Device, 3, 3, w0 + 6, h0 + 6, r0 + 3))
@@ -633,143 +574,6 @@ public sealed partial class WallStage
         }
     }
 
-    // ---------------- 卡带 ----------------
-
-    private CsCart CsNewCart(LibraryItem g, int index)
-    {
-        CsEnsureShared();
-        var tint = CsTint(g);
-        var (lookA, fx) = CsLookOf(g);
-        var slot = CartSlotColor(lookA);
-        var light = Gfx.Mix(slot, 0.76, Gfx.Rgba(0xe4, 0xe6, 0xe2));
-        var dark = Gfx.Mix(slot, 0.84, Gfx.Rgba(0x18, 0x19, 0x18));
-        var edgeC = Gfx.Mix(slot, 0.52, Gfx.Rgba(0x15, 0x16, 0x16));
-        var recessC = Gfx.Mix(slot, 0.32, Gfx.Rgba(0x14, 0x17, 0x17));
-        SpriteVisual Masked(CompositionBrush src, CompositionSurfaceBrush mask)
-        {
-            var m = G.C.CreateMaskBrush();
-            m.Source = src;
-            m.Mask = mask;
-            return G.Sprite(m);
-        }
-        var root = G.Container(relative: false);
-        root.Size = new Vector2(CartW, CartH + 12 + CapH);
-        var body = G.Container(relative: false);
-        body.Size = new Vector2(CartW, CartH);
-        body.CenterPoint = new Vector3(CartW / 2, CartH / 2, 0);
-        var shadow = G.Sprite(_csShadowBrush);
-        shadow.Size = new Vector2(CsSoftPad * 2 - 34, CsSoftPad * 2 - 34);
-        shadow.Offset = new Vector3(-CsSoftPad + 17, -CsSoftPad + 17 + 14, 0);
-        shadow.Opacity = 0.55f;
-        var glow = G.Sprite(tint.Glow);
-        glow.Size = new Vector2(CsSoftPad * 2 - 30, CsSoftPad * 2 - 30);
-        glow.Offset = new Vector3(-CsSoftPad + 15, -CsSoftPad + 15 + 10, 0);
-        glow.Opacity = 0;
-        var depth = Masked(G.Solid(edgeC), _csCartShape!);
-        depth.Offset = new Vector3(0, CartDepth, 0);
-        var shell = Masked(G.LinearGradient(155, CartW, CartH, (0, light), (0.72, slot), (1, dark)), _csCartShape!);
-        var shellFx = G.Sprite(_csCartShell);
-        var recess = Masked(G.Solid(recessC), _csCartRecess!);
-        var recessFx = G.Sprite(_csCartBand);
-        var tri = Masked(G.Solid(light), _csCartTri!);
-        var labelBrush = G.C.CreateSurfaceBrush();
-        labelBrush.Stretch = CompositionStretch.UniformToFill;
-        labelBrush.HorizontalAlignmentRatio = (float)fx;
-        labelBrush.VerticalAlignmentRatio = 0.3f;
-        using var labGeo = LabelShape(G.Device);
-        CompositionGeometricClip LabClip() => G.C.CreateGeometricClip(G.C.CreatePathGeometry(new CompositionPath(labGeo)));
-        // 标签外一圈 1 px 黑 60 %（box-shadow 0 0 0 1px #0009）
-        var labelRim = G.Sprite(G.Solid(Gfx.Rgba(0, 0, 0, 0.6)), relative: false);
-        labelRim.Offset = new Vector3(LabX - 1, LabY - 1, 0); labelRim.Size = new Vector2(LabW + 2, LabH + 2);
-        labelRim.Clip = G.C.CreateGeometricClip(G.C.CreateRoundedRectangleGeometry());
-        ((CompositionRoundedRectangleGeometry)((CompositionGeometricClip)labelRim.Clip).Geometry).Size = labelRim.Size;
-        ((CompositionRoundedRectangleGeometry)((CompositionGeometricClip)labelRim.Clip).Geometry).CornerRadius = new Vector2(5, 5);
-        var labelBack = G.Sprite(tint.B, relative: false);
-        labelBack.Offset = new Vector3(LabX, LabY, 0); labelBack.Size = new Vector2(LabW, LabH); labelBack.Clip = LabClip();
-        var label = G.Sprite(labelBrush, relative: false);
-        label.Offset = labelBack.Offset; label.Size = labelBack.Size; label.Clip = LabClip();
-        // 标签光泽（117°：左上亮、右下一点反光）+ 1 px 白 20 % 内描边
-        _csLabelOver ??= G.C.CreateSurfaceBrush(CcDraw(LabW, LabH, 1.5f, ds =>
-        {
-            using var shapeL = LabelShape(ds);
-            using (ds.CreateLayer(1, shapeL))
-            {
-                using (var gloss = CssGradient(ds, 117, 0, 0, LabW, LabH, (0, Gfx.Rgba(255, 255, 255, 0.13)), (0.33f, Gfx.Rgba(255, 255, 255, 0)), (0.80f, Gfx.Rgba(255, 255, 255, 0)), (1, Gfx.Rgba(255, 255, 255, 0.07))))
-                    ds.FillRectangle(0, 0, LabW, LabH, gloss);
-                ds.DrawGeometry(shapeL, Gfx.Rgba(255, 255, 255, 0.2), 2);
-            }
-        }));
-        var over = G.Sprite(_csLabelOver, relative: false);
-        over.Offset = labelBack.Offset; over.Size = labelBack.Size;
-        var edge = G.Sprite(_csCartEdge);
-        // 扫光：和卡盒同一支（105° 白 50 %），裁在外壳里
-        var shineHost = G.Container(relative: false);
-        shineHost.Size = new Vector2(CartW, CartH);
-        using (var sg = CartShape(G.Device)) shineHost.Clip = G.C.CreateGeometricClip(G.C.CreatePathGeometry(new CompositionPath(sg)));
-        var shine = G.Sprite(_csShineBrush);
-        shine.RelativeSizeAdjustment = new Vector2(2.6f, 1);
-        shine.RelativeOffsetAdjustment = new Vector3(-2.56f, 0, 0);
-        shineHost.Children.InsertAtTop(shine);
-        var ring = G.Sprite(_csCartRing);
-        ring.Opacity = 0;
-        // 11-17 jinyu：卡带也不要复古样式了：去掉外壳、凹框、触点，整张卡就是游戏横幅，连续曲率圆角（半径 22），焦点同卡盒
-        const float CardR = 22;
-        using (var cardGeo = BtShape(G.Device, 0, 0, CartW, CartH, CardR))
-        {
-            CompositionGeometricClip CardClip() => G.C.CreateGeometricClip(G.C.CreatePathGeometry(new CompositionPath(cardGeo)));
-            labelBack.Offset = Vector3.Zero; labelBack.Size = new Vector2(CartW, CartH); labelBack.Clip = CardClip();
-            label.Offset = Vector3.Zero; label.Size = new Vector2(CartW, CartH); label.Clip = CardClip();
-            shineHost.Clip = CardClip();
-        }
-        ring.Brush = _csCardRing ??= G.C.CreateSurfaceBrush(CcDraw(CartW + 20, CartH + 20, 1.5f, ds =>
-        {
-            using var halo = BtShape(ds, 7, 7, CartW + 6, CartH + 6, CardR + 3);
-            ds.DrawGeometry(halo, Gfx.Rgba(255, 255, 255, 0.28), 6);
-            using var line = BtShape(ds, 7, 7, CartW + 6, CartH + 6, CardR + 3);
-            ds.DrawGeometry(line, Colors.White, 2.5f);
-        }));
-        ring.RelativeSizeAdjustment = Vector2.Zero;
-        ring.Size = new Vector2(CartW + 20, CartH + 20);
-        ring.Offset = new Vector3(-10, -10, 0);
-        foreach (var v in new Visual[] { shadow, glow, labelBack, label, shineHost, ring }) body.Children.InsertAtTop(v);
-        root.Children.InsertAtTop(body);
-        var cart = new CsCart { Root = root, Body = body, Glow = glow, Ring = ring, Label = label, Stripe = shell, Shine = shine, Item = g, Index = index, Caption = CsCaption(g, 400, true) };
-        cart.Caption.Offset = new Vector3(0, CartH + 12, 0);
-        root.Children.InsertAtTop(cart.Caption);
-        if (g.Art is { } k && (k.Has('h') ? k.File('h') : k.Has('x') ? k.File('x') : null) is { } path)
-        {
-            cart.Surface = Images.AcquireReuse(path, (int)Math.Ceiling(LabW * CsRaster * 1.3f), (int)Math.Ceiling(LabH * CsRaster * 1.3f));
-            labelBrush.Surface = cart.Surface;
-        }
-        return cart;
-    }
-
-    /// <summary>选中：上移 10、转 −1.2°、3 px 白色内描边、投影加深 + 主色光晕、扫一道高光（和卡盒同一套）。</summary>
-    private void CsFocusCart(CsCart c, bool on)
-    {
-        double ms = CsMs(450);
-        c.Body.StartAnimation("Offset", CsV3(new Vector3(0, on ? -10 : 0, 0), ms, CsQuart));
-        c.Body.StartAnimation("RotationAngleInDegrees", CsS(on ? -1.2f : 0, ms, CsQuart));
-        c.Ring.StartAnimation("Opacity", CsS(on ? 1 : 0, ms, CsQuart));
-        c.Glow.StartAnimation("Opacity", CsS(on ? 1 : 0, ms, CsQuart));
-        if (on && !Reduced)
-        {
-            var a = G.C.CreateVector3KeyFrameAnimation();
-            a.InsertKeyFrame(0, new Vector3(-2.56f, 0, 0), G.Linear);
-            a.InsertKeyFrame(1, new Vector3(0.96f, 0, 0), G.Ease(Bezier.EaseOut));
-            a.Duration = Gfx.Ms(1000);
-            a.DelayTime = Gfx.Ms(120);
-            a.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
-            c.Shine.StartAnimation("RelativeOffsetAdjustment", a);
-        }
-    }
-    private void CsDisposeCart(CsCart c)
-    {
-        Images.Release(c.Surface);
-        c.Surface = null;
-        c.Root.Dispose();
-    }
-
     // ---------------- 文字 ----------------
 
     private static string CsRel(LibraryItem g)
@@ -820,4 +624,24 @@ public sealed partial class WallStage
             ds.DrawTextLayout(m, 0, 38, Gfx.Rgba(242, 242, 242, 0.6));
         });
     }
+    /// <summary>连续曲率圆角（苹果那种）：四个角是超椭圆弧（n = 4.6），占的边长比同半径的圆角长一截，和直边之间没有突变。</summary>
+    private static CanvasGeometry BtShape(ICanvasResourceCreator rc, float x, float y, float w, float h, float r)
+    {
+        float a = MathF.Min(r * 1.52f, MathF.Min(w, h) / 2);
+        const float n = 4.6f; const int steps = 18;
+        using var pb = new CanvasPathBuilder(rc);
+        // 一个角：k = 0 在 (a, 0)，k = steps 在 (0, a)（相对角点，朝里为正）
+        Vector2 P(int k) { float t = k / (float)steps * MathF.PI / 2; return new Vector2(a * (1 - MathF.Pow(MathF.Max(0, MathF.Sin(t)), 2 / n)), a * (1 - MathF.Pow(MathF.Max(0, MathF.Cos(t)), 2 / n))); }
+        pb.BeginFigure(x, y + a);
+        for (int k = steps - 1; k >= 0; k--) { var p = P(k); pb.AddLine(x + p.X, y + p.Y); }                       // 左上
+        pb.AddLine(x + w - a, y);
+        for (int k = 1; k <= steps; k++) { var p = P(k); pb.AddLine(x + w - p.X, y + p.Y); }               // 右上
+        pb.AddLine(x + w, y + h - a);
+        for (int k = steps - 1; k >= 0; k--) { var p = P(k); pb.AddLine(x + w - p.X, y + h - p.Y); }               // 右下
+        pb.AddLine(x + a, y + h);
+        for (int k = 1; k <= steps; k++) { var p = P(k); pb.AddLine(x + p.X, y + h - p.Y); }               // 左下
+        pb.EndFigure(CanvasFigureLoop.Closed);
+        return CanvasGeometry.CreatePath(pb);
+    }
+
 }

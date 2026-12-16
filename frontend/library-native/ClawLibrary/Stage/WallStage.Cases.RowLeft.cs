@@ -61,10 +61,10 @@ public sealed partial class WallStage
     private bool LsView()
     {
         if (_ccOpen || _ob != null) return false;
-        if (!CsActive || _cs?.Page is not { Style: HomeStyle.Row } p) return false;
+        if (!CsActive || _cs?.Page is not { } p) return false;
         if (LsOpenNow) { LsClose(); return true; }
         if (HdOpenNow) { Cue(Sfx.Bump); return true; }
-        if (_csInsert != null || _csSearchOpen || _cgSearchOpen || _rm != null || _rs != null || _rq != null || SpOpenNow || _spEdit != null) { Cue(Sfx.Bump); return true; }
+        if (_cgSearchOpen || _rm != null || _rs != null || _rq != null || SpOpenNow || _spEdit != null) { Cue(Sfx.Bump); return true; }
         CgDismissOverlays();
         LsOpen(p, 0);
         return true;
@@ -73,10 +73,10 @@ public sealed partial class WallStage
     /// <summary>≡：单行首页不再开控制中心（控制中心在左侧栏），改开焦点游戏的菜单；侧栏开着时 = 关掉侧栏。处理了返回 true。</summary>
     private bool LsMenuKey()
     {
-        if (!CsActive || _cs?.Page is not { Style: HomeStyle.Row } p) return false;
+        if (!CsActive || _cs?.Page is not { } p) return false;
         if (LsOpenNow) { LsClose(); return true; }
         if (SpOpenNow) { SpClose(); return true; }
-        if (_csInsert != null || _csSearchOpen || _cgSearchOpen || _rs != null || _rq != null || HdOpenNow) { Cue(Sfx.Bump); return true; }
+        if (_cgSearchOpen || _rs != null || _rq != null || HdOpenNow) { Cue(Sfx.Bump); return true; }
         CgDismissOverlays();
         if (_rm != null) { RmClose(); return true; }
         RmShow(p);
@@ -432,7 +432,7 @@ public sealed partial class WallStage
             foreach (var vis in CcPageParts()) { vis.StopAnimation("Opacity"); vis.Opacity = 0; }
             _ccFadeClose = true;
             CloseControlCenter();
-            if (_prefs.Home == HomeStyle.Row && _cs?.Page is { Style: HomeStyle.Row } p && p.Rw is { Disposed: false })
+            if (_cs?.Page is { } p && p.Rw is { Disposed: false })
                 LsOpen(p, Math.Max(0, Array.FindIndex(LsMain, e => e.Id == id)));
             Log.Info($"left panel ← {id}");
         });
@@ -443,7 +443,7 @@ public sealed partial class WallStage
     /// <summary>侧栏开着：点行 = 选中并执行，点面板外 = 关；侧栏关着：从屏幕左缘向右划 = 打开。</summary>
     private bool LsPointerDown(PointerRoutedEventArgs e, Microsoft.UI.Input.PointerPoint pt)
     {
-        if (!CsActive || _cs?.Page is not { Style: HomeStyle.Row } || _csInsert != null || _rm != null || _rs != null || _rq != null || SpOpenNow) return false;
+        if (!CsActive || _cs?.Page is not { } || _rm != null || _rs != null || _rq != null || SpOpenNow) return false;
         var (x, y) = CsLocal(pt.Position.X, pt.Position.Y);
         if (_ls is not { Open: true })
         {
@@ -468,7 +468,7 @@ public sealed partial class WallStage
         var (x, y) = CsLocal(pt.X, pt.Y);
         if (t.What == "edge")
         {
-            if (x - t.X0 > 80 && Math.Abs(y - t.Y0) < x - t.X0 && _cs?.Page is { Style: HomeStyle.Row } p) WithCue(Sfx.None, () => LsOpen(p, 0));
+            if (x - t.X0 > 80 && Math.Abs(y - t.Y0) < x - t.X0 && _cs?.Page is { } p) WithCue(Sfx.None, () => LsOpen(p, 0));
             return true;
         }
         if (t.What != "tap" || _ls is not { Open: true } ls) return true;

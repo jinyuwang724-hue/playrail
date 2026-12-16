@@ -69,9 +69,6 @@ public sealed partial class WallStage
                 catch (Exception ex) { Log.Warn($"Steam preload: {ex.Message}"); }
             });
         Library.SteamInstalledOnly = _prefs.SteamInstalledOnly;
-        if (!Program.Args.Contains("--style=b"))
-            Style = Enum.TryParse<TitleStyle>(_prefs.TitleStyleKey, out var style) && Enum.IsDefined(style)
-                ? style : _prefs.StyleB ? TitleStyle.B : TitleStyle.D;
         _reducedLocal = _prefs.Reduced;
         SoundFx.Enabled = _prefs.Sounds;
         SoundFx.Configure(_prefs.SoundVolume);
@@ -85,13 +82,10 @@ public sealed partial class WallStage
     }
 
     /// <summary>游戏库载入后：集合用默认顺序、全部显示、从第一个开始（11-26 jinyu：设置里不再提供集合位置 / 可见性 / 默认集合，以前存的也不再生效）。</summary>
-    private void ApplyTabPrefs(bool keepCurrent = false)
+    private void ApplyTabPrefs()
     {
-        string? current = keepCurrent && _tabIndex < _lib.HomeTabs.Count ? _lib.HomeTabs[_tabIndex].Id : null;
         _allTabs ??= _lib.HomeTabs.ToList();
         _lib.HomeTabs = _allTabs.ToList();
-        int want = current == null ? 0 : _lib.HomeTabs.FindIndex(t => t.Id == current);
-        _tabIndex = want >= 0 ? want : 0;
     }
 
     private List<HomeTab>? _allTabs;
@@ -102,8 +96,6 @@ public sealed partial class WallStage
         CocoonPalette.ApplyFromPrefs(_prefs);
         _prefs.Save();
     }
-
-    private Color? FixedAccent => _prefs.Accent >= 0 ? Gfx.Rgba((byte)(UiPrefs.Accents[_prefs.Accent].Rgb >> 16), (byte)(UiPrefs.Accents[_prefs.Accent].Rgb >> 8), (byte)UiPrefs.Accents[_prefs.Accent].Rgb) : null;
 
     [DllImport("user32.dll")] private static extern bool ShowWindow(nint hwnd, int cmd);
 
@@ -125,13 +117,9 @@ public sealed partial class WallStage
             try { _agent ??= new AgentClient(); await _agent.Call("magpie_auto_start"); }
             catch (Exception ex) { Log.Warn($"magpie auto start: {ex.Message}"); _dq.TryEnqueue(() => Toast("Magpie 没能自动开启：工具箱后台没响应")); }
         });
-        if (!(_cs?.Page is { Style: HomeStyle.Row })) StartLaunchMotion(item, _lmTile);   // Cocoon 主题（单行）不放启动画面
-        _lmTile = null;
         // 「隐藏游戏库」：等启动画面交接给游戏再收（见 LaunchForegroundChanged）；画面没开起来才按老办法 1.5 秒后收
         if (_prefs.AfterLaunch == AfterLaunch.Hide && _lm == null) After(1500, HideAfterLaunch);
     }
-
-    private Tile? _lmTile;
 
     private void HideAfterLaunch()
     {
@@ -149,14 +137,6 @@ public sealed partial class WallStage
             try { Microsoft.Windows.AppLifecycle.AppInstance.Restart(""); }
             catch (Exception ex) { Log.Warn($"restart: {ex.Message}"); Toast("没能自动重启，请关掉游戏库再打开"); }
         });
-    }
-
-    internal void SetTitleStyle(TitleStyle style)
-    {
-        if (!Enum.IsDefined(style)) return;
-        Style = style;
-        foreach (var t in _tiles.Values) t.Show(t.Target);
-        SaveUi(_prefs with { TitleStyleKey = style.ToString(), StyleB = style == TitleStyle.B });
     }
 
     // ---------------- 开 / 关 ----------------
@@ -192,10 +172,7 @@ public sealed partial class WallStage
         if (_cc == null || _st == null || !_ccOpen) { CloseSettingsPage(); return; }
         var st = _st;
         float k = _ccK;
-        // 游戏设置的横幅留到墙淡进来盖住为止（墙下面就是同一张横幅）
-        _gsBannerHold = true;
         CloseSettingsPage();
-        _gsBannerHold = false;
         foreach (var vis in CcPageParts()) { vis.StopAnimation("Opacity"); vis.Opacity = 0; }
         double ms = Reduced ? 1 : 240;
         if (!Reduced)
@@ -215,13 +192,11 @@ public sealed partial class WallStage
         {
             if (v != _ccVersion) return;
             HideControlCenter();
-            GsBannerClose(instant: true);
             foreach (var p in new[] { "Offset", "Scale" }) st.StopAnimation(p);
             st.Offset = Vector3.Zero;
             st.Scale = Vector3.One;
             foreach (var vis in CcPageParts()) { vis.StopAnimation("Opacity"); vis.Opacity = 1; }
         });
-        UpdateBackdropRunning();
         Log.Info("settings page close → library");
     }
 
@@ -259,7 +234,6 @@ public sealed partial class WallStage
         GsArtReset();
         GsPadReset();
         if (_stOver != null) _stOver.IsVisible = false;
-        if (!_gsBannerHold) GsBannerClose();
         _gsItem = null;
         _gsState = null;
         _stBrowsePick = null;
@@ -643,21 +617,6 @@ public sealed partial class WallStage
         // 11-26 jinyu：「重新生成全部封面」和「启动游戏后」（游戏库 / 游戏中回到游戏库）删了；IGDB 刮削密钥在本地游戏卡里（BuildLgEntryRows）
     }
 
-    /// <summary>
-    /// 莫奈 / 漫游的图：跟着游戏封面换，或者固定用一张本地壁纸。选壁纸用 Windows 自己的选文件窗口（手柄、触屏、鼠标都能用）；
-    /// 第一次切到「本地壁纸」还没选过图就直接打开它。
-    /// </summary>
-    private void AddWallpaperRows(BackgroundSettings b, Action<BackgroundSettings> setBg)
-    {
-        _stRows.Add(StPick("背景图片", new[] { "游戏封面", "本地壁纸" }, b.UseWallpaper ? 1 : 0, i =>
-        {
-            if (i == 1 && (b.Wallpaper.Length == 0 || !File.Exists(b.Wallpaper))) _ = PickWallpaper(setBg);
-            else setBg(b with { UseWallpaper = i == 1 });
-        }, 0));
-        if (b.UseWallpaper)
-            _stRows.Add(new PerfRow { Title = "选择壁纸…", Value = b.Wallpaper.Length > 0 ? Path.GetFileName(b.Wallpaper) : "", Press = () => _ = PickWallpaper(setBg) });
-    }
-
     private async Task PickCocoonBg()
     {
         try
@@ -678,84 +637,48 @@ public sealed partial class WallStage
         catch (Exception ex) { Log.Warn($"pick cocoon bg: {ex.Message}"); }
     }
 
-    private async Task PickWallpaper(Action<BackgroundSettings> setBg)
-    {
-        try
-        {
-            var picker = new Windows.Storage.Pickers.FileOpenPicker
-            {
-                ViewMode = Windows.Storage.Pickers.PickerViewMode.Thumbnail,
-                SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.PicturesLibrary,
-            };
-            foreach (var ext in new[] { ".jpg", ".jpeg", ".png", ".webp", ".bmp" }) picker.FileTypeFilter.Add(ext);
-            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(_window));
-            var file = await picker.PickSingleFileAsync();
-            if (file == null) return;
-            setBg(_backgroundSettings with { UseWallpaper = true, Wallpaper = file.Path });
-            Toast("已换成本地壁纸");
-        }
-        catch (Exception ex) { Log.Warn($"pick wallpaper: {ex.Message}"); Toast("没能打开选文件窗口"); }
-    }
-
     /// <summary>
-    /// 外观与主题（11-25 jinyu：以后只有当前这一套 UI，旧的首页 / 控制中心 / 背景 / 墙面样式不再在这里切；
-    /// 能改的只是主题色和少量细节，都基于当前这套界面）。旧样式的代码存档在仓库外的本机文件夹里，不进主分支。
+    /// 外观与主题（12-16 jinyu：只有 Cocoon 一套界面，这里只放它自己的可改项：暗色、面板、背景、首页游戏数、主题色）。
     /// </summary>
     private void BuildStLook()
     {
-        // 11-25 jinyu：只有「主题」和当前主题自己的可改项；三套主题彼此独立，不显示别的主题的选项
-        var theme = CurrentTheme;
-        _stRows.Add(StPick("主题", UiThemeNames, (int)theme, i => { ApplyTheme((UiTheme)i); Repaint(); }));
-        switch (theme)
+        _stRows.Add(StToggle("暗色模式", _prefs.CocoonDark, SetCocoonDark, false));
+        // 12-02 jinyu：首页面板材质，液态玻璃照 AndroidLiquidGlass 控制中心款（WallStage.LiquidGlass.cs）
+        _stRows.Add(StPick("面板", new[] { "磨砂", "液态玻璃" }, _prefs.CocoonGlass, i => { SaveUi(_prefs with { CocoonGlass = i }); RefreshCocoonThemeVisuals(); Repaint(); }, 1));
+        // 11-28 jinyu：首页背景三选一；桌面壁纸兼容 Wallpaper Engine（视频壁纸直接播），自定义可以是图片或视频
+        _stRows.Add(StPick("背景", new[] { "游戏封面", "桌面壁纸", "自定义" }, _prefs.CocoonBg, i =>
         {
-            case UiTheme.Folia:
-                var accentNames = new[] { "跟随封面" }.Concat(UiPrefs.Accents.Select(a => a.Name)).ToArray();
-                _stRows.Add(StPick("强调色", accentNames, _prefs.Accent + 1, i => { SaveUi(_prefs with { Accent = i - 1 }); Repaint(); CcRepaintPages(); }, 0));
-                break;
-            case UiTheme.Cases:
-                break;
-            case UiTheme.Cocoon:
-            {
-                _stRows.Add(StToggle("暗色模式", _prefs.CocoonDark, SetCocoonDark, false));
-                // 12-02 jinyu：首页面板材质，液态玻璃照 AndroidLiquidGlass 控制中心款（WallStage.LiquidGlass.cs）
-                _stRows.Add(StPick("面板", new[] { "磨砂", "液态玻璃" }, _prefs.CocoonGlass, i => { SaveUi(_prefs with { CocoonGlass = i }); RefreshCocoonThemeVisuals(); Repaint(); }, 1));
-                // 11-28 jinyu：首页背景三选一；桌面壁纸兼容 Wallpaper Engine（视频壁纸直接播），自定义可以是图片或视频
-                _stRows.Add(StPick("背景", new[] { "游戏封面", "桌面壁纸", "自定义" }, _prefs.CocoonBg, i =>
-                {
-                    if (i == 2 && !File.Exists(_prefs.CocoonBgPath)) { _ = PickCocoonBg(); return; }
-                    SaveUi(_prefs with { CocoonBg = i }); RwBgChanged(); Repaint();
-                }, 1));
-                if (_prefs.CocoonBg == 2)
-                    _stRows.Add(new PerfRow { Title = "选择图片或视频", Value = Path.GetFileName(_prefs.CocoonBgPath), Sub = true, Press = () => _ = PickCocoonBg() });
-                // 11-30 jinyu：首页最多放几款（按最近游玩排）
-                int[] homeMaxes = { 8, 12, 16, 24, 0 };
-                _stRows.Add(StPick("首页游戏数", homeMaxes.Select(n => n == 0 ? "不限" : $"{n} 款").ToArray(), Math.Max(0, Array.IndexOf(homeMaxes, _prefs.HomeMax)), i =>
-                {
-                    SaveUi(_prefs with { HomeMax = homeMaxes[i] });
-                    CsRebuild();
-                }, 1));
-                // 11-28 jinyu：一排颜色珠就是预设，「自定义」单独一个容器；不写说明文字
-                _stRows.Add(new PerfRow { Section = true, Title = "主题色" });
-                var swatchNames = CocoonPalette.Presets.Select(p => p.Name).ToArray();
-                int curIdx = _prefs.CocoonTheme >= 0 && _prefs.CocoonTheme < CocoonPalette.Presets.Length ? _prefs.CocoonTheme : -1;
-                _stRows.Add(new PerfRow
-                {
-                    EditId = "cocoon-swatches",
-                    Title = "主题色预设",
-                    Value = CocoonPalette.ActiveName(_prefs),
-                    Options = swatchNames,
-                    Choice = curIdx,
-                    Numeric = true,
-                    Changed = _prefs.CocoonTheme != 0,
-                    Reset = () => ApplyCocoonPreset(0),
-                    Select = i => { if (i >= 0 && i < CocoonPalette.Presets.Length) ApplyCocoonPreset(i); },
-                    Step = d => ApplyCocoonPreset(Math.Clamp(Math.Max(curIdx, 0) + d, 0, swatchNames.Length - 1)),
-                });
-                _stRows.Add(new PerfRow { Section = true, Title = "自定义" });
-                _stRows.Add(new PerfRow { EditId = "cocoon-picker", Sub = true, Title = "自定义", Press = CtpOpen });
-                break;
-            }
-        }
+            if (i == 2 && !File.Exists(_prefs.CocoonBgPath)) { _ = PickCocoonBg(); return; }
+            SaveUi(_prefs with { CocoonBg = i }); RwBgChanged(); Repaint();
+        }, 1));
+        if (_prefs.CocoonBg == 2)
+            _stRows.Add(new PerfRow { Title = "选择图片或视频", Value = Path.GetFileName(_prefs.CocoonBgPath), Sub = true, Press = () => _ = PickCocoonBg() });
+        // 11-30 jinyu：首页最多放几款（按最近游玩排）
+        int[] homeMaxes = { 8, 12, 16, 24, 0 };
+        _stRows.Add(StPick("首页游戏数", homeMaxes.Select(n => n == 0 ? "不限" : $"{n} 款").ToArray(), Math.Max(0, Array.IndexOf(homeMaxes, _prefs.HomeMax)), i =>
+        {
+            SaveUi(_prefs with { HomeMax = homeMaxes[i] });
+            CsRebuild();
+        }, 1));
+        // 11-28 jinyu：一排颜色珠就是预设，「自定义」单独一个容器；不写说明文字
+        _stRows.Add(new PerfRow { Section = true, Title = "主题色" });
+        var swatchNames = CocoonPalette.Presets.Select(p => p.Name).ToArray();
+        int curIdx = _prefs.CocoonTheme >= 0 && _prefs.CocoonTheme < CocoonPalette.Presets.Length ? _prefs.CocoonTheme : -1;
+        _stRows.Add(new PerfRow
+        {
+            EditId = "cocoon-swatches",
+            Title = "主题色预设",
+            Value = CocoonPalette.ActiveName(_prefs),
+            Options = swatchNames,
+            Choice = curIdx,
+            Numeric = true,
+            Changed = _prefs.CocoonTheme != 0,
+            Reset = () => ApplyCocoonPreset(0),
+            Select = i => { if (i >= 0 && i < CocoonPalette.Presets.Length) ApplyCocoonPreset(i); },
+            Step = d => ApplyCocoonPreset(Math.Clamp(Math.Max(curIdx, 0) + d, 0, swatchNames.Length - 1)),
+        });
+        _stRows.Add(new PerfRow { Section = true, Title = "自定义" });
+        _stRows.Add(new PerfRow { EditId = "cocoon-picker", Sub = true, Title = "自定义", Press = CtpOpen });
     }
 
     /// <summary>和主题无关的界面项（放在「通用」最后）：降低动态效果、封面灯光屏保。</summary>

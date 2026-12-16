@@ -24,7 +24,7 @@ public sealed partial class WallStage
         {
             if (_cs?.Page is not { } p) throw new InvalidOperationException("no page");
             // 首页卡片排 → 游戏菜单 → 右侧栏，各录一次换焦点
-            if (p.Style == HomeStyle.Row && p.Tab == 0)
+            if (p.Tab == 0)
             {
                 // 不录帧先量一遍（录帧本身吃 GPU）：每一步 Move 在 UI 线程上花多久、之后 600 ms 里合成帧率和掉帧数
                 foreach (var (tag, d) in new[] { ("u1", Direction.Up), ("u2", Direction.Up), ("u3", Direction.Up), ("d1", Direction.Down), ("d2", Direction.Down),
