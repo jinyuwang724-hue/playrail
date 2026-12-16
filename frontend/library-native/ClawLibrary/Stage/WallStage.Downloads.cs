@@ -47,13 +47,11 @@ public sealed partial class WallStage
         public bool Manual;
         public string? SelKey;
         public List<DlTarget> Targets = new();
-        /// <summary>焦点在左列（0）还是右列（1）；Nav = 左列选中的那项。</summary>
-        public int Zone, Nav;
     }
 
     private DlState? _dl;
-    // 整屏页（12-16 jinyu：照全局页面规范）：右列和系统 / 相册页同位置 x 636、宽 1240，从 150 排到屏幕底
-    private const float DlX = 636, DlW = 1240, DlTop = 150, DlBottom = 1186;
+    // 整屏单栏页（12-16 jinyu：还是一整页，只是间距照全局页面规范）：左右边距 44（和系统 / 相册页的卡片外缘一致），从 150 排到屏幕底
+    private const float DlX = 44, DlW = 1832, DlTop = 150, DlBottom = 1186;
     private const float DlArtW = 240, DlArtH = 112, DlRowH = 144, DlEmptyH = 120;
     private static float DlCardR => ApCardR;
     private static readonly HashSet<uint> DlBusy = new();
@@ -76,7 +74,7 @@ public sealed partial class WallStage
         Full = true,
         Build = () => new(),
         Paint = ds => DlPaint(ds, s),
-        BackHook = () => { if (s.Zone != 1) return false; s.Zone = 0; return true; },
+        PaintHeaderExtra = ds => DlPaintDisks(ds, s),
         Move = dir => DlMove(s, dir),
         Activate = () => DlActivate(s),
         Click = (x, y) => DlClick(s, x, y),
@@ -192,95 +190,28 @@ public sealed partial class WallStage
 
     // ---------------- 画 ----------------
 
-    // 左列（和系统 / 相册页同一套：x 44、宽 562、每项 124 高，选中 = 卡片 + 主题色字）
-    private const float DlNavX = 44, DlNavW = 562, DlNavTop = 150, DlNavSlot = 124;
-    private static readonly string[] DlNavNames = { "全部", "正在下载", "队列", "可更新", "已完成" };
-    private const int DlNavAll = 0, DlNavCur = 1, DlNavQueue = 2, DlNavUpd = 3, DlNavDone = 4;
-
-    private (float X, float Y, float W, float H, float R) DlNavRect(int i) => (DlNavX, DlNavTop + i * DlNavSlot + 4, DlNavW, DlNavSlot - 8, ApCardR);
-
-    private void DlPaintLeft(CanvasDrawingSession ds, DlState s, int[] counts)
+    /// <summary>右上：各个 Steam 库所在盘的剩余空间，和左上标题同一高度，右边对齐内容右缘。</summary>
+    private void DlPaintDisks(CanvasDrawingSession ds, DlState s)
     {
-        for (int i = 0; i < DlNavNames.Length; i++)
+        var list = s.Folders.GroupBy(f => f.Drive).Select(g => g.First()).Take(3).ToList();
+        float right = DlX + DlW, bw = 250, gap = 40;
+        for (int k = list.Count - 1; k >= 0; k--)
         {
-            float y = DlNavTop + i * DlNavSlot, cy = y + DlNavSlot / 2;
-            bool on = i == s.Nav;
-            if (on) CpCard(ds, DlNavX, y + 4, DlNavW, DlNavSlot - 8, null, ApCardR);
-            var ink = on ? CpAccentInk : RmInk;
-            DlNavIcon(ds, i, DlNavX + 66, cy, ink);
-            using (var f = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 36, FontWeight = CpTitleWt, VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap })
-                ds.DrawText(DlNavNames[i], new Rect(DlNavX + 126, y, DlNavW - 236, DlNavSlot), ink, f);
-            if (counts[i] >= 0)
-                using (var nf = new CanvasTextFormat { FontFamily = RwPoppins, FontSize = 30, FontWeight = new Windows.UI.Text.FontWeight(500), HorizontalAlignment = CanvasHorizontalAlignment.Right, VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap })
-                    ds.DrawText(counts[i].ToString(), new Rect(DlNavX + DlNavW - 136, y, 100, DlNavSlot), on ? Color.FromArgb(190, CpAccentInk.R, CpAccentInk.G, CpAccentInk.B) : Ck(Color.FromArgb(255, 0x8E, 0x90, 0x98)), nf);
-        }
-        // 左下：各个 Steam 库所在盘的空间（系统页左下是电池表，这里是磁盘）
-        var drives = s.Folders.GroupBy(f => f.Drive).Select(g => g.First()).Take(3).ToList();
-        if (drives.Count == 0) return;
-        float cardY = DlNavTop + DlNavNames.Length * DlNavSlot + 30, cardH = 1186 - cardY;
-        CpCard(ds, DlNavX, cardY, DlNavW, cardH, null, ApCardR);
-        float rowH = MathF.Min(150, (cardH - 40) / drives.Count), y0 = cardY + (cardH - rowH * drives.Count) / 2;
-        for (int k = 0; k < drives.Count; k++)
-        {
-            var f = drives[k];
-            float y = y0 + k * rowH, x = DlNavX + 40, w = DlNavW - 80;
-            using (var fl = new CanvasTextFormat { FontFamily = RwPoppinsB, FontSize = 40, FontWeight = new Windows.UI.Text.FontWeight(700), WordWrapping = CanvasWordWrapping.NoWrap })
-                ds.DrawText(f.Drive, new Rect(x, y + 14, 120, 56), RmInk, fl);
+            var f = list[k];
+            float x = right - bw;
+            using (var fl = new CanvasTextFormat { FontFamily = RwPoppinsB, FontSize = 28, FontWeight = new Windows.UI.Text.FontWeight(700), WordWrapping = CanvasWordWrapping.NoWrap })
+                ds.DrawText(f.Drive, new Rect(x, 44, 80, 40), RmInk, fl);
             string free = $"{DlSize(f.Free)} 可用";
-            using (var fr = new CanvasTextFormat { FontFamily = RmFont(free), FontSize = 30, HorizontalAlignment = CanvasHorizontalAlignment.Right, WordWrapping = CanvasWordWrapping.NoWrap })
-                ds.DrawText(free, new Rect(x + 100, y + 22, w - 100, 44), RsSub, fr);
-            float by = y + 88;
-            DkWellOr(ds, x, by, w, 14);
+            using (var fr = new CanvasTextFormat { FontFamily = RmFont(free), FontSize = 26, HorizontalAlignment = CanvasHorizontalAlignment.Right, WordWrapping = CanvasWordWrapping.NoWrap })
+                ds.DrawText(free, new Rect(x + 60, 46, bw - 60, 40), RsSub, fr);
+            float by = 92;
+            ds.FillRoundedRectangle(x, by, bw, 8, 4, 4, GfFill);
             if (f.Capacity > 0)
             {
-                float used = w * Math.Clamp(1 - f.Free / (float)f.Capacity, 0, 1);
-                if (f.Free < 20L << 30) ds.FillRoundedRectangle(x, by, MathF.Max(14, used), 14, 7, 7, Color.FromArgb(255, 0xF0, 0x8A, 0x24));
-                else using (var br = new CanvasLinearGradientBrush(ds.Device, RwC1, RwC2) { StartPoint = new Vector2(x, 0), EndPoint = new Vector2(x + w, 0) })
-                    ds.FillRoundedRectangle(x, by, MathF.Max(14, used), 14, 7, 7, br);
+                float used = bw * Math.Clamp(1 - f.Free / (float)f.Capacity, 0, 1);
+                ds.FillRoundedRectangle(x, by, MathF.Max(8, used), 8, 4, 4, f.Free < 20L << 30 ? Color.FromArgb(255, 0xF0, 0x8A, 0x24) : RmInk);
             }
-        }
-    }
-
-    private void DkWellOr(CanvasDrawingSession ds, float x, float y, float w, float h)
-    {
-        if (CocoonPalette.Dark) DkWell(ds, x, y, w, h, h / 2);
-        else ds.FillRoundedRectangle(x, y, w, h, h / 2, h / 2, GfFill);
-    }
-
-    private void DlNavIcon(CanvasDrawingSession ds, int i, float cx, float cy, Color ink)
-    {
-        switch (i)
-        {
-            case DlNavAll:
-                for (int a = 0; a < 2; a++) for (int b = 0; b < 2; b++)
-                    ds.FillRoundedRectangle(cx - 22 + a * 24, cy - 22 + b * 24, 20, 20, 6, 6, ink);
-                break;
-            case DlNavCur:
-                DlIconDownload(ds, cx, cy - 2, ink, 1.25f);
-                break;
-            case DlNavQueue:
-                foreach (var (dy, w) in new[] { (-14f, 44f), (0f, 44f), (14f, 28f) })
-                    ds.DrawLine(cx - 22, cy + dy, cx - 22 + w, cy + dy, ink, 4.5f, RwRoundStroke);
-                break;
-            case DlNavUpd:
-            {
-                ds.DrawCircle(cx, cy, 22, ink, 4);
-                using var pb = new CanvasPathBuilder(ds.Device);
-                pb.BeginFigure(cx, cy + 11); pb.AddLine(cx, cy - 10); pb.EndFigure(CanvasFigureLoop.Open);
-                pb.BeginFigure(cx - 9, cy - 1); pb.AddLine(cx, cy - 10); pb.AddLine(cx + 9, cy - 1); pb.EndFigure(CanvasFigureLoop.Open);
-                using var g = CanvasGeometry.CreatePath(pb);
-                ds.DrawGeometry(g, ink, 4, RwRoundStroke);
-                break;
-            }
-            default:
-            {
-                ds.DrawCircle(cx, cy, 22, ink, 4);
-                using var pb = new CanvasPathBuilder(ds.Device);
-                pb.BeginFigure(cx - 10, cy + 1); pb.AddLine(cx - 3, cy + 8); pb.AddLine(cx + 11, cy - 7); pb.EndFigure(CanvasFigureLoop.Open);
-                using var g = CanvasGeometry.CreatePath(pb);
-                ds.DrawGeometry(g, ink, 4, RwRoundStroke);
-                break;
-            }
+            right = x - gap;
         }
     }
 
@@ -301,14 +232,12 @@ public sealed partial class WallStage
         foreach (var i in steamDone.Where(i => i.CompletedTime <= 0 && !recIds.Contains(i.AppId)))
             recs.Add(new SteamDownloads.Record { AppId = i.AppId, Name = i.Name, Kind = i.Install ? "install" : "update", Bytes = i.Total, Time = 0 });
 
-        DlPaintLeft(ds, s, new[] { -1, curId != 0 ? 1 : 0, queue.Count, updates.Count, recs.Count });
-
         // 右列排版（内容坐标：从 DlTop 往下，画的时候减去滚动）
         var blocks = new List<(float Y, float H, Action<float> Draw)>();
         float y = DlTop;
-        bool all = s.Nav == DlNavAll;
+        const bool all = true;
 
-        if (all || s.Nav == DlNavCur)
+        
         {
             if (curId != 0)
             {
@@ -322,7 +251,7 @@ public sealed partial class WallStage
                     Act = () => _ = DlDo(curId, () => paused ? (curItem is { Paused: true } ? SteamDownloads.Resume(curId) : SteamDownloads.ResumeAll()) : SteamDownloads.PauseAll(), "Steam 没有响应"),
                 });
                 blocks.Add((y, h, oy => DlPaintHero(ds, oy, bannerH, curId, curItem, ov, paused)));
-                y += h + 40;
+                y += h + CpGap;
             }
             else
             {
@@ -333,11 +262,11 @@ public sealed partial class WallStage
                     Act = s.SteamDown ? DlStartSteam : DlBrowseUninstalled,
                 });
                 blocks.Add((y, 330, oy => DlPaintIdle(ds, oy, s.SteamDown)));
-                y += 330 + 40;
+                y += 330 + CpGap;
             }
         }
 
-        if (all || s.Nav == DlNavQueue)
+        
         {
             y = DlSection(ds, s, blocks, y, all ? "队列" : null, null, null);
             y = DlRows(ds, s, blocks, y, "q", queue.Select(i => new DlRowM
@@ -348,7 +277,7 @@ public sealed partial class WallStage
             }).ToList(), "队列里没有游戏", DlIconQueue);
         }
 
-        if (all || s.Nav == DlNavUpd)
+        
         {
             long updTotal = updates.Sum(i => Math.Max(0, i.Total - i.Done));
             y = DlSection(ds, s, blocks, y, all ? "可更新" : null, updates.Count > 1 ? (updTotal > 0 ? $"全部更新 · {DlSize(updTotal)}" : "全部更新") : null,
@@ -367,7 +296,7 @@ public sealed partial class WallStage
             }).ToList(), "所有游戏都已是最新", DlIconCheck);
         }
 
-        if (all || s.Nav == DlNavDone)
+        
         {
             y = DlSection(ds, s, blocks, y, all ? "已完成" : null, recs.Count > 0 ? "清除" : null,
                 () => { Cue(Sfx.Back); _ = DlClear(steamDone.Select(i => i.AppId).ToList()); }, plainButton: true);
@@ -399,8 +328,7 @@ public sealed partial class WallStage
         float contentBottom = blocks.Count > 0 ? blocks.Max(b => b.Y + b.H) : y;
 
         // 焦点：按键位保住同一个目标；右列没有可按的就回左列
-        if (s.Targets.Count == 0) s.Zone = 0;
-        if (s.Zone == 1)
+        if (s.Targets.Count > 0)
         {
             int sel = s.Targets.FindIndex(t => t.Key == s.SelKey);
             if (sel < 0) { sel = 0; s.SelKey = s.Targets[0].Key; }
@@ -415,18 +343,20 @@ public sealed partial class WallStage
         }
         s.Scroll = Math.Clamp(s.Scroll, 0, MathF.Max(0, contentBottom + 40 - DlBottom));
 
-        // 右列一直延伸到屏幕顶，滚上去的部分在顶上渐隐（和相册一样）
-        using var clip = CanvasGeometry.CreateRectangle(dev, DlX - 40, 0, DlW + 80, 1200);
+        // 3. 画（裁在内容区里）
+        using var clip = CanvasGeometry.CreateRectangle(dev, RsX, DlTop - 16, RsW, DlBottom + 16 - (DlTop - 16));
         using (ds.CreateLayer(1, clip))
             foreach (var (by, bh, draw) in blocks)
             {
                 float oy = by - s.Scroll;
-                if (oy + bh < -40 || oy > 1240) continue;
+                if (oy + bh < DlTop - 40 || oy > DlBottom + 40) continue;
                 draw(oy);
             }
+        // 顶上滚出去的部分淡出（和面板底色同色的渐变压住）
         if (s.Scroll > 1)
-            using (var fade = new CanvasLinearGradientBrush(dev, RsBg, Color.FromArgb(0, RsBg.R, RsBg.G, RsBg.B)) { StartPoint = new Vector2(0, 0), EndPoint = new Vector2(0, DlTop - 10) })
-                ds.FillRectangle(DlX - 40, 0, DlW + 80, DlTop - 10, fade);
+            using (var fade = new CanvasLinearGradientBrush(dev, RsBg, Color.FromArgb(0, RsBg.R, RsBg.G, RsBg.B)) { StartPoint = new Vector2(0, DlTop - 16), EndPoint = new Vector2(0, DlTop + 24) })
+                ds.FillRectangle(RsX, DlTop - 16, RsW, 40, fade);
+        if (contentBottom - s.Scroll > DlBottom + 4) AcChevron(ds, RsX + RsW / 2, DlBottom - 2, down: true);
     }
 
     /// <summary>右列分段标题（只在「全部」里有；单独一项时左列已经说了是什么）：灰字，右边可带一个动作。</summary>
@@ -464,7 +394,7 @@ public sealed partial class WallStage
                 icon?.Invoke(ds, DlX + 66, oy + DlEmptyH / 2);
                 CaText(ds, empty, DlX + 110, oy + DlEmptyH / 2 - 22, DlW - 200, 48, 30, RsSub, wrap: false);
             }));
-            return y + DlEmptyH + 40;
+            return y + DlEmptyH + CpGap;
         }
         float cardH = rows.Count * DlRowH;
         float cy0 = y;
@@ -478,7 +408,7 @@ public sealed partial class WallStage
             s.Targets.Add(new DlTarget { Key = $"{key}:{r.AppId}#{k}", X = DlX, Y = ry, W = DlW, H = DlRowH, R = k == 0 || k == rows.Count - 1 ? DlCardR : 16, Act = r.Act });
             blocks.Add((ry, DlRowH, oy => DlPaintRow(ds, r, oy)));
         }
-        return y + cardH + 40;
+        return y + cardH + CpGap;
     }
 
     private void DlPaintRow(CanvasDrawingSession ds, DlRowM r, float y)
@@ -631,7 +561,6 @@ public sealed partial class WallStage
 
     private (float X, float Y, float W, float H, float R)? DlFocus(DlState s)
     {
-        if (s.Zone == 0) return DlNavRect(s.Nav);
         var t = s.Targets.FirstOrDefault(x => x.Key == s.SelKey);
         if (t == null) return null;
         float y = t.Y - s.Scroll;
@@ -639,22 +568,8 @@ public sealed partial class WallStage
         return (t.X, y, t.W, t.H, t.R);
     }
 
-    /// <summary>左列 ↑↓ 换项（右列立刻换、回到顶），→ / A 进右列；右列 ↑↓ 走，← 回左列（和相册一样）。</summary>
     private bool DlMove(DlState s, Direction dir)
     {
-        if (s.Zone == 0)
-        {
-            if (dir == Direction.Right) return DlEnterRight(s);
-            if (dir is not (Direction.Up or Direction.Down)) return false;
-            int n = Math.Clamp(s.Nav + (dir == Direction.Down ? 1 : -1), 0, DlNavNames.Length - 1);
-            if (n == s.Nav) return false;
-            s.Nav = n;
-            s.Scroll = 0;
-            s.SelKey = null;
-            s.Manual = false;
-            return true;
-        }
-        if (dir == Direction.Left) { s.Zone = 0; return true; }
         if (dir is not (Direction.Up or Direction.Down) || s.Targets.Count == 0) return false;
         int i = s.Targets.FindIndex(t => t.Key == s.SelKey);
         int j = Math.Clamp((i < 0 ? 0 : i) + (dir == Direction.Down ? 1 : -1), 0, s.Targets.Count - 1);
@@ -664,22 +579,8 @@ public sealed partial class WallStage
         return true;
     }
 
-    private bool DlEnterRight(DlState s)
-    {
-        if (s.Targets.Count == 0) return false;
-        s.Zone = 1;
-        if (!s.Targets.Any(t => t.Key == s.SelKey)) s.SelKey = s.Targets[0].Key;
-        s.Manual = false;
-        return true;
-    }
-
     private void DlActivate(DlState s)
     {
-        if (s.Zone == 0)
-        {
-            if (DlEnterRight(s)) { Cue(Sfx.Nav); RsPaintSoon(); } else Cue(Sfx.Bump);
-            return;
-        }
         var t = s.Targets.FirstOrDefault(x => x.Key == s.SelKey);
         if (t?.Act == null) { Cue(Sfx.Bump); return; }
         Cue(Sfx.Activate);
@@ -688,19 +589,11 @@ public sealed partial class WallStage
 
     private bool DlClick(DlState s, float x, float y)
     {
-        if (x >= DlNavX && x <= DlNavX + DlNavW && y >= DlNavTop && y < DlNavTop + DlNavNames.Length * DlNavSlot)
-        {
-            int n = (int)((y - DlNavTop) / DlNavSlot);
-            s.Zone = 0;
-            if (n != s.Nav) { s.Nav = n; s.Scroll = 0; s.SelKey = null; Cue(Sfx.Nav); }
-            return true;
-        }
-        if (x < DlX - 20 || y < 0 || y > DlBottom) return false;
+        if (y < DlTop || y > DlBottom) return false;
         float cy = y + s.Scroll;
         // 先找按钮（小的），再找整行
         var hit = s.Targets.Where(t => x >= t.X && x <= t.X + t.W && cy >= t.Y && cy <= t.Y + t.H).OrderBy(t => t.W * t.H).FirstOrDefault();
         if (hit == null) return false;
-        s.Zone = 1;
         s.SelKey = hit.Key;
         s.Manual = true;
         if (hit.Act != null) { Cue(Sfx.Activate); hit.Act(); }
