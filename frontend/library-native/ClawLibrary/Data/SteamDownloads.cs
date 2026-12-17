@@ -32,6 +32,8 @@ public static class SteamDownloads
     {
         public uint AppId;
         public bool Paused, Install;
+        /// <summary>正在下的是创意工坊内容（游戏本体已经装好，Steam 接着下订阅的工坊物品）。</summary>
+        public bool Workshop;
         public long Speed, Peak, Disk, Done, Total;
         public double Percent;
         public int Eta = -1;
@@ -146,7 +148,7 @@ const ids=new Set(items.map(i=>i.appid));if(ov&&ov.update_appid)ids.add(ov.updat
 const names={};for(const id of ids){const o=appStore.GetAppOverviewByAppID(id);names[id]=o?o.display_name:'';}
 let o2=null;
 if(ov){const p=(ov.progress||[])[2]||{};
- o2={a:ov.update_appid,p:!!ov.paused,i:!!ov.update_is_install,s:ov.update_network_bytes_per_second,k:ov.update_peak_network_bytes_per_second,d:ov.update_disc_bytes_per_second,
+ o2={a:ov.update_appid,p:!!ov.paused,i:!!ov.update_is_install,w:!!ov.update_is_workshop,s:ov.update_network_bytes_per_second,k:ov.update_peak_network_bytes_per_second,d:ov.update_disc_bytes_per_second,
   pc:ov.overall_percent_complete,e:ov.overall_estimated_time_remaining_sec,dn:p.bytes_in_progress||0,t:p.bytes_total||0,
   h:(ov.history||[]).filter(x=>!x.is_upload).slice(-90).map(x=>x.network_bytes_per_second)};}
 const it=items.map(i=>{const [d,n]=slimP(i.update_type_info);return {a:i.appid,ac:i.active,p:i.paused,c:i.completed,q:i.queue_index,ct:i.completed_time,df:i.deferred_time,dn:d,t:n,er:i.update_error||'',i:st.kind[i.appid]===true};});
@@ -171,7 +173,7 @@ return JSON.stringify({ov:o2,items:it,names,patched:st.patched,inst:c&&{a:c.appi
         {
             snap.Ov = new Overview
             {
-                AppId = (uint)(long)o["a"]!, Paused = (bool)o["p"]!, Install = (bool)o["i"]!,
+                AppId = (uint)(long)o["a"]!, Paused = (bool)o["p"]!, Install = (bool)o["i"]!, Workshop = (bool?)o["w"] ?? false,
                 Speed = L(o["s"]), Peak = L(o["k"]), Disk = L(o["d"]), Percent = (double?)o["pc"] ?? 0, Eta = (int?)(double?)o["e"] ?? -1,
                 Done = L(o["dn"]), Total = L(o["t"]),
                 History = (o["h"] as JsonArray)?.Select(L).ToArray() ?? Array.Empty<long>(),
@@ -275,11 +277,38 @@ return JSON.stringify(f.filter(x=>x.bIsMounted).map(x=>({i:x.nFolderIndex,p:x.st
     /// <summary>安装流程走完了（开始下载 / 取消 / 失败）：清掉我们的标记，Steam 别的安装照常弹它自己的窗口。</summary>
     public static Task<bool> ClearInstall() => Run("const st=window.__clawDl;if(st)st.inst=null", "clear install");
 
-    public static async Task<bool> Uninstall(uint appid, string name, long bytes)
+    /// <summary>
+    /// 卸载，等 Steam 真的卸掉了才返回 true（12-17：Wallpaper Engine 装完本体后 Steam 接着下 50 GB 创意工坊内容，
+    /// 这时直接卸载，Steam 卡在「正在停止下载」，游戏根本没卸，我们这边却记成「已卸载」）。
+    /// 做法：这款还在下载列表里（正在下 / 排队 / 工坊内容）先从列表拿掉，等 Steam 停下来；再卸载；
+    /// 然后盯 Steam 的 installed 标记，最多 timeoutSec 秒。卸载失败（Steam 的失败回调）或超时 = false，不写记录。
+    /// </summary>
+    public static async Task<(bool Ok, string? Error)> Uninstall(uint appid, string name, long bytes, int timeoutSec = 90)
     {
-        bool ok = await Run($"SteamClient.Installs.OpenUninstallWizard([{appid}],'0',true)", "uninstall");
-        if (ok) Append(new Record { AppId = appid, Name = name, Kind = "uninstall", Bytes = bytes, Time = DateTimeOffset.UtcNow.ToUnixTimeSeconds() });
-        return ok;
+        try
+        {
+            await Poll();
+            string js = "(async()=>{const id=" + appid + ";const st=window.__clawDl||{};"
+                + "const ov=(st.ov||{})['0'];const busy=()=>{const o=(st.ov||{})['0'];return !!(o&&o.update_appid==id&&!o.paused)};"
+                + "const listed=(st.items&&st.items['0']||[]).some(i=>i.appid==id&&!i.completed);"
+                + "if(busy()||listed){SteamClient.Downloads.RemoveFromDownloadList(id,'0');"
+                + "for(let k=0;k<40&&busy();k++)await new Promise(r=>setTimeout(r,250));}"
+                + "let failed=null;const h=SteamClient.Installs.RegisterForShowFailedUninstall?SteamClient.Installs.RegisterForShowFailedUninstall((a,e)=>{failed=String(e??'failed')}):null;"
+                + "SteamClient.Installs.OpenUninstallWizard([id],'0',true);"
+                + "const t0=Date.now();let ok=false;"
+                + "while(Date.now()-t0<" + (timeoutSec * 1000) + "){await new Promise(r=>setTimeout(r,500));"
+                + "const o=appStore.GetAppOverviewByAppID(id);if(!o||!o.installed){ok=true;break;}if(failed)break;}"
+                + "try{h&&h.unregister()}catch(e){}"
+                + "return JSON.stringify({ok,failed,stopped:busy()?false:true});})()";
+            var r = await SteamCdp.Eval(js, (timeoutSec + 20) * 1000);
+            var j = r is JsonValue v && v.TryGetValue(out string? text) ? JsonNode.Parse(text) : null;
+            bool ok = (bool?)j?["ok"] ?? false;
+            string? failed = (string?)j?["failed"];
+            Log.Info($"steam uninstall {appid}: ok={ok} failed={failed ?? "-"}");
+            if (ok) Append(new Record { AppId = appid, Name = name, Kind = "uninstall", Bytes = bytes, Time = DateTimeOffset.UtcNow.ToUnixTimeSeconds() });
+            return (ok, ok ? null : failed != null ? "Steam 卸载失败" : "Steam 没有卸载，可能还在处理下载");
+        }
+        catch (Exception ex) { Log.Warn($"steam uninstall {appid}: {ex.Message}"); return (false, "Steam 没有响应"); }
     }
 
     // ---------------- 记录 ----------------

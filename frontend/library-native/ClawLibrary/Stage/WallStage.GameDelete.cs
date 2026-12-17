@@ -368,20 +368,25 @@ public sealed partial class WallStage
     private async Task GameUninstallSteam(LibraryItem g, long bytes)
     {
         if (_rm is { Closing: false } rm && rm.Item.Id == g.Id) RmClose();
-        if (!uint.TryParse(g.Id, out var appid) || !await SteamDownloads.Uninstall(appid, g.Title, bytes))
-        {
-            Toast("没能卸载：Steam 没有开着");
-            return;
-        }
-        Log.Info($"delete {g.Id}: steam uninstall started ({bytes} bytes)");
+        if (!uint.TryParse(g.Id, out var appid)) return;
+        if (!_uninstalling.Add(g.Id)) { Toast($"「{g.Title}」正在卸载"); return; }
+        Toast($"正在卸载「{g.Title}」");
+        Log.Info($"delete {g.Id}: steam uninstall ({bytes} bytes)");
+        (bool ok, string? err) r;
+        try { r = await SteamDownloads.Uninstall(appid, g.Title, bytes); }
+        finally { _uninstalling.Remove(g.Id); }
+        // 12-17：等 Steam 真卸掉了再改卡片；没卸掉就不动，告诉用户
+        if (!r.ok) { Cue(Sfx.Error); Toast($"没能卸载「{g.Title}」：{r.err}"); return; }
         var installed = _steamRoot is { } sr ? Steam.ReadInstalled(sr) : _lib.Games.Where(x => x.Platform == "steam" && x.Installed).Select(x => x.Id).ToHashSet();
-        installed.Remove(g.Id);   // Steam 要过一会儿才改 appmanifest；先当它没装了，之后的刷新会对上
+        installed.Remove(g.Id);   // appmanifest 可能还没删干净；Steam 已经说没装了
         _lib = _lib.Refilter(installed);
         _allTabs = null;
         ApplyTabPrefs();
         if (_cs?.Page is { } p) CsRefreshInPlace(p, g.Id);
-        Toast($"正在卸载「{g.Title}」");
+        Toast($"已卸载「{g.Title}」");
     }
+
+    private readonly HashSet<string> _uninstalling = new();
 
     /// <summary>库没变顺序时原地刷新标记（正在玩 / 未安装胶囊）；只是少了这一款就原地拿掉；别的情况整页重建。</summary>
     private void CsRefreshInPlace(CsPage p, string id)
