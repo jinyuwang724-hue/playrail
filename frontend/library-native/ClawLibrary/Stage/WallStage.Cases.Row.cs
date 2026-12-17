@@ -54,6 +54,7 @@ public sealed partial class WallStage
         public required ContainerVisual Root;
         /// <summary>背景层：壁纸、换背景时的淡入层、动态横幅、Cocoon 背景（实时液态玻璃从这里取画面，不含面板本身）。</summary>
         public ContainerVisual Back = null!;
+        public SpriteVisual? BgDim;
         /// <summary>背景层上面、面板下面的整屏内容（负一屏、暗角、顶边托底）——也在玻璃取画面的范围里。</summary>
         public ContainerVisual Mid = null!;
         /// <summary>Back + Mid：实时液态玻璃取画面的根（面板正下方实际是什么就取什么）。</summary>
@@ -111,6 +112,11 @@ public sealed partial class WallStage
         var back = G.Container(relative: false);
         back.Size = new Vector2(CsW, CsH);
         back.Children.InsertAtTop(wall);
+        // 12-18 背景亮度：一层黑，盖在壁纸 / 视频 / 动图上（它们都插在 wall 正上方，所以这层一直在最上），液态玻璃取 rw.Scene 也是压暗后的
+        var bgDim = G.Sprite(G.Solid(Gfx.Rgba(0, 0, 0)), relative: false);
+        bgDim.Size = new Vector2(CsW, CsH);
+        bgDim.Opacity = 1 - _prefs.BgBright / 100f;
+        back.Children.InsertAtTop(bgDim);
         var mid = G.Container(relative: false);
         mid.Size = new Vector2(CsW, CsH);
         var scene = G.Container(relative: false);
@@ -120,7 +126,7 @@ public sealed partial class WallStage
         root.Children.InsertAtTop(scene);
         SpriteVisual Sp() { var s = G.Sprite(G.C.CreateSurfaceBrush(), relative: false); return s; }
         var rw = new RwChrome { Root = root, Wall = wall, PanelL = Sp(), PanelR = Sp(), More = Sp(), Glow = Sp(), Line = Sp(), Rim = Sp(), RGlow = Sp(), RLine = Sp(), RRim = Sp() };
-        rw.Back = back; rw.Mid = mid; rw.Scene = scene;
+        rw.Back = back; rw.Mid = mid; rw.Scene = scene; rw.BgDim = bgDim;
         rw.Bat = _rwBat; rw.Net = _rwNet;
         rw.Ui = G.C.CreateLayerVisual();
         rw.Ui.Size = new Vector2(CsW, CsH);
@@ -557,7 +563,8 @@ public sealed partial class WallStage
             {
                 float cover = Math.Clamp(0.5f - best * R, 0, 1);
                 float depth = MathF.Max(-best, 0);
-                float gb = soft[k] / 255f, gg = soft[k + 1] / 255f, gr = soft[k + 2] / 255f;
+                float bb = _prefs.BgBright / 100f;
+                float gb = soft[k] / 255f * bb, gg = soft[k + 1] / 255f * bb, gr = soft[k + 2] / 255f * bb;
                 if (p.Kind == 0)
                 {
                     float l = 0.299f * gr + 0.587f * gg + 0.114f * gb;
@@ -1340,4 +1347,16 @@ public sealed partial class WallStage
         LaunchOrInstall(g);
     }
 
+}
+
+public sealed partial class WallStage
+{
+    /// <summary>设置里改了背景亮度：已经建好的首页马上换，磨砂面板重画。</summary>
+    private void RwBgBrightApply()
+    {
+        float o = 1 - _prefs.BgBright / 100f;
+        if (_cs == null) return;
+        foreach (var page in _cs.Leaving.Append(_cs.Page))
+            if (page?.Rw is { Disposed: false, BgDim: { } d }) { d.Opacity = o; RwPaintPanels(page); }
+    }
 }

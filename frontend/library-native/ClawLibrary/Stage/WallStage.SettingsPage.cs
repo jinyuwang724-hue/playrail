@@ -624,13 +624,18 @@ public sealed partial class WallStage
         // 12-02 jinyu：首页面板材质，液态玻璃照 AndroidLiquidGlass 控制中心款（WallStage.LiquidGlass.cs）
         _stRows.Add(StPick("面板", new[] { "磨砂", "液态玻璃" }, _prefs.CocoonGlass, i => { SaveUi(_prefs with { CocoonGlass = i }); RefreshCocoonThemeVisuals(); Repaint(); }, 1));
         // 11-28 jinyu：首页背景三选一；桌面壁纸兼容 Wallpaper Engine（视频壁纸直接播），自定义可以是图片或视频
-        _stRows.Add(StPick("背景", new[] { "游戏封面", "桌面壁纸", "自定义" }, _prefs.CocoonBg, i =>
+        // 12-18 jinyu：Wallpaper Engine 单独一项（实时画面，只在首页亮着时让 WE 播）；存的值 3，显示在桌面壁纸后面
+        int[] bgOrder = { 0, 1, 3, 2 };
+        _stRows.Add(StPick("背景", new[] { "游戏封面", "桌面壁纸", "Wallpaper Engine", "自定义" }, Math.Max(0, Array.IndexOf(bgOrder, _prefs.CocoonBg)), j =>
         {
+            int i = bgOrder[j];
             if (i == 2 && !File.Exists(_prefs.CocoonBgPath)) { _ = PickCocoonBg(); return; }
             SaveUi(_prefs with { CocoonBg = i }); RwBgChanged(); Repaint();
         }, 1));
         if (_prefs.CocoonBg == 2)
             _stRows.Add(new PerfRow { Title = "选择图片或视频", Value = Path.GetFileName(_prefs.CocoonBgPath), Sub = true, Press = () => _ = PickCocoonBg() });
+        // 12-18 jinyu：背景压暗（100% 原样，最低 20%）；只压背景，卡片和字不动
+        _stRows.Add(StNumber("背景亮度", _prefs.BgBright, 20, 100, 10, n => $"{n}%", n => { SaveUi(_prefs with { BgBright = n }); RwBgBrightApply(); Repaint(); }, 100));
         // 11-30 jinyu：首页最多放几款（按最近游玩排）
         int[] homeMaxes = { 8, 12, 16, 24, 0 };
         _stRows.Add(StPick("首页游戏数", homeMaxes.Select(n => n == 0 ? "不限" : $"{n} 款").ToArray(), Math.Max(0, Array.IndexOf(homeMaxes, _prefs.HomeMax)), i =>

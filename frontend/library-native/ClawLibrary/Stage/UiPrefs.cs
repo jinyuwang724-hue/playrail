@@ -42,7 +42,9 @@ public sealed record UiPrefs
     /// <summary>首页面板材质（12-02 jinyu）：0 = Cocoon 磨砂，1 = 液态玻璃（照 AndroidLiquidGlass 控制中心款）。</summary>
     public int CocoonGlass { get; init; } = 1;
     /// <summary>Cocoon 首页背景：0 = 游戏封面（焦点游戏的横幅大图），1 = 桌面壁纸（装了 Wallpaper Engine 就用它当前的壁纸），2 = 自定义（图片或视频）。</summary>
-    public int CocoonBg { get; init; } = 1;
+    public int CocoonBg { get; init; } = 1;   // 0 游戏封面 / 1 桌面壁纸 / 2 自定义 / 3 Wallpaper Engine（12-18）
+    /// <summary>背景亮度 %（12-18 jinyu：亮 / 晃眼的壁纸压暗一点，字和卡片更清楚），20–100。</summary>
+    public int BgBright { get; init; } = 100;
     /// <summary>单行首页最多放几款（0 = 不限）；Steam / 本地页的排序（0 最近游玩、1 名称、2 游玩时长）和筛选（0 全部、1 已安装、2 玩过、3 没玩过）。</summary>
     public int HomeMax { get; init; } = 12;
     public int GridSort { get; init; }
@@ -108,7 +110,8 @@ public sealed record UiPrefs
                     "cocoonTheme" when int.TryParse(v, out var i) => p with { CocoonTheme = Math.Clamp(i, -1, CocoonPalette.Presets.Length - 1) },
                     "cocoonStart" when v.Length == 7 && v[0] == '#' && v.Skip(1).All(Uri.IsHexDigit) => p with { CocoonCustomStart = v.ToLowerInvariant() },
                     "cocoonEnd" when v.Length == 7 && v[0] == '#' && v.Skip(1).All(Uri.IsHexDigit) => p with { CocoonCustomEnd = v.ToLowerInvariant() },
-                    "cocoonBg" when int.TryParse(v, out var i) => p with { CocoonBg = Math.Clamp(i, 0, 2) },
+                    "cocoonBg" when int.TryParse(v, out var i) => p with { CocoonBg = Math.Clamp(i, 0, 3) },
+                    "bgBright" when int.TryParse(v, out var i) => p with { BgBright = Math.Clamp(i, 20, 100) },
                     "cocoonBgPath" => p with { CocoonBgPath = v },
                     "homeMax" when int.TryParse(v, out var hm) => p with { HomeMax = Math.Clamp(hm, 0, 200) },
                     "gridSort" when int.TryParse(v, out var gs) => p with { GridSort = Math.Clamp(gs, 0, 2) },
@@ -151,7 +154,7 @@ public sealed record UiPrefs
                 $"tabOrder={string.Join(',', TabOrder)}", $"tabsHidden={string.Join(',', TabsHidden)}", $"showHidden={ShowHiddenGames}",
                 $"sourceSteam={SourceSteam}", $"steamInstalledOnly={SteamInstalledOnly}", $"sourceShortcuts={SourceShortcuts}", $"afterLaunch={AfterLaunch}", $"nowPlaying={NowPlaying}",
                 $"sourceXbox={SourceXbox}", $"preloadSteam={PreloadSteam}", $"backgroundRun={BackgroundRun}",
-                $"cocoonTheme={CocoonTheme}", $"cocoonStart={CocoonCustomStart}", $"cocoonEnd={CocoonCustomEnd}", $"cocoonHarmony={CocoonHarmony}", $"cocoonDark={CocoonDark}", $"cocoonGlass={CocoonGlass}", $"cocoonBg={CocoonBg}", $"cocoonBgPath={CocoonBgPath}", $"homeMax={HomeMax}", $"gridSort={GridSort}", $"gridFilter={GridFilter}", $"sounds={Sounds}", $"soundVolume={SoundVolume}", $"folders={string.Join('|', Folders)}", $"fseSteam={FseSteam}", $"navHaptics={NavHaptics}", $"libraryCover={LibraryCover}",
+                $"cocoonTheme={CocoonTheme}", $"cocoonStart={CocoonCustomStart}", $"cocoonEnd={CocoonCustomEnd}", $"cocoonHarmony={CocoonHarmony}", $"cocoonDark={CocoonDark}", $"cocoonGlass={CocoonGlass}", $"cocoonBg={CocoonBg}", $"bgBright={BgBright}", $"cocoonBgPath={CocoonBgPath}", $"homeMax={HomeMax}", $"gridSort={GridSort}", $"gridFilter={GridFilter}", $"sounds={Sounds}", $"soundVolume={SoundVolume}", $"folders={string.Join('|', Folders)}", $"fseSteam={FseSteam}", $"navHaptics={NavHaptics}", $"libraryCover={LibraryCover}",
                 $"soundTheme={SoundTheme}", $"musicEnabled={MusicEnabled}", $"musicVolume={MusicVolume}", $"musicTrack={MusicTrack}", $"musicLoop={MusicLoop}",
                 $"oobe={Oobe}", $"lang={Lang}",
             });

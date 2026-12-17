@@ -39,6 +39,13 @@ public sealed partial class WallStage
             var ps = Process.GetProcessesByName("wallpaper64");
             foreach (var p in ps) { if (pid == 0) pid = p.Id; p.Dispose(); }
             if (pid == 0) { _weCtlLast = null; _weCtlPid = 0; return; }
+            if (_prefs.CocoonBg != 3)
+            {
+                // 背景不是 WE：不管它，之前让它停的就放开（交回 WE 自己的规则）
+                if (_weCtlLast == "pause") { _weCtlLast = null; WeControlNow("play"); }
+                _weCtlLast = null;
+                return;
+            }
             nint fg = (nint)GetForegroundWindow();
             bool front = fg == _weCtlHwnd && !IsIconic(fg) && IsWindowVisible(fg);   // 显示桌面 / 最小化后前台句柄可能还是游戏库
             bool play = _weCtlWant && front;

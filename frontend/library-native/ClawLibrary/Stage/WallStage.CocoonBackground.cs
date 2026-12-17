@@ -43,7 +43,7 @@ public sealed partial class WallStage
                 if (_prefs.CocoonBgPath is { Length: > 0 } cp && File.Exists(cp)) return new RwBgSrc(cp, WallpaperEngineSource.IsVideo(cp), false);
                 break;
         }
-        if (WallpaperEngineSource.Current() is { } we)
+        if (_prefs.CocoonBg == 3 && WallpaperEngineSource.Current() is { } we)
         {
             // 12-18：WE 在跑就直接用它画好的画面（场景 / 网页也会动）；抓不了（或视频壁纸被 WE 暂停了）才自己播视频 / 用预览图
             if (!we.Video && WeLiveWindow(we) is { } h and not 0) return new RwBgSrc(we.File, false, false, Live: h);
