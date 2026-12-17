@@ -42,15 +42,24 @@ public sealed partial class WallStage
             case 2:
                 if (_prefs.CocoonBgPath is { Length: > 0 } cp && File.Exists(cp))
                 {
-                    if (WallpaperEngineSource.IsVideo(cp) && RwVideoCrashed(cp)) break;
-                    return new RwBgSrc(cp, WallpaperEngineSource.IsVideo(cp), false);
+                    if (WallpaperEngineSource.IsVideo(cp))
+                    {
+                        if (BgVideoPlayable(cp) is { } play && !RwVideoCrashed(play)) return new RwBgSrc(play, true, false);
+                        if (RwPosterFile(cp) is { } pf && File.Exists(pf)) return new RwBgSrc(pf, false, false);
+                        break;
+                    }
+                    return new RwBgSrc(cp, false, false);
                 }
                 break;
         }
         if (_prefs.CocoonBg == 3 && WallpaperEngineSource.Current() is { } we)
         {
-            if (we.Video && RwVideoCrashed(we.File))
+            if (we.Video)
+            {
+                // 12-18：4K / 120 帧的视频先转成屏幕大小 60 帧再播（原片硬解太重，Intel 驱动会崩）；没转好之前先用预览图
+                if (BgVideoPlayable(we.File) is { } play && !RwVideoCrashed(play)) return new RwBgSrc(play, true, false);
                 return new RwBgSrc(we.Preview ?? RwWallpaperPath(), false, false);
+            }
             // 12-18：WE 在跑就直接用它画好的画面（场景 / 网页也会动）；抓不了（或视频壁纸被 WE 暂停了）才自己播视频 / 用预览图
             if (!we.Video && WeLiveWindow(we) is { } h and not 0) return new RwBgSrc(we.File, false, false, Live: h);
             return new RwBgSrc(we.File, we.Video, false);
@@ -199,6 +208,10 @@ public sealed partial class WallStage
         public bool Broken;
         public int Errors;
         public long LastCopy;
+        /// <summary>开机底图：播稳 1.2 秒后存一帧（第一帧硬解出来常是撕裂的），连同播放位置；下次打开先显示它，视频从同一位置接着播。</summary>
+        public string? PosterFile;
+        public bool PosterSaved;
+        public long FirstAt;
     }
 
     private RwVideoState? _rwVideo;
@@ -211,7 +224,7 @@ public sealed partial class WallStage
     {
         try
         {
-            _videoCrashed ??= File.Exists(VideoGuardFile) ? File.ReadAllText(VideoGuardFile).Trim() : "";
+            _videoCrashed ??= RwVideoGuardCrashed();
             if (!string.Equals(_videoCrashed, path, StringComparison.OrdinalIgnoreCase)) return false;
             if (!_videoCrashLogged) { _videoCrashLogged = true; Log.Warn($"video wallpaper skipped (library crashed while playing it last time): {path}"); }
             return true;
@@ -220,11 +233,44 @@ public sealed partial class WallStage
     }
     private static bool _videoCrashLogged;
 
+    /// <summary>
+    /// 上次留下的记录：只有那个进程真的崩了（Windows 应用程序日志里有它的 1000 号错误）才算——
+    /// 升级安装、任务管理器结束进程也会留下记录，不能当成崩溃。返回崩时在播的视频路径，没崩返回空串。
+    /// </summary>
+    private static string RwVideoGuardCrashed()
+    {
+        try
+        {
+            if (!File.Exists(VideoGuardFile)) return "";
+            var parts = File.ReadAllText(VideoGuardFile).Trim().Split('|', 2);
+            File.Delete(VideoGuardFile);
+            if (parts.Length != 2 || !int.TryParse(parts[0], out int pid)) return "";
+            // wevtutil 查应用程序日志最近 2 天的 1000 号错误（不额外引 EventLog 包）；事件里进程 ID 是十六进制
+            var psi = new System.Diagnostics.ProcessStartInfo("wevtutil.exe",
+                "qe Application /q:\"*[System[Provider[@Name='Application Error'] and EventID=1000 and TimeCreated[timediff(@SystemTime) <= 172800000]]]\" /c:30 /rd:true /f:xml")
+            { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
+            using var proc = System.Diagnostics.Process.Start(psi)!;
+            string xml = proc.StandardOutput.ReadToEnd();
+            proc.WaitForExit(3000);
+            string hex = $"'ProcessId'>0x{pid:x}<";
+            foreach (var ev in xml.Split("</Event>"))
+                if (ev.Contains("ClawLibrary.exe", StringComparison.OrdinalIgnoreCase) && ev.Contains(hex, StringComparison.OrdinalIgnoreCase))
+                {
+                    Log.Warn($"video wallpaper: library pid {pid} crashed while playing {parts[1]}");
+                    // 崩过一次就一直跳过这个视频，记在单独的文件里
+                    File.WriteAllText(VideoGuardFile + "-crashed", parts[1]);
+                    return parts[1];
+                }
+        }
+        catch (Exception ex) { Log.Warn($"video guard: {ex.Message}"); }
+        try { return File.Exists(VideoGuardFile + "-crashed") ? File.ReadAllText(VideoGuardFile + "-crashed").Trim() : ""; } catch { return ""; }
+    }
+
     private void RwVideoGuard(string path)
     {
         try
         {
-            File.WriteAllText(VideoGuardFile, path);
+            File.WriteAllText(VideoGuardFile, $"{Environment.ProcessId}|{path}");
             After(15000, () => { try { if (_rwVideo is { Disposed: false, Broken: false } v && v.Path == path) File.Delete(VideoGuardFile); } catch { } });
         }
         catch { }
@@ -240,6 +286,13 @@ public sealed partial class WallStage
         var st = new RwVideoState { Path = path, Player = player, Sprite = sprite };
         player.VideoFrameAvailable += (_, _) => RwVideoFrame(st);
         player.MediaFailed += (_, e) => { Log.Warn($"video wallpaper {path}: {e.ErrorMessage}"); st.First.TrySetResult(null); };
+        st.PosterFile = RwPosterFile(path);
+        if (st.PosterFile != null && File.Exists(st.PosterFile) && File.Exists(st.PosterFile + ".pos")
+            && long.TryParse(File.ReadAllText(st.PosterFile + ".pos"), out long posMs) && posMs > 0)
+        {
+            st.PosterSaved = true;
+            player.MediaOpened += (pl, _) => { try { pl.PlaybackSession.Position = TimeSpan.FromMilliseconds(posMs); } catch { } };
+        }
         player.Source = MediaSource.CreateFromUri(new Uri(path));
         _rwVideo = st;
         RwVideoGuard(path);
@@ -269,7 +322,18 @@ public sealed partial class WallStage
                     st.Frame?.Dispose();
                     st.Frame = new CanvasRenderTarget(dev, fw, fh, 96);
                 }
-                st.Player.CopyFrameToVideoSurface(st.Frame);
+                // 12-18：解码线程上拷帧要拿 D2D 的设备锁——UI 线程同时在用同一个设备画，不锁会在 Intel 驱动里崩（igd10umt64xe 0xc0000005）
+                using (dev.Lock()) st.Player.CopyFrameToVideoSurface(st.Frame);
+                if (st.FirstAt == 0) st.FirstAt = now;
+                if (!st.PosterSaved && st.PosterFile != null && now - st.FirstAt > 1200)
+                {
+                    st.PosterSaved = true;
+                    var shot = new CanvasRenderTarget(dev, fw, fh, 96);
+                    using (var ds = shot.CreateDrawingSession()) ds.DrawImage(st.Frame);
+                    long pos = (long)st.Player.PlaybackSession.Position.TotalMilliseconds;
+                    string pf = st.PosterFile;
+                    _ = Task.Run(async () => { try { await RwPosterSave(shot, pf); File.WriteAllText(pf + ".pos", pos.ToString()); } finally { shot.Dispose(); } });
+                }
                 if (!st.First.Task.IsCompleted)
                 {
                     var copy = new CanvasRenderTarget(dev, fw, fh, 96);
