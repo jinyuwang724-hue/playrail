@@ -66,8 +66,20 @@ public sealed partial class WallStage
     {
         // 12-17：盘先出来（Steam 很快就给），大小随后补上——以前等大小（Steam 没缓存时要等满 6 秒）才画右边，一直是空白
         var sizeTask = SteamDownloads.SizeOf(s.AppId);
-        s.Folders = await SteamDownloads.Folders();
-        if (s.Folders.Count == 0) { RsCloseAll(); DiFallback(s.Game); return; }
+        var foldersTask = SteamDownloads.Folders();
+        // 本地 libraryfolders.vdf 先画（不等 Steam）；Steam 的回来后换掉（盘名、默认目录以 Steam 为准）
+        var local = SteamDownloads.LocalFolders(_steamRoot);
+        if (local.Count > 0 && !foldersTask.IsCompleted)
+        {
+            s.Folders = local;
+            var fitL = local.Where(f => s.Size <= 0 || f.Free > s.Size).ToList();
+            s.Folder = (fitL.FirstOrDefault() ?? local[0]).Index;
+            s.Sel = fitL.Count > 0 ? local.Count : 0;
+            RsPaintSoon();
+        }
+        var fromSteam = await foldersTask;
+        if (fromSteam.Count > 0) s.Folders = fromSteam;
+        else if (local.Count == 0) { RsCloseAll(); DiFallback(s.Game); return; }
         void Pick()
         {
             // 默认选 Steam 的默认库目录；放不下就选第一个放得下的

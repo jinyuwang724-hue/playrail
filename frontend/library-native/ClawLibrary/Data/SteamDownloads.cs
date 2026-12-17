@@ -225,6 +225,31 @@ return JSON.stringify(f.filter(x=>x.bIsMounted).map(x=>({i:x.nFolderIndex,p:x.st
         return list;
     }
 
+    /// <summary>
+    /// 不问 Steam、直接读 libraryfolders.vdf 得到的库目录（键就是 Steam 的 nFolderIndex），剩余空间看盘。
+    /// 安装页先用它画出来（12-17 jinyu：安装页不该有白屏），Steam 的回来了再换。默认目录这里不知道，先当第一个。
+    /// </summary>
+    public static List<Folder> LocalFolders(string? root)
+    {
+        var list = new List<Folder>();
+        if (root == null) return list;
+        try
+        {
+            var lf = System.IO.Path.Combine(root, "steamapps", "libraryfolders.vdf");
+            if (!File.Exists(lf)) return list;
+            var folders = TextVdf.Parse(File.ReadAllText(lf, System.Text.Encoding.UTF8)).Path("libraryfolders");
+            if (folders == null) return list;
+            foreach (var (key, node) in folders.Children)
+            {
+                if (!int.TryParse(key, out var idx) || node.Value("path") is not { Length: > 0 } p || !Directory.Exists(p)) continue;
+                var di = new DriveInfo(System.IO.Path.GetPathRoot(p)!);
+                list.Add(new Folder { Index = idx, Path = p, Drive = di.Name.TrimEnd('\\'), Free = di.AvailableFreeSpace, Capacity = di.TotalSize, Default = idx == 0 });
+            }
+        }
+        catch (Exception ex) { LogOnce("local folders", ex.Message); }
+        return list.OrderBy(f => f.Index).ToList();
+    }
+
     /// <summary>装这款要占多少磁盘（Steam 安装窗口里的「所需空间」）；读不到返回 0。</summary>
     public static async Task<long> SizeOf(uint appid)
     {
