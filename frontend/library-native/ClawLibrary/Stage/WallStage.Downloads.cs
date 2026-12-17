@@ -498,7 +498,7 @@ public sealed partial class WallStage
             }
             var white = Color.FromArgb(255, 255, 255, 255);
             CaText(ds, name, DlX + 48, y + bannerH - 136, DlW - 560, 64, 52, white, wrap: false);
-            string status = paused ? "已暂停" : string.Join(" · ", new[] { install ? "下载中" : "更新中", DlEta(ov?.Eta ?? -1) }.Where(t => t.Length > 0));
+            string status = paused ? "已暂停" : string.Join(" · ", new[] { ov is { Workshop: true } ? "下载创意工坊内容" : install ? "下载中" : "更新中", DlEta(ov?.Eta ?? -1) }.Where(t => t.Length > 0));
             CaText(ds, status, DlX + 48, y + bannerH - 64, DlW - 560, 44, 30, Color.FromArgb(220, 255, 255, 255), wrap: false);
             using (var pf = new CanvasTextFormat { FontFamily = RwPoppinsB, FontSize = 120, FontWeight = new Windows.UI.Text.FontWeight(700), HorizontalAlignment = CanvasHorizontalAlignment.Right, WordWrapping = CanvasWordWrapping.NoWrap })
                 ds.DrawText(((int)pct).ToString(), new Rect(DlX + DlW - 560, y + bannerH - 170, 470, 150), white, pf);

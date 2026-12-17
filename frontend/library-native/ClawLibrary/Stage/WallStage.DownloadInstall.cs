@@ -64,14 +64,22 @@ public sealed partial class WallStage
 
     private async Task DiLoad(DiState s)
     {
+        // 12-17：盘先出来（Steam 很快就给），大小随后补上——以前等大小（Steam 没缓存时要等满 6 秒）才画右边，一直是空白
         var sizeTask = SteamDownloads.SizeOf(s.AppId);
         s.Folders = await SteamDownloads.Folders();
         if (s.Folders.Count == 0) { RsCloseAll(); DiFallback(s.Game); return; }
+        void Pick()
+        {
+            // 默认选 Steam 的默认库目录；放不下就选第一个放得下的
+            var fit = s.Folders!.Where(f => s.Size <= 0 || f.Free > s.Size).ToList();
+            s.Folder = (fit.FirstOrDefault(f => f.Default) ?? fit.FirstOrDefault() ?? s.Folders![0]).Index;
+            s.Sel = fit.Count > 0 ? s.Folders!.Count : 0;   // 焦点直接在「安装」上
+        }
+        Pick();
+        RsPaintSoon();
+        int sel = s.Sel, folder = s.Folder;
         s.Size = await sizeTask;
-        // 默认选 Steam 的默认库目录；放不下就选第一个放得下的
-        var fit = s.Folders.Where(f => s.Size <= 0 || f.Free > s.Size).ToList();
-        s.Folder = (fit.FirstOrDefault(f => f.Default) ?? fit.FirstOrDefault() ?? s.Folders[0]).Index;
-        s.Sel = fit.Count > 0 ? s.Folders.Count : 0;   // 焦点直接在「安装」上
+        if (s.Phase == 0 && s.Sel == sel && s.Folder == folder) Pick();   // 用户还没动过才按大小重新挑盘
         RsPaintSoon();
     }
 
