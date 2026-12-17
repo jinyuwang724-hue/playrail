@@ -48,6 +48,7 @@ public sealed partial class WallStage
     /// </summary>
     private bool LaunchMotionIntercept(bool back, Direction? dir = null, bool activate = false)
     {
+        if (LaunchCurtainIntercept(back)) return true;
         if (_lm == null || _lm.Leaving) return false;
         if (_lm.Mode == LmMode.Playing)
         {

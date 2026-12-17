@@ -104,6 +104,7 @@ public sealed partial class WallStage
         HoldScreensaverForLaunch();
         Cue(Sfx.Launch);
         _homeMusic?.HoldForLaunch();
+        WatchLaunch(item, item.ExePath is { } exe ? (string.IsNullOrEmpty(item.ExeStartDir) ? Path.GetDirectoryName(exe) : item.ExeStartDir) : null);
         var upRequest = UpRequest(item);
         // 游戏设置里开了 Magpie 自动铺满的游戏：后台等它的窗口到前台（最多 90 秒）就套上这款游戏的画面效果
         _ = Task.Run(async () => {
@@ -122,8 +123,7 @@ public sealed partial class WallStage
             try { _agent ??= new AgentClient(); await _agent.Call("magpie_auto_start"); }
             catch (Exception ex) { Log.Warn($"magpie auto start: {ex.Message}"); _dq.TryEnqueue(() => Toast("Magpie 没能自动开启：工具箱后台没响应")); }
         });
-        // 「隐藏游戏库」：等启动画面交接给游戏再收（见 LaunchForegroundChanged）；画面没开起来才按老办法 1.5 秒后收
-        if (_prefs.AfterLaunch == AfterLaunch.Hide && _lm == null) After(1500, HideAfterLaunch);
+        // 「隐藏游戏库」：等游戏窗口到了前台再收（见 WallStage.LaunchWatch FinishLaunch）
     }
 
     private void HideAfterLaunch()
