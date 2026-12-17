@@ -42,7 +42,12 @@ internal static class WallpaperEngineSource
         string? project = null, folder;
         if (Path.GetFileName(file).Equals("project.json", StringComparison.OrdinalIgnoreCase)) { project = file; folder = Path.GetDirectoryName(file); }
         else if (Directory.Exists(file)) { folder = file; project = Path.Combine(file, "project.json"); }
-        else folder = Path.GetDirectoryName(file);
+        else
+        {
+            // 场景是 scene.pkg、网页是 index.html：同目录的 project.json 才有类型和预览图（12-18：之前场景直接返回 null，退回成注册表里的旧静态图）
+            folder = Path.GetDirectoryName(file);
+            if (folder != null && File.Exists(Path.Combine(folder, "project.json"))) project = Path.Combine(folder, "project.json");
+        }
         if (project != null && File.Exists(project) && folder != null)
         {
             var p = JsonNode.Parse(File.ReadAllText(project));
@@ -111,4 +116,63 @@ internal static class WallpaperEngineSource
         catch { }
         if (exeDir != null && Directory.Exists(exeDir)) yield return exeDir;
     }
+
+    // ---------------- WE 的渲染窗口（实时画面用） ----------------
+
+    /// <summary>WE 正在画壁纸的那个窗口：Progman / WorkerW 下面、属于 WE 进程、可见、类名 WPE 开头（WPEVideoWallpaper 等）。没有就 0。</summary>
+    public static nint RenderWindow()
+    {
+        var pids = new HashSet<uint>();
+        try { foreach (var p in Process.GetProcessesByName("wallpaper64").Concat(Process.GetProcessesByName("wallpaper32"))) using (p) pids.Add((uint)p.Id); }
+        catch { }
+        if (pids.Count == 0) return 0;
+        nint found = 0;
+        var sb = new System.Text.StringBuilder(64);
+        EnumWindows((top, _) =>
+        {
+            sb.Clear(); GetClassName(top, sb, 64);
+            string tc = sb.ToString();
+            if (tc is not ("Progman" or "WorkerW")) return true;
+            EnumChildWindows(top, (c, _) =>
+            {
+                if (!IsWindowVisible(c)) return true;
+                GetWindowThreadProcessId(c, out uint pid);
+                if (!pids.Contains(pid)) return true;
+                sb.Clear(); GetClassName(c, sb, 64);
+                if (!sb.ToString().StartsWith("WPE", StringComparison.Ordinal)) return true;
+                if (!GetWindowRect(c, out var r) || r.Right - r.Left < 64 || r.Bottom - r.Top < 64) return true;
+                found = c;
+                return false;
+            }, 0);
+            return found == 0;
+        }, 0);
+        return found;
+    }
+
+    /// <summary>桌面（Progman，顶层窗口，能被 Windows.Graphics.Capture 抓）。</summary>
+    public static nint Desktop() => FindWindowEx(0, 0, "Progman", null);
+
+    /// <summary>桌面图标那层（SHELLDLL_DefView）：新版 Windows 在 Progman 下，旧版在某个 WorkerW 下。</summary>
+    public static nint DesktopIcons()
+    {
+        nint pm = Desktop();
+        nint dv = pm != 0 ? FindWindowEx(pm, 0, "SHELLDLL_DefView", null) : 0;
+        nint w = 0;
+        while (dv == 0 && (w = FindWindowEx(0, w, "WorkerW", null)) != 0) dv = FindWindowEx(w, 0, "SHELLDLL_DefView", null);
+        return dv;
+    }
+
+    public static bool Visible(nint h) => h != 0 && IsWindowVisible(h);
+    public static void Show(nint h, bool show) { if (h != 0) ShowWindow(h, show ? 8 : 0); }   // SW_SHOWNA / SW_HIDE
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] private static extern nint FindWindowEx(nint parent, nint after, string? cls, string? title);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ShowWindow(nint h, int cmd);
+    private delegate bool EnumProc(nint hwnd, nint lp);
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc proc, nint lp);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool EnumChildWindows(nint parent, EnumProc proc, nint lp);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] private static extern int GetClassName(nint hwnd, System.Text.StringBuilder s, int n);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool GetWindowRect(nint hwnd, out RECT r);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
 }

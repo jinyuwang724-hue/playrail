@@ -13,13 +13,14 @@ public sealed partial class WallStage
 
     private void WeWatchStart()
     {
+        WeIconsRecover();
         _weRunning = WallpaperEngineSource.Running();
         foreach (var dir in WallpaperEngineSource.InstallDirs())
         {
             try
             {
                 var w = new FileSystemWatcher(dir, "config.json") { NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName };
-                FileSystemEventHandler h = (_, e) => { Log.Info($"wallpaper engine config {e.ChangeType}"); WeKick(600); };
+                FileSystemEventHandler h = (_, e) => { Log.Info($"wallpaper engine config {e.ChangeType}"); _weLiveStale = 0; WeKick(600); };
                 w.Changed += h; w.Created += h; w.Renamed += (_, _) => WeKick(600);
                 w.EnableRaisingEvents = true;
                 _weWatch.Add(w);
@@ -66,7 +67,7 @@ public sealed partial class WallStage
 
     private void WeOnWindowActive(bool active)
     {
-        RwVideoPause(!active);
+        if (!active) WeIcons(hide: false);   // 一离开游戏库就还原桌面图标（回来时 RwTick 再藏）
         if (active) WeKick(300);
     }
 }

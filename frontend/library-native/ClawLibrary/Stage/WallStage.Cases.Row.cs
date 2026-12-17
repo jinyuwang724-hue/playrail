@@ -317,7 +317,7 @@ public sealed partial class WallStage
         rw.Raster = R;
         string key = RwBgKey(src);
         int gen = ++_rwBgGen;
-        if (!src.Video) RwVideoClose();
+        if (!src.Video && src.Live == 0) RwVideoClose();
         AhSync(page, src);   // 动态横幅：换了游戏就淡掉旧的，没转好的去下载 / 转码
         if (key == _rwWallKey && _rwWall.ContainsKey(0))
         {
@@ -328,24 +328,35 @@ public sealed partial class WallStage
                 {
                     if (!_rwWall.ContainsKey(mode)) RwDeriveDim();
                     RwApplyWall(page, entry, mode);
-                    if (src.Video && mode == 0 && _rwVideo is { } v) RwVideoAttach(page, v);
+                    if ((src.Video || src.Live != 0) && mode == 0 && _rwVideo is { } v) RwVideoAttach(page, v);
                     if (src.Anim != null && mode == 0) AhAttach(page, src.Anim, src.Poster);
                 }
                 catch (Exception ex) { Log.Error("row wallpaper", ex); CsBgReady(page, entry); }
             });
             return;
         }
-        var video = src.Video && path != null ? RwVideoOpen(path) : null;
+        var video = src.Live != 0 ? RwLiveOpen(src.Live, WallpaperEngineSource.IsVideo(path ?? "")) : src.Video && path != null ? RwVideoOpen(path) : null;
         _ = Task.Run(async () =>
         {
             CanvasBitmap? bmp = null;
+            bool ownBmp = false;   // 预览图是这次自己读的，用完要放（视频 / 实时画面的首帧归 RwVideoState）
             try
             {
                 if (video != null)
                 {
                     // 视频：等第一帧（最多 4 秒），磨砂玻璃和网格页的压暗版都用它
-                    var first = await Task.WhenAny(video.First.Task, Task.Delay(4000));
+                    var first = await Task.WhenAny(video.First.Task, Task.Delay(src.Live != 0 ? 1500 : 4000));
                     if (first == video.First.Task) bmp = video.First.Task.Result;
+                    else if (src.Live != 0 && path != null && File.Exists(path) && !WallpaperEngineSource.IsVideo(path))
+                    {
+                        // 实时画面 1.5 秒还没来第一帧（WE 停着、图标那一刻没藏上）：底图先用 WE 的预览图，别留黑底
+                        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                        using var ms = new MemoryStream();
+                        await fs.CopyToAsync(ms);
+                        ms.Position = 0;
+                        bmp = await CanvasBitmap.LoadAsync(dev, ms.AsRandomAccessStream(), 96);
+                        ownBmp = true;
+                    }
                 }
                 else if (path != null)
                 {
@@ -362,8 +373,8 @@ public sealed partial class WallStage
             {
                 try
                 {
-                    if (rw.Disposed || gen != _rwBgGen) { if (video == null) bmp?.Dispose(); return; }   // 已经有更新的请求（翻得快）
-                    if (video is { Disposed: true }) bmp = null;
+                    if (rw.Disposed || gen != _rwBgGen) { if (video == null || ownBmp) bmp?.Dispose(); return; }   // 已经有更新的请求（翻得快）
+                    if (video is { Disposed: true } && !ownBmp) bmp = null;
                     if (_rwWall.Count > 0)
                     {
                         // 换了背景 / 缩放：旧的像素等淡完再释放
@@ -396,7 +407,7 @@ public sealed partial class WallStage
                     using (var ds = CanvasComposition.CreateDrawingSession(surf)) ds.DrawImage(sharp);
                     _rwWall[0] = (sharp, soft, surf);
                     _rwWallKey = key;
-                    if (video == null) bmp?.Dispose();   // 视频首帧是 RwVideoState 的，几次请求共用（12-18：先完成的那次把它释放了，后一次画背景就 ObjectDisposed，视频壁纸出不来），关视频时才释放
+                    if (video == null || ownBmp) bmp?.Dispose();   // 视频首帧是 RwVideoState 的，几次请求共用（12-18：先完成的那次把它释放了，后一次画背景就 ObjectDisposed，视频壁纸出不来），关视频时才释放
                     if (!_rwWall.ContainsKey(mode)) RwDeriveDim();
                     RwApplyWall(page, entry, mode);
                     if (video != null && mode == 0 && !video.Disposed) RwVideoAttach(page, video);
