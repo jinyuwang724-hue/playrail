@@ -196,6 +196,9 @@ namespace ClawInput {
         readonly Foreground foreground = new Foreground();
         Layout global = new Layout { Name = "global" };
         Dictionary<string, Layout> games = new Dictionary<string, Layout>();
+        // Outside games and for every layout that leaves M1 / M2 unbound: what the firmware did with the back key
+        // before the layer took it (F22 / F23) for some game profile. A key bound in one game changes nothing elsewhere.
+        Layout passthrough = Layout.Passthrough();
         HashSet<string> notGames = new HashSet<string>();
         List<string> extraApps = new List<string>();
         int pollHz = 1000;
@@ -283,6 +286,11 @@ namespace ClawInput {
             var extra = new List<string>();
             if (c.ContainsKey("whitelist") && c["whitelist"] is IList) foreach (var n in (IList)c["whitelist"]) if (File.Exists((string)n)) extra.Add((string)n);
             if (c.ContainsKey("pollHz")) pollHz = Math.Max(250, Math.Min(1000, Convert.ToInt32(c["pollHz"])));
+            var back = c.ContainsKey("backFallback") ? LayoutJson.Parse(c["backFallback"] as IDictionary) : null;
+            var nextPassthrough = Layout.Passthrough();
+            if (back != null) foreach (var l in new List<Layout>(nextGames.Values) { nextGlobal, nextPassthrough })
+                foreach (int s in new[] { Sources.M1, Sources.M2 }) if (l.Buttons[s] == null && back.Buttons[s] != null) l.Buttons[s] = back.Buttons[s];
+            passthrough = nextPassthrough;
             global = nextGlobal; games = nextGames; notGames = names; extraApps = extra;
             layoutName = ""; // re-pick the layout on the next tick
         }
@@ -437,6 +445,12 @@ namespace ClawInput {
             script = s;
         }
 
+        // No layout (outside games): the virtual pad rests, only a back key with a firmware fallback produces keys.
+        PadReport BackOnly(InputFrame frame, double now, List<OutputEvent> events) {
+            if (passthrough.Uses(Sources.M1) || passthrough.Uses(Sources.M2)) translator.Update(frame, now, events);
+            return new PadReport();
+        }
+
         Layout Pick(out string name) {
             var s = script;
             string fg = s != null && s.LayoutFor != null ? s.LayoutFor.ToLowerInvariant() : foreground.Name;
@@ -468,7 +482,7 @@ namespace ClawInput {
                         foreground.Refresh();
                         string name;
                         var want = Pick(out name);
-                        if (name != layoutName) { active = want; translator.SetLayout(want, events); layoutName = name; }
+                        if (name != layoutName) { active = want; translator.SetLayout(want ?? passthrough, events); layoutName = name; }
                     }
                     bool fresh = false;
                     long readAt = Stopwatch.GetTimestamp();
@@ -499,7 +513,7 @@ namespace ClawInput {
                     // Outside games the virtual pad rests at zero: Steam, the game library, Game Bar read the
                     // real pad themselves (they are whitelisted), and a mirrored copy would get Steam's desktop
                     // configuration on top (left stick moving the mouse).
-                    var report = active == null ? new PadReport() : translator.Update(frame, now, events);
+                    var report = active != null ? translator.Update(frame, now, events) : BackOnly(frame, now, events);
                     bool wrote = false, typed = false;
                     if (!sentOnce || !report.Same(last)) {
                         if (pad != null && pad.Send(report)) { last = report; sentOnce = true; wrote = true; sent++; }
