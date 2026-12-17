@@ -33,6 +33,11 @@ public sealed partial class WallStage
         public GameSession? Running;
         /// <summary>12-17 删除确认「是否删除？」：要删的那款；是 / 否两个按钮。</summary>
         public LibraryItem? Remove;
+        /// <summary>12-17 通用「是 / 否」确认（OptiScaler：联网反作弊、按键已有映射）：标题、封面下一行灰字、按「是」做的事；AskRed = 「是」用红色。封面用 Ask 那款游戏。</summary>
+        public string? Ask, AskNote;
+        public LibraryItem? AskItem;
+        public Action? AskYes;
+        public bool AskRed;
         /// <summary>删除确认是从控制中心（设置页）里开的：挂在最上层，不糊首页。</summary>
         public bool OverCc;
         /// <summary>删除确认按了「是」之后先做的（设置页：关掉编辑页）。</summary>
@@ -67,7 +72,7 @@ public sealed partial class WallStage
     private (float H, float TextBottom) RqMeasure(RqState rq)
     {
         float y = RqCoverY + RqCoverH + 44;
-        if (rq.Remove != null) return (y + 44 + (RqHasFiles(rq) ? RqFilesH : 0) + 36 + RqBtnH + 40, y);   // 删除：封面下一行灰字，本地游戏再一行勾选 + 路径，再是是 / 否
+        if (rq.Remove != null || rq.Ask != null) return (y + 44 + (RqHasFiles(rq) ? RqFilesH : 0) + 36 + RqBtnH + 40, y);   // 删除：封面下一行灰字，本地游戏再一行勾选 + 路径，再是是 / 否
         // 11-29 jinyu：切换游戏不再写说明段落（两张封面 + 箭头已经说清楚），提示直接在封面下面
         float textBottom = y;
         float warnBottom = y + 44;
@@ -336,8 +341,8 @@ public sealed partial class WallStage
             ds.FillRoundedRectangle(0, 0, RqW, h, 60, 60, RsBg);
             if (CocoonPalette.Dark) DkEdge(ds, 0, 0, RqW, h, 60);
             RqHeaderPill(ds, 37, 37);
-            bool del = rq.Remove != null;
-            string title = del ? (rq.Remove!.Platform == "steam" ? "是否卸载？" : "是否删除？") : sw ? "切换游戏" : "退出游戏";
+            bool ask = rq.Ask != null, del = rq.Remove != null || ask;
+            string title = ask ? rq.Ask! : del ? (rq.Remove!.Platform == "steam" ? "是否卸载？" : "是否删除？") : sw ? "切换游戏" : "退出游戏";
             using (var tf = new CanvasTextFormat { FontFamily = RmFont(title), FontSize = 48, FontWeight = RsWt(title), VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap })
                 ds.DrawText(title, new Windows.Foundation.Rect(132, 37, 600, 74), RmInk, tf);
             // 封面下的投影（封面本身是单独的精灵）
@@ -348,14 +353,14 @@ public sealed partial class WallStage
                 RqArrow(ds, RqW / 2, RqCoverY + RqCoverH / 2);
             }
             if (del && RqHasFiles(rq)) using (ApHost(rq.Card, "rq")) RqPaintFiles(ds, rq);
-            string warn = del ? RqDeleteNote(rq) : rq.Failed ? "没能结束游戏，可以再试一次" : "未保存的进度会丢失";
+            string warn = ask ? rq.AskNote ?? "" : del ? RqDeleteNote(rq) : rq.Failed ? "没能结束游戏，可以再试一次" : "未保存的进度会丢失";
             using (var wf = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 32, FontWeight = new Windows.UI.Text.FontWeight(500), HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center })
                 ds.DrawText(warn, new Windows.Foundation.Rect(0, rq.TextBottom, RqW, 44), rq.Failed ? RmRed : RsSub, wf);
             float by = h - 40 - RqBtnH;
             if (del)
             {
                 RqButton(ds, 37, by, 404, "B", "否", green: false, busy: false);
-                RqButton(ds, 479, by, 404, "A", "是", green: true, busy: false, red: true);
+                RqButton(ds, 479, by, 404, "A", "是", green: true, busy: false, red: !ask || rq.AskRed, accent: ask && !rq.AskRed);
             }
             else if (sw)
             {
@@ -437,7 +442,7 @@ public sealed partial class WallStage
         rq.Closing = true;
         _rq = null;
         // 删除确认开在游戏菜单上面：关掉时菜单还在，背景继续糊着
-        if (!rq.OverCc && _rm == null) RwBackdropFx(rq.Page, false, instant || Reduced ? 1 : 150);
+        if (!rq.OverCc && _rm == null && _rs == null) RwBackdropFx(rq.Page, false, instant || Reduced ? 1 : 150);
         void Drop()
         {
             (rq.Root.Parent as ContainerVisual)?.Children.Remove(rq.Root);
@@ -456,6 +461,7 @@ public sealed partial class WallStage
     private void RqActivate()
     {
         if (_rq is not { } rq || rq.Busy) return;
+        if (rq.Ask != null) { Cue(Sfx.Activate); RqClose(instant: true); rq.AskYes?.Invoke(); return; }
         if (rq.Remove != null) { if (rq.OnFiles) RqToggleFiles(); else RqDeleteYes(rq); return; }
         _ = RqQuit(rq, rq.Next);
     }

@@ -57,6 +57,12 @@ public sealed partial class WallStage
         public Action<int>? ToggleOpt;
         /// <summary>画的时候填：展开着时焦点在第几个选项（-1 = 没展开）。</summary>
         public int OpenSel = -1;
+        /// <summary>12-17 OptiScaler：Info 的值换色（生效绿 / 不可注入橙）。</summary>
+        public Color? Tint;
+        /// <summary>Pick 的胶囊只显示一个键（Insert 键），不画下拉三角；Pulse = 录键中，胶囊里的字一呼一吸。</summary>
+        public bool KeyPill, Pulse;
+        /// <summary>Action 正在做（一键注入 / 移除）：右边转圈。</summary>
+        public bool Busy;
     }
 
     private sealed class RsPage
@@ -95,6 +101,8 @@ public sealed partial class WallStage
         public bool Full;
         /// <summary>B 先交给页面自己（两栏页：焦点在右列时 B 回左列）；返回 true = 页面处理了，不退页。</summary>
         public Func<bool>? BackHook;
+        /// <summary>12-17：只读的 Info 行不进焦点（上下跳过、点按不选）；一行能操作的都没有就不显示焦点框。</summary>
+        public bool SkipInfo;
     }
 
     private sealed class RsState
@@ -264,6 +272,7 @@ public sealed partial class WallStage
         if (_rs is not { } rs) return;
         page.Rows = page.Build();
         page.Sel = Math.Clamp(page.Sel, 0, Math.Max(0, page.Rows.Count - 1));
+        RsFixSel(page);
         rs.Stack.Add(page);
         rs.DiscardArmed = false;
         rs.AppliedFocus = null;
@@ -788,7 +797,7 @@ public sealed partial class WallStage
             ds.DrawText(row.Title, textX, y + 20, RsSub, lf);
             string v = string.IsNullOrWhiteSpace(row.Value) ? "未设置" : row.Value!.Replace('\n', ' ');
             using var vf = new CanvasTextFormat { FontFamily = RmFont(v), FontSize = 40, FontWeight = RsWt(v), WordWrapping = CanvasWordWrapping.NoWrap, TrimmingGranularity = CanvasTextTrimmingGranularity.Character, TrimmingSign = CanvasTrimmingSign.Ellipsis };
-            ds.DrawText(v, new Windows.Foundation.Rect(textX, y + 62, 1520 - textX, 60), string.IsNullOrWhiteSpace(row.Value) ? Ck(Color.FromArgb(255, 0x9A, 0x9C, 0xA3)) : ink, vf);
+            ds.DrawText(v, new Windows.Foundation.Rect(textX, y + 62, 1520 - textX, 60), string.IsNullOrWhiteSpace(row.Value) ? Ck(Color.FromArgb(255, 0x9A, 0x9C, 0xA3)) : row.Tint ?? ink, vf);
             if (row.Kind == RsKind.Field) RsGlyph(ds, row.Key == "released" ? "calendar" : "pencil", 1748, cy, RmInk, 0.8f);
             return;
         }
@@ -827,6 +836,12 @@ public sealed partial class WallStage
         {
             case RsKind.Nav:
             {
+                if (row.Value is { Length: > 0 } nav)
+                {
+                    // 12-17：右边 ▸ 前一行灰色短状态（OptiScaler：可注入 / 已注入 / 生效…）
+                    using var nf = new CanvasTextFormat { FontFamily = RmFont(nav), FontSize = 34, FontWeight = RsWt(nav, 500), HorizontalAlignment = CanvasHorizontalAlignment.Right, VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap };
+                    ds.DrawText(nav, new Windows.Foundation.Rect(1000, y, 718, RsRowH), RsSub, nf);
+                }
                 using var pb = new CanvasPathBuilder(ds.Device);
                 pb.BeginFigure(1744, cy - 9); pb.AddLine(1754, cy); pb.AddLine(1744, cy + 9); pb.EndFigure(CanvasFigureLoop.Closed);
                 using var tri = CanvasGeometry.CreatePath(pb);
@@ -844,11 +859,15 @@ public sealed partial class WallStage
             case RsKind.Pick:
             {
                 // 下拉框：白色胶囊、一圈很淡的投影和细描边，当前值、右边小三角（Cocoon 的「Android (None) ▾」）
+                if (row.KeyPill) { RsPaintKeyPill(ds, 1340, cy - 42, 436, 84, row.Value ?? "", row.Pulse); break; }
                 bool open = row.OpenSel >= 0 && row.Options is { Length: > 0 };
                 RsPaintPickPill(ds, 1340, cy - 42, 436, 84, row.Value ?? "", open, 36);
                 if (open) RsPaintOptions(ds, row, y);
                 break;
             }
+            case RsKind.Action when row.Busy:
+                RsSpinner(ds, 1720, cy, 20, RsSub);
+                break;
             case RsKind.Action when row.Value is { Length: > 0 } val:
             {
                 using var vf = new CanvasTextFormat { FontFamily = RmFont(val), FontSize = 36, FontWeight = new Windows.UI.Text.FontWeight(500), HorizontalAlignment = CanvasHorizontalAlignment.Right, VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap };
@@ -862,6 +881,29 @@ public sealed partial class WallStage
     /// 展开的下拉：胶囊下面一张白色圆角卡片（投影、细描边），一项一行，行间细线；
     /// 单选：当前值用强调色字；多选：右边一个勾（选中是紫色渐变圆 + 白勾，没选是灰圈），焦点那一行垫淡紫底（照 Cocoon 视频）。
     /// </summary>
+    /// <summary>12-17 一个键的胶囊（Insert 键）：和下拉框同一块灰色胶囊，字居中、不画三角；pulse = 录键中，字一呼一吸（1.2 s 一周）。</summary>
+    private void RsPaintKeyPill(CanvasDrawingSession ds, float px, float py, float pw, float ph, string val, bool pulse)
+    {
+        DkRaised(ds, px, py, pw, ph, ph / 2);
+        float a = pulse ? 0.55f + 0.45f * MathF.Cos((float)(Environment.TickCount64 % 1200) / 1200f * MathF.Tau) : 1;
+        var ink = RmInk;
+        using var vf = new CanvasTextFormat { FontFamily = RmFont(val), FontSize = 36, FontWeight = RsWt(val), HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap, TrimmingGranularity = CanvasTextTrimmingGranularity.Character, TrimmingSign = CanvasTrimmingSign.Ellipsis };
+        ds.DrawText(val, new Windows.Foundation.Rect(px + 24, py, pw - 48, ph), Color.FromArgb((byte)(ink.A * a), ink.R, ink.G, ink.B), vf);
+    }
+
+    /// <summary>转圈（忙）：淡色整圈 + 一段 0.9π 的弧，角度跟着时间转（重画时才动）。</summary>
+    private static void RsSpinner(CanvasDrawingSession ds, float cx, float cy, float r, Color ink)
+    {
+        ds.DrawCircle(cx, cy, r, Color.FromArgb(60, ink.R, ink.G, ink.B), 5);
+        float a0 = (float)(Environment.TickCount64 % 900) / 900f * MathF.Tau;
+        using var pb = new CanvasPathBuilder(ds.Device);
+        pb.BeginFigure(cx + r * MathF.Cos(a0), cy + r * MathF.Sin(a0));
+        pb.AddArc(new Vector2(cx, cy), r, r, a0, MathF.PI * 0.9f);
+        pb.EndFigure(CanvasFigureLoop.Open);
+        using var arc = CanvasGeometry.CreatePath(pb);
+        ds.DrawGeometry(arc, ink, 5, RwRoundStroke);
+    }
+
     /// <summary>下拉框的胶囊：白底、很淡的投影和细描边，当前值，右边小三角（展开时朝上）。右侧栏的选项行也用这一个。</summary>
     private void RsPaintPickPill(CanvasDrawingSession ds, float px, float py, float pw, float ph, string val, bool open, float fontSize, bool text = true, bool glass = false)
     {
@@ -974,6 +1016,13 @@ public sealed partial class WallStage
                 ds.FillGeometry(placed, ink);
                 break;
             }
+            case "keyboard":
+                // 键盘：圆角外框 + 两排小键 + 空格条
+                ds.DrawRoundedRectangle(cx - 32, cy - 21, 64, 42, 7, 7, ink, 5);
+                for (int kx = 0; kx < 5; kx++) ds.FillRoundedRectangle(cx - 22 + kx * 9.5f, cy - 11, 6, 6, 1.5f, 1.5f, ink);
+                for (int kx = 0; kx < 4; kx++) ds.FillRoundedRectangle(cx - 18 + kx * 10, cy - 1, 6, 6, 1.5f, 1.5f, ink);
+                ds.FillRoundedRectangle(cx - 14, cy + 9, 28, 5, 2, 2, ink);
+                break;
             case "calendar":
                 ds.DrawRoundedRectangle(cx - 22, cy - 18, 44, 40, 5, 5, ink, 5);
                 ds.FillRectangle(cx - 22, cy - 18, 44, 10, ink);
@@ -1202,7 +1251,7 @@ public sealed partial class WallStage
         else center = new Vector2(RsListX + RsListW / 2, RsRowY(rs, page.Sel) + RsRowH / 2);
         float sw = W + RmCurPad * 2, sh = H + RmCurPad * 2;
         var to = new Vector3(center.X - sw / 2, center.Y - sh / 2, 0);
-        bool show = fr != null || (page.Rows.Count > 0 && page.Paint == null);
+        bool show = fr != null || (page.Rows.Count > 0 && page.Paint == null && RsFocusable(page, page.Sel));
         if (MathF.Abs(rs.CurW - W) > 0.5f || MathF.Abs(rs.CurH - H) > 0.5f || boxChanged)
         {
             float ow = rs.CurW, oh = rs.CurH;
@@ -1281,6 +1330,7 @@ public sealed partial class WallStage
             return;
         }
         int j = page.Sel + (dir == Direction.Down ? 1 : -1);
+        while (page.SkipInfo && j >= 0 && j < page.Rows.Count && !RsFocusable(page, j)) j += dir == Direction.Down ? 1 : -1;
         if (j < 0 || j >= page.Rows.Count) { Cue(Sfx.Bump); return; }
         int top = page.Top;
         page.Sel = j;
@@ -1752,21 +1802,54 @@ public sealed partial class WallStage
         _gsState = null;
         _gsLosslessError = null;
         _rsOwnsGs = true;
-        _upFor = null;   // 超分与补帧：每次打开重新读
+        _upFor = g.Id;   // OptiScaler：每次打开重新读（▸ 前的状态字也要）
+        _upState = null;
+        _ = UpLoad(g);
         _ = GsLoad();
         RsPage Sub(string title, int cat, params string[] sections) => new() { Title = title, Build = () => RsFromGs(cat, sections) };
-        return new RsPage
+        RsPage? self = null;
+        return self = new RsPage
         {
             Title = "游戏配置",
+            Click = RsTapRows(() => self!),
             Build = () => new()
             {
-                new RsRow { Kind = RsKind.Nav, Icon = "upscale", Title = UpSection, Press = () => RsPush(Sub(UpSection, 1, UpSection)) },
+                UpNavRow(g),
                 new RsRow { Kind = RsKind.Nav, Icon = "duck", Title = "小黄鸭", Press = () => RsPush(Sub("小黄鸭", 1, "小黄鸭（Lossless Scaling）")) },
                 new RsRow { Kind = RsKind.Nav, Icon = "magpie", Title = "Magpie", Press = () => RsPush(Sub("Magpie", 1, "Magpie")) },
-                new RsRow { Kind = RsKind.Nav, Icon = "pad", Title = "手柄档位", Press = () => RsPush(Sub("手柄档位", 2, "手柄档案", "预设")) },
+                new RsRow { Kind = RsKind.Nav, Icon = "pad", Title = "手柄档位", Press = () => RsPush(new RsPage { Title = "手柄档位", Build = () => RsFromGs(2, "手柄档案", "预设").Concat(RsPadBindings()).ToList() }) },
                 new RsRow { Kind = RsKind.Nav, Icon = "power", Title = "功耗档位", Press = () => RsPush(Sub("功耗档位", 0, "功耗", "帧率上限（RTSS）", "性能显示（RTSS）")) },
             },
         };
+    }
+
+    /// <summary>
+    /// 12-17 手柄档位（游戏配置档）：这款游戏配置档里改过的键，一键一行（「M1 / Insert」「View + LB / Insert」）；
+    /// OptiScaler 录的 Insert 键也在这份配置档里，所以在这里能看到。原样发自己的键不列。
+    /// </summary>
+    private IEnumerable<RsRow> RsPadBindings()
+    {
+        if (_gsPadFor == null || _gpLayout?["buttons"] is not JsonObject buttons) yield break;
+        bool first = true;
+        foreach (var src in GpLayoutSources)
+        {
+            if (buttons[src] is not JsonArray acts) continue;
+            foreach (var a in acts.OfType<JsonObject>())
+            {
+                var cmd = a["command"];
+                string type = Str(cmd?["type"]) ?? "none", trig = Str(a["trigger"]) ?? "regular";
+                if (type == "none" || trig == "regular" && type == "gamepad" && Str(cmd?["button"]) == src) continue;
+                string name = GpNativeName(src);
+                string title = trig switch
+                {
+                    "chord" => $"{GpNativeName(Str(a["chordWith"]) ?? "")} + {name}",
+                    "long" => $"长按 {name}", "double" => $"双击 {name}", "start" => $"按下 {name}", "release" => $"松开 {name}",
+                    _ => name,
+                };
+                yield return new RsRow { Kind = RsKind.Info, Title = title, Value = GpCommandText(cmd), Break = first };
+                first = false;
+            }
+        }
     }
 
     /// <summary>游戏设置的状态变了（读好了 / 改了一项）：二级页开着就按新状态重排当前页。</summary>
@@ -1776,9 +1859,37 @@ public sealed partial class WallStage
         var page = rs.Stack[^1];
         page.Rows = page.Build();
         page.Sel = Math.Clamp(page.Sel, 0, Math.Max(0, page.Rows.Count - 1));
+        RsFixSel(page);
         RsPaint(rs);
         RsCursorTo(rs, move: false);
     }
+
+    private static bool RsFocusable(RsPage page, int i) => !page.SkipInfo || i < page.Rows.Count && page.Rows[i].Kind != RsKind.Info;
+
+    /// <summary>SkipInfo 页：焦点落在只读行上时挪到第一行能操作的（没有就留在原处，焦点框不显示）。</summary>
+    private static void RsFixSel(RsPage page)
+    {
+        if (!page.SkipInfo || RsFocusable(page, page.Sel)) return;
+        int first = page.Rows.FindIndex(r => r.Kind != RsKind.Info);
+        if (first >= 0) page.Sel = first;
+    }
+
+    /// <summary>12-17 触屏：列表页点一行 = 焦点移过去并按 A（只读行不理）。给 RsPage.Click 用。</summary>
+    private Func<float, float, bool> RsTapRows(Func<RsPage> page) => (tx, ty) =>
+    {
+        if (_rs is not { } rs || rs.Stack.Count == 0 || rs.Stack[^1] != page()) return false;
+        var p = rs.Stack[^1];
+        if (tx < RsListX || tx > RsListX + RsListW) return false;
+        foreach (var (i, y) in rs.Layout)
+        {
+            if (ty < y || ty > y + RsHi(p, i)) continue;
+            if (!RsFocusable(p, i) || p.Rows[i].Kind == RsKind.Info) { Cue(Sfx.Bump); return false; }
+            if (p.Sel != i) { p.Sel = i; RsCursorTo(rs, move: true); }
+            RsActivate();
+            return false;
+        }
+        return false;
+    };
 }
 
 [System.Text.Json.Serialization.JsonSerializable(typeof(Dictionary<string, Dictionary<string, string>>))]

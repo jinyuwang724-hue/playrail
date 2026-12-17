@@ -615,6 +615,7 @@ public sealed partial class WallStage
     private bool CsClick(double sx, double sy)
     {
         if (_cs?.Page is not { } p) return false;
+        if (_rq != null) { var (qx, qy) = CsLocal(sx, sy); RqClick(qx, qy); return true; }   // 退出 / 删除 / 确认小窗：点按钮（开在二级页上面时也先给小窗）
         if (_rs is { } rsOpen && _rsEditing == null && rsOpen.Stack.Count > 0)
         {
             // 二级页：点左上「B ←」退一层；自绘页（成就）自己处理点按
@@ -623,7 +624,6 @@ public sealed partial class WallStage
             if (rsOpen.Stack[^1].Click is { } click && click(tx, ty)) { Cue(Sfx.Nav); RsPaint(rsOpen); }
             return true;
         }
-        if (_rq != null) { var (qx, qy) = CsLocal(sx, sy); RqClick(qx, qy); return true; }   // 退出 / 删除小窗：点按钮
         if (_rm != null || _rs != null || SpOpenNow || LsOpenNow) return true;   // 菜单 / 二级页开着：点到后面的卡片不算
         var (x, y) = CsLocal(sx, sy);
         if (CgClick(p, x, y)) return true;

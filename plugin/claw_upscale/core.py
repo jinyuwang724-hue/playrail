@@ -99,7 +99,10 @@ def apply(key, **kw):
     comps = components.ensure_all(p["channel"])
     entry = load_scan().get(key)
     result = install.apply(p, comps, entry)
-    set_verdict(key, verdict="applied", why="", version=comps["optiscaler"]["tag"])
+    # a fresh injection starts a fresh verdict: no run (session) yet
+    data = verdicts()
+    data[key] = {"verdict": "applied", "why": "", "version": comps["optiscaler"]["tag"], "at": int(time.time())}
+    _write("state.json", data)
     return {"plan": p, **result}
 
 

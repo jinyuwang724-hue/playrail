@@ -115,6 +115,41 @@ public sealed partial class WallStage
 
     // ---------------- 确认小窗 ----------------
 
+    /// <summary>
+    /// 12-17 通用「是 / 否」小窗（和删除确认同一个：标题、封面、一行灰字、白色「Ⓑ 否」+「Ⓐ 是」，点按钮 / 点窗外也行）。
+    /// 二级页（游戏配置）开着时挂在它上面；按「是」先收掉小窗再做 yes。
+    /// </summary>
+    private void RqAsk(LibraryItem g, string title, string? note, Action yes, bool red = false)
+    {
+        if (_cs?.Page is not { } p || _rq != null) { Cue(Sfx.Bump); return; }
+        Cue(Sfx.ModalShow);
+        var root = G.Container(relative: false);
+        root.Size = new Vector2(CsW, CsH);
+        var scrim = G.Sprite(G.Solid(RmScrim), relative: false);
+        scrim.Size = new Vector2(CsW, CsH);
+        SpriteVisual Sp() => G.Sprite(G.C.CreateSurfaceBrush(), relative: false);
+        var rq = new RqState { Root = root, Scrim = scrim, Card = Sp(), Icon = Sp(), Page = p, Ask = title, AskNote = note, AskItem = g, AskYes = yes, AskRed = red };
+        _rq = rq;
+        root.Children.InsertAtTop(scrim);
+        root.Children.InsertAtTop(rq.Card);
+        root.Children.InsertAtTop(rq.Icon);
+        _cs.Root.Children.InsertAtTop(root);
+        if (_rm == null && _rs == null) RwBackdropFx(p, true, Reduced ? 1 : 230);
+        (rq.H, rq.TextBottom) = RqMeasure(rq);
+        float h = rq.H, x0 = (CsW - RqW) / 2, y0 = (CsH - h) / 2;
+        RqPlaceIcon(rq.Icon, ref rq.IconSurf, g, x0 + RqW / 2 - RqCoverW / 2, y0 + RqCoverY);
+        RqPaint(rq);
+        if (Reduced) return;
+        scrim.Opacity = 0;
+        scrim.StartAnimation("Opacity", CsS(1, 230, Bezier.EaseOut));
+        rq.Card.Opacity = 0;
+        rq.Card.Scale = new Vector3(0.94f, 0.94f, 1);
+        rq.Card.StartAnimation("Opacity", CsS(1, 80, Bezier.EaseOut));
+        rq.Card.StartAnimation("Scale", CsV3(Vector3.One, 160, new Bezier(0.22f, 1f, 0.36f, 1f)));
+        rq.Icon.Opacity = 0;
+        rq.Icon.StartAnimation("Opacity", CsS(1, 150, Bezier.EaseOut, 50));
+    }
+
     /// <summary>弹「是否删除？」。overCc = 从控制中心（设置页）里开的：挂到最上层，不糊首页。</summary>
     private void RqShowDelete(LibraryItem g, bool overCc, Action? done = null)
     {
@@ -182,7 +217,7 @@ public sealed partial class WallStage
         float by = y0 + h - 40 - RqBtnH;
         if (y < by || y > by + RqBtnH) return;
         bool left = x < x0 + RqW / 2;
-        if (rq.Remove != null) { if (left) RqBack(); else RqActivate(); return; }
+        if (rq.Remove != null || rq.Ask != null) { if (left) RqBack(); else RqActivate(); return; }
         if (rq.Next != null && left) { RqY(); return; }
         RqActivate();
     }

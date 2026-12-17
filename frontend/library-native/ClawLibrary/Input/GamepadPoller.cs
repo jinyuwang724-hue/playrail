@@ -97,7 +97,7 @@ public sealed unsafe class GamepadPoller : IDisposable
         _thread.Start();
     }
 
-    private void Post(Action a) => _dq.TryEnqueue(() => { try { if (!_stop && _foreground() && !_stage.GamepadInputBlocked) a(); } catch (Exception ex) { Log.Error("pad action", ex); } });
+    private void Post(Action a) => _dq.TryEnqueue(() => { try { if (!_stop && _foreground() && !_stage.GamepadInputBlocked && !_stage.PadCapture) a(); } catch (Exception ex) { Log.Error("pad action", ex); } });
 
     private bool _activityActive;
     private long _activityNext;

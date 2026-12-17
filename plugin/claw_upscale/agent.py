@@ -14,7 +14,7 @@ import asyncio
 import os
 import threading
 
-from . import core, install, plan as plan_mod
+from . import core, install, insert as insert_mod, plan as plan_mod
 
 _lock = threading.Lock()          # one apply / rollback at a time
 SCREEN = (1920, 1200)             # Claw 8 EX panel; render sizes keep 16:10
@@ -99,7 +99,12 @@ def state(game):
         upscaler = "native"
     v = core.verdicts().get(key, {})
     rt = core.runtime_records().get(key, {})
+    injectable = status in ("ready", "native")
     return {
+        # the panel (游戏配置 › OptiScaler): can it go in, is it in, did the last real run use it
+        "injectable": injectable, "reason": None if injectable else _short_reason(status, base.get("reasons", []), entry),
+        "injected": inst["installed"], "run": _run_result(v, base, inst["installed"]),
+        "padExe": os.path.basename(entry.get("exe") or "") or None,
         "key": key, "name": entry.get("name"), "appid": entry.get("appid"),
         "status": status,                       # ready | native | needs_mod | unsupported | blocked
         "reasons": base.get("reasons", []), "risk": base.get("risk", []),
@@ -115,6 +120,34 @@ def state(game):
         "upscalerActive": v.get("upscalers") or rt.get("upscalers"), "fgActive": rt.get("fg_active"),
         "launch": base.get("launch"),
     }
+
+
+def _short_reason(status, reasons, entry):
+    """One short line for 「原因」 (the plan's reasons are for logs)."""
+    text = " ".join(reasons or [])
+    if status == "unsupported":
+        return "只有 DLSS 1" if "DLSS 1" in text else "游戏没有超分接口"
+    if status == "needs_mod":
+        return "需要先装 mod"
+    for needle, short in (("32 位", "32 位程序"), ("找不到游戏主程序", "找不到主程序"),
+                          ("别人装的 OptiScaler", "已有别的 OptiScaler"), ("兼容表标注不可用", "兼容表标注不可用"),
+                          ("代理名都被", "代理 DLL 名被占用"), ("上次验证失败", "注入后游戏崩溃过")):
+        if needle in text:
+            return short
+    return reasons[0][:24] if reasons else "不支持"
+
+
+def _run_result(v, base, injected):
+    """Only after a real run with OptiScaler in place (the watcher writes `session` on exit)."""
+    if not injected or not v.get("session"):
+        return None
+    if v.get("verdict") == "verified":
+        return {"ok": True, "why": None}
+    session = v.get("session") or {}
+    if session.get("log_verdict") == "not_loaded" or (session.get("proxy_loaded") is False):
+        return {"ok": False, "why": "OptiScaler 没被游戏加载"}
+    tech = {"DLSS": "DLSS", "XeSS": "XeSS"}.get(base.get("input"), "FSR" if str(base.get("input") or "").startswith("FSR") else "超分")
+    return {"ok": False, "why": "游戏内没开 " + tech}
 
 
 def set_values(game, changes):
@@ -197,21 +230,166 @@ def on_launch(value):
         return {"key": key, **core.pre_launch(key)}
 
 
+# ---- Insert on the pad: this game's pad layout (手柄档位 › 游戏配置档) ----------------------------------
+
+async def _with_insert(service, st):
+    """Add the game's current Insert binding (read from its pad layout) to a state."""
+    layer = getattr(service, "_input", None)
+    exe = st.get("padExe")
+    found = None
+    if layer is not None and exe:
+        try:
+            found = insert_mod.find(await asyncio.to_thread(layer.layouts.get, exe))
+        except ValueError:
+            found = None
+    st["insert"] = insert_mod.label(found)
+    st["insertKey"] = found
+    return st
+
+
+def _layer_and_exe(service, key):
+    layer = getattr(service, "_input", None)
+    if layer is None:
+        raise RuntimeError("后台没有手柄输入层")
+    exe = os.path.basename((core.load_scan().get(key) or {}).get("exe") or "")
+    if not exe:
+        raise ValueError("找不到这款游戏的程序")
+    return layer, exe
+
+
+async def insert_set(service, game, binding, force=False):
+    """Record a key / combo as Insert in this game's pad layout. A key that already does something
+    returns {"conflict": text} unless force (the panel asks 是/否 first)."""
+    key = _key(game)
+    binding = insert_mod.validate(binding)
+    layer, exe = _layer_and_exe(service, key)
+    prefs = _prefs(key)
+    own = await asyncio.to_thread(layer.layouts.get, exe)
+    created = own is None
+    base = own or await asyncio.to_thread(layer.layouts.get) or _input_default(layer)
+    clean = insert_mod.strip(base, (prefs.get("insertPad") or {}).get("added"))
+    if not force:
+        what = insert_mod.conflict(clean, binding)
+        if what:
+            return {"conflict": what, "key": insert_mod.label(binding)}
+    layout, added = insert_mod.bind(clean, binding)
+    await layer.save_layout(layout, exe)
+    _save_prefs(key, {"insertPad": {"exe": exe, "added": added,
+                                    "created": bool(created or (prefs.get("insertPad") or {}).get("created"))}})
+    return await _with_insert(service, await asyncio.to_thread(state, key))
+
+
+async def insert_clear(service, key):
+    """Take the Insert binding out again; a layout the injection created goes back to 全局."""
+    try:
+        layer, exe = _layer_and_exe(service, key)
+    except (RuntimeError, ValueError):
+        return
+    mark = _prefs(key).get("insertPad") or {}
+    own = await asyncio.to_thread(layer.layouts.get, exe)
+    if own is not None:
+        clean = insert_mod.strip(own, mark.get("added"))
+        if mark.get("created"):
+            glob = await asyncio.to_thread(layer.layouts.get) or _input_default(layer)
+            if _same_layout(clean, insert_mod.strip(glob)):
+                clean = None   # nothing of the user's own in it: the game uses 全局 again
+        if clean is None or clean != own:
+            await layer.save_layout(clean, exe)
+    _save_prefs(key, {"insertPad": None})
+
+
+def _same_layout(a, b):
+    keep = lambda x: {k: v for k, v in (x or {}).items() if k != "name"}
+    return keep(a) == keep(b)
+
+
+def _input_default(layer):
+    """The input layer's own empty layout (its module is loaded by file path, not in sys.modules)."""
+    return type(layer).__init__.__globals__["default_layout"]()
+
+
+# ---- recording M1 / M2: the firmware sends them as F22 / F23 while the panel listens ------------------
+
+_RECORD_FILE = "record-backkeys.json"
+_OWN_CODES = {"m1": [0x9D], "m2": [0x9C]}   # KEY_F22 / KEY_F23 in the pad's code table
+_record_restore = None
+
+
+async def record_back_keys(service, on):
+    """on: M1 / M2 -> F22 / F23 (unless the input layer already holds them), originals kept on disk;
+    off (or 30 s later): put the originals back."""
+    global _record_restore
+    pad = getattr(service, "_gamepad", None)
+    if pad is None:
+        return {"backKeys": False}
+    if _record_restore and not _record_restore.done():
+        _record_restore.cancel()
+    saved = core._read(_RECORD_FILE, {})
+    if not on:
+        for back, codes in saved.items():
+            try:
+                await service.set_back_key(back, codes)
+            except Exception:
+                logging_.exception("upscale: back key %s not restored", back)
+        if saved:
+            core._write(_RECORD_FILE, {})
+        return {"backKeys": False}
+    st = await pad.read()
+    if not st.get("available"):
+        return {"backKeys": False}
+    taken = set((getattr(service, "_input", None) and service._input._firmware_record().get("items") or {}))
+    for back in ("m1", "m2"):
+        codes = (st.get("backKeys") or {}).get(back, {}).get("codes") or []
+        if back in taken or codes == _OWN_CODES[back] or back in saved:
+            continue
+        saved[back] = codes
+        core._write(_RECORD_FILE, saved)
+        await service.set_back_key(back, _OWN_CODES[back])
+
+    async def later():
+        await asyncio.sleep(30)
+        await record_back_keys(service, False)
+    _record_restore = asyncio.ensure_future(later())
+    return {"backKeys": True}
+
+
+logging_ = None
+
+
 def hook(service_module, methods, logging):
     """Add the front-end methods and the launch hook to the agent. Never raises."""
+    global logging_
+    logging_ = logging
     try:
         Service = service_module.Service
 
         async def upscale_state(self, game):
-            return await asyncio.to_thread(state, game)
+            if (_record_restore is None or _record_restore.done()) and core._read(_RECORD_FILE, {}):
+                await record_back_keys(self, False)   # a recording the panel never ended (library closed)
+            return await _with_insert(self, await asyncio.to_thread(state, game))
 
         async def upscale_set(self, game, changes):
-            return await asyncio.to_thread(set_values, game, changes)
+            result = await asyncio.to_thread(set_values, game, changes)
+            if isinstance(changes, dict) and changes.get("enabled") is False and not result.get("injected"):
+                try:
+                    await insert_clear(self, result["key"])
+                except Exception:
+                    logging.exception("upscale: insert binding not removed")
+            return await _with_insert(self, result)
 
         async def upscale_tags(self):
             return await asyncio.to_thread(tags)
 
-        for fn in (upscale_state, upscale_set, upscale_tags):
+        async def upscale_insert(self, game, binding=None, force=False):
+            if binding is None:
+                await insert_clear(self, _key(game))
+                return await _with_insert(self, await asyncio.to_thread(state, game))
+            return await insert_set(self, game, binding, bool(force))
+
+        async def upscale_record(self, on):
+            return await record_back_keys(self, bool(on))
+
+        for fn in (upscale_state, upscale_set, upscale_tags, upscale_insert, upscale_record):
             setattr(Service, fn.__name__, fn)
             methods.add(fn.__name__) if isinstance(methods, set) else methods.update({fn.__name__: None})
 

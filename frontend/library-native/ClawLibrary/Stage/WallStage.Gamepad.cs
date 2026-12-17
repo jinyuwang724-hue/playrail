@@ -335,7 +335,7 @@ public sealed partial class WallStage
             _gpError = "连不上工具箱后台";
         }
         finally { _gpBusy = false; }
-        if (!_gpOpen) { if (_stOpen && _gsItem != null) Repaint(); return; }
+        if (!_gpOpen) { if (_stOpen && _gsItem != null) Repaint(); if (_rs != null) RsRefresh(); return; }
         BuildGpItems();
         PaintGpBody();
     }
@@ -757,7 +757,7 @@ public sealed partial class WallStage
     private void PaintGpBody()
     {
         // 游戏设置里的按键选择：画在设置页上
-        if (!_gpOpen) { if (_stOpen && _gsItem != null) Repaint(); return; }
+        if (!_gpOpen) { if (_stOpen && _gsItem != null) Repaint(); if (_rs != null) RsRefresh(); return; }
         if (_gp == null) return;
         if (CgpPaint()) return;
         GpUpdateMapScroll();
