@@ -40,11 +40,17 @@ public sealed partial class WallStage
                 }
                 break;
             case 2:
-                if (_prefs.CocoonBgPath is { Length: > 0 } cp && File.Exists(cp)) return new RwBgSrc(cp, WallpaperEngineSource.IsVideo(cp), false);
+                if (_prefs.CocoonBgPath is { Length: > 0 } cp && File.Exists(cp))
+                {
+                    if (WallpaperEngineSource.IsVideo(cp) && RwVideoCrashed(cp)) break;
+                    return new RwBgSrc(cp, WallpaperEngineSource.IsVideo(cp), false);
+                }
                 break;
         }
         if (_prefs.CocoonBg == 3 && WallpaperEngineSource.Current() is { } we)
         {
+            if (we.Video && RwVideoCrashed(we.File))
+                return new RwBgSrc(we.Preview ?? RwWallpaperPath(), false, false);
             // 12-18：WE 在跑就直接用它画好的画面（场景 / 网页也会动）；抓不了（或视频壁纸被 WE 暂停了）才自己播视频 / 用预览图
             if (!we.Video && WeLiveWindow(we) is { } h and not 0) return new RwBgSrc(we.File, false, false, Live: h);
             return new RwBgSrc(we.File, we.Video, false);
@@ -190,9 +196,39 @@ public sealed partial class WallStage
         public int Pw, Ph;
         public readonly TaskCompletionSource<CanvasBitmap?> First = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool Disposed;
+        public bool Broken;
+        public int Errors;
+        public long LastCopy;
     }
 
     private RwVideoState? _rwVideo;
+
+    private static string VideoGuardFile => Path.Combine(App.CacheDir, "video-guard");
+    private static string? _videoCrashed;
+
+    /// <summary>启动时读一次：上次开着这个视频时进程没活过 15 秒（崩了）。</summary>
+    private static bool RwVideoCrashed(string path)
+    {
+        try
+        {
+            _videoCrashed ??= File.Exists(VideoGuardFile) ? File.ReadAllText(VideoGuardFile).Trim() : "";
+            if (!string.Equals(_videoCrashed, path, StringComparison.OrdinalIgnoreCase)) return false;
+            if (!_videoCrashLogged) { _videoCrashLogged = true; Log.Warn($"video wallpaper skipped (library crashed while playing it last time): {path}"); }
+            return true;
+        }
+        catch { return false; }
+    }
+    private static bool _videoCrashLogged;
+
+    private void RwVideoGuard(string path)
+    {
+        try
+        {
+            File.WriteAllText(VideoGuardFile, path);
+            After(15000, () => { try { if (_rwVideo is { Disposed: false, Broken: false } v && v.Path == path) File.Delete(VideoGuardFile); } catch { } });
+        }
+        catch { }
+    }
 
     private RwVideoState RwVideoOpen(string path)
     {
@@ -206,13 +242,17 @@ public sealed partial class WallStage
         player.MediaFailed += (_, e) => { Log.Warn($"video wallpaper {path}: {e.ErrorMessage}"); st.First.TrySetResult(null); };
         player.Source = MediaSource.CreateFromUri(new Uri(path));
         _rwVideo = st;
+        RwVideoGuard(path);
         Log.Info($"video wallpaper open {path}");
         return st;
     }
 
     private void RwVideoFrame(RwVideoState st)
     {
-        if (st.Disposed) return;
+        if (st.Disposed || st.Broken) return;
+        long now = Environment.TickCount64;
+        if (st.First.Task.IsCompleted && now - st.LastCopy < 15) return;
+        st.LastCopy = now;
         try
         {
             var dev = G.Device;
@@ -244,8 +284,19 @@ public sealed partial class WallStage
                     ds.DrawImage(st.Frame, new Windows.Foundation.Rect((st.Pw - b.Width * cover) / 2, (st.Ph - b.Height * cover) / 2, b.Width * cover, b.Height * cover), b, 1, CanvasImageInterpolation.Linear);
                 }
             }
+            st.Errors = 0;
         }
-        catch (Exception ex) { Log.Warn($"video wallpaper frame: {ex.Message}"); }
+        catch (Exception ex)
+        {
+            if (++st.Errors <= 3 || st.Errors % 100 == 0) Log.Warn($"video wallpaper frame 0x{ex.HResult:X8}: {ex.Message} ({st.Errors})");
+            if (st.Errors >= 30)
+            {
+                // 一直拷不出来（显卡设备丢了 / 解码器不认）：停掉，背景留在最后一帧，别一直重试把驱动拖崩
+                st.Broken = true;
+                Log.Warn($"video wallpaper stopped after {st.Errors} frame errors: {st.Path}");
+                _dq.TryEnqueue(() => { try { st.Player?.Pause(); } catch { } });
+            }
+        }
     }
 
     /// <summary>首页那一页：把视频层插在壁纸上面、组件层下面（换页时跟着页面走）。</summary>

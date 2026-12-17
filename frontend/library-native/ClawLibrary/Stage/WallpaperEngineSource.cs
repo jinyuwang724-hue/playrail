@@ -10,7 +10,7 @@ namespace ClawLibrary.Stage;
 
 internal static class WallpaperEngineSource
 {
-    public sealed record Wall(string Type, string File, bool Video);
+    public sealed record Wall(string Type, string File, bool Video, string? Preview = null);
 
     public static bool Running()
     {
@@ -54,7 +54,8 @@ internal static class WallpaperEngineSource
             string type = (p?["type"]?.GetValue<string>() ?? "").ToLowerInvariant();
             string? main = p?["file"]?.GetValue<string>();
             string? preview = p?["preview"]?.GetValue<string>();
-            if (type == "video" && main != null && File.Exists(Path.Combine(folder, main))) return new Wall(type, Path.Combine(folder, main), true);
+            if (type == "video" && main != null && File.Exists(Path.Combine(folder, main)))
+                return new Wall(type, Path.Combine(folder, main), true, preview != null && IsImage(preview) && File.Exists(Path.Combine(folder, preview)) ? Path.Combine(folder, preview) : null);
             if (main != null && IsImage(main) && File.Exists(Path.Combine(folder, main))) return new Wall(type, Path.Combine(folder, main), false);
             if (preview != null && File.Exists(Path.Combine(folder, preview))) return new Wall(type, Path.Combine(folder, preview), false);
             return null;
