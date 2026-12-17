@@ -278,7 +278,7 @@ public sealed partial class WallStage
             }
             catch (ObjectDisposedException) { }
         }
-        st.First.TrySetResult(null);
+        if (!st.First.TrySetResult(null) && st.First.Task.Result is { } f0) f0.Dispose();   // 首帧归视频状态管，关了才放
     }
 
     /// <summary>不在首页 / 窗口退到后台时停播，回来再播（省电）。</summary>

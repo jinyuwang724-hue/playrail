@@ -362,7 +362,8 @@ public sealed partial class WallStage
             {
                 try
                 {
-                    if (rw.Disposed || gen != _rwBgGen) { bmp?.Dispose(); return; }   // 已经有更新的请求（翻得快）
+                    if (rw.Disposed || gen != _rwBgGen) { if (video == null) bmp?.Dispose(); return; }   // 已经有更新的请求（翻得快）
+                    if (video is { Disposed: true }) bmp = null;
                     if (_rwWall.Count > 0)
                     {
                         // 换了背景 / 缩放：旧的像素等淡完再释放
@@ -395,7 +396,7 @@ public sealed partial class WallStage
                     using (var ds = CanvasComposition.CreateDrawingSession(surf)) ds.DrawImage(sharp);
                     _rwWall[0] = (sharp, soft, surf);
                     _rwWallKey = key;
-                    bmp?.Dispose();
+                    if (video == null) bmp?.Dispose();   // 视频首帧是 RwVideoState 的，几次请求共用（12-18：先完成的那次把它释放了，后一次画背景就 ObjectDisposed，视频壁纸出不来），关视频时才释放
                     if (!_rwWall.ContainsKey(mode)) RwDeriveDim();
                     RwApplyWall(page, entry, mode);
                     if (video != null && mode == 0 && !video.Disposed) RwVideoAttach(page, video);

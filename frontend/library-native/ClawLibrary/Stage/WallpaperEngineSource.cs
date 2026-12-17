@@ -78,7 +78,7 @@ internal static class WallpaperEngineSource
         return null;
     }
 
-    private static IEnumerable<string> InstallDirs()
+    internal static IEnumerable<string> InstallDirs()
     {
         var libs = new List<string>();
         try
