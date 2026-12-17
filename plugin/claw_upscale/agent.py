@@ -11,12 +11,14 @@ Front-end calls (all return plain JSON):
 `game` is a key ("steam-2407270"), a Steam appid, or {"appId": ..} / {"exe": ..}.
 """
 import asyncio
+import json
+import logging
 import os
 import threading
 
 from . import core, install, insert as insert_mod, plan as plan_mod
 
-_lock = threading.Lock()          # one apply / rollback at a time
+_lock = core.LOCK                 # one apply / rollback / upgrade at a time (shared with the watcher)
 SCREEN = (1920, 1200)             # Claw 8 EX panel; render sizes keep 16:10
 RATIOS = [None, 1.5, 1.7, 2.0, 1.0]
 UPSCALER_LABEL = {"xess": "XeSS", "fsr4": "FSR4", "native": "原生"}
@@ -227,7 +229,59 @@ def on_launch(value):
             core.apply(key, profile=prefs.get("profile") or "xess", fg=prefs.get("fg") or "off",
                        ratio=prefs.get("ratio"), force=True)
             return {"key": key, "applied": True}
-        return {"key": key, **core.pre_launch(key)}
+        res = {"key": key, **core.pre_launch(key)}
+    # a newer stable release may be out: fetch it in the background, swap it in for games that aren't running
+    threading.Thread(target=refresh_and_upgrade, args=(key,), name="upscale-update", daemon=True).start()
+    return res
+
+
+def take_notice(game):
+    """Once, at the next launch after an automatic upgrade: the library shows it as a toast."""
+    try:
+        key = _key(game)
+    except ValueError:
+        return None
+    data = core._read("settings.json", {})
+    tag = data.get("games", {}).get(key, {}).pop("upgradeNotice", None)
+    if tag:
+        core._write("settings.json", data)
+        return "OptiScaler 已更新到 " + tag.lstrip("v")
+    return None
+
+
+def upgrade_idle(skip=(), log=None):
+    """Swap cached newer releases into every injected game that is not running now."""
+    from . import runtime
+    log = log or (lambda m: logging.info("upscale: %s", m))
+    try:
+        running = {exe for _, exe in runtime.processes()}
+    except Exception:
+        return
+    base = core.data_root() / "installs"
+    for m in sorted(base.glob("*/manifest.json")) if base.exists() else []:
+        try:
+            man = json.loads(m.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        key = man.get("key")
+        if not key or key in skip or man.get("state") != "applied" or not _prefs(key).get("enabled"):
+            continue
+        if os.path.basename(man.get("exe", "")).lower() in running:
+            continue
+        try:
+            with _lock:
+                core.upgrade(key, log=log)
+        except Exception as exc:
+            log(f"upgrade {key} error: {exc!r}")
+
+
+def refresh_and_upgrade(skip=None):
+    try:
+        from . import components
+        components.ensure_all("stable")   # GitHub via the system proxy; cached 6 h; offline keeps the cache
+    except Exception as exc:
+        logging.info("upscale: release check failed: %r", exc)
+    upgrade_idle(skip=(skip,) if skip else ())
 
 
 # ---- Insert on the pad: this game's pad layout (手柄档位 › 游戏配置档) ----------------------------------
@@ -389,7 +443,10 @@ def hook(service_module, methods, logging):
         async def upscale_record(self, on):
             return await record_back_keys(self, bool(on))
 
-        for fn in (upscale_state, upscale_set, upscale_tags, upscale_insert, upscale_record):
+        async def upscale_notice(self, game):
+            return await asyncio.to_thread(take_notice, game)
+
+        for fn in (upscale_state, upscale_set, upscale_tags, upscale_insert, upscale_record, upscale_notice):
             setattr(Service, fn.__name__, fn)
             methods.add(fn.__name__) if isinstance(methods, set) else methods.update({fn.__name__: None})
 
@@ -409,8 +466,7 @@ def hook(service_module, methods, logging):
         def warm():
             try:
                 core.scan()
-                from . import components
-                components.ensure_all("stable")
+                refresh_and_upgrade()
             except Exception:
                 logging.exception("upscale: warm-up failed")
         threading.Thread(target=warm, name="upscale-warm", daemon=True).start()

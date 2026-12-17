@@ -222,16 +222,22 @@ class Watcher:
         crashes = crash_events(os.path.basename(st["exe"]), st["start"])
         if not crashes:
             try:  # files are unlocked now: repair anything a game update replaced
-                core.pre_launch(key)
+                with core.LOCK:
+                    core.pre_launch(key)
             except Exception as exc:
                 self.log(f"repair {key}: {exc!r}")
         log = verify_log(key)
         session = {"lived": int(lived), "crash": bool(crashes), "log_verdict": log.get("verdict"),
                    "proxy_loaded": (st.get("info") or {}).get("proxy_loaded")}
         self.log(f"exit {key}: {session}")
+        if crashes and self.auto_rollback and (install.load_manifest(key) or {}).get("previous"):
+            with core.LOCK:   # crashed on a freshly upgraded release: back to the one that worked
+                core.revert_upgrade(key, log=self.log)
+            return
         if crashes:
             if self.auto_rollback:
-                core.rollback(key)
+                with core.LOCK:
+                    core.rollback(key)
             core.set_verdict(key, verdict="incompatible", why="装了 OptiScaler 后游戏崩溃", crash=crashes[0][:400],
                              session=session)
         elif log.get("verdict") == "upscaler_active":
@@ -242,6 +248,13 @@ class Watcher:
             core.set_verdict(key, verdict="verified", session=session)
         else:
             core.set_verdict(key, verdict="applied", why=log.get("why", "还没看到超分启用"), session=session)
+        if not crashes:
+            try:  # ran fine on this release: no way back needed; then a newer cached one goes in now
+                with core.LOCK:
+                    core.settle_upgrade(key)
+                    core.upgrade(key, log=self.log)
+            except Exception as exc:
+                self.log(f"upgrade {key}: {exc!r}")
 
     def run_forever(self):
         while not self._stop.is_set():

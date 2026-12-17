@@ -104,8 +104,14 @@ public sealed partial class WallStage
         HoldScreensaverForLaunch();
         Cue(Sfx.Launch);
         _homeMusic?.HoldForLaunch();
+        var upRequest = UpRequest(item);
         // 游戏设置里开了 Magpie 自动铺满的游戏：后台等它的窗口到前台（最多 90 秒）就套上这款游戏的画面效果
         _ = Task.Run(async () => {
+            try {   // 这款游戏的 OptiScaler 在上次关游戏后自动换了新正式版：启动时说一次
+                _agent ??= new AgentClient();
+                if (await _agent.Call("upscale_notice", upRequest) is JsonValue v && v.TryGetValue(out string? notice) && !string.IsNullOrEmpty(notice))
+                    _dq.TryEnqueue(() => Toast(notice));
+            } catch (Exception ex) { Log.Warn($"upscale notice: {ex.Message}"); }
             try {
                 _agent ??= new AgentClient();
                 await _agent.Call("note_game_launch", new System.Text.Json.Nodes.JsonObject {
