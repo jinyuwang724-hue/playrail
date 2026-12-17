@@ -42,6 +42,9 @@ public sealed partial class WallStage
         public string? FilesDir, FilesBlocked;
         /// <summary>Steam 游戏：卸载能释放多少（字节）。</summary>
         public long Bytes;
+        /// <summary>焦点在「同时删除游戏文件」那一行（↑ 上去，↓ 回按钮）；A 在这一行 = 切换开关。</summary>
+        public bool OnFiles;
+        public SpriteVisual? FilesCur;
         public LibraryItem? Next;
         public CompositionDrawingSurface? CardSurf;
         public LoadedImageSurface? IconSurf, Icon2Surf;
@@ -453,7 +456,7 @@ public sealed partial class WallStage
     private void RqActivate()
     {
         if (_rq is not { } rq || rq.Busy) return;
-        if (rq.Remove != null) { RqDeleteYes(rq); return; }
+        if (rq.Remove != null) { if (rq.OnFiles) RqToggleFiles(); else RqDeleteYes(rq); return; }
         _ = RqQuit(rq, rq.Next);
     }
 

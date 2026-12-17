@@ -242,7 +242,7 @@ public sealed partial class WallStage : IDisposable
         NavHaptic(dir switch { Direction.Up => "moveUp", Direction.Down => "moveDown", Direction.Left => "moveLeft", _ => "moveRight" });
         if (_ob != null) { ObMove(dir); return; }
         if (LaunchMotionIntercept(false, dir)) { if (_lm?.Mode != LmMode.Playing) Cue(Sfx.None); return; }
-        if (RqOverCcInput("move")) return;
+        if (_rq is { OverCc: true }) { RqMove(dir); return; }
         if (_ccOpen && _rsOverCc && _rs != null) { RsMove(dir); return; }
         if (_ccOpen) { CcMove(dir); return; }
         if (CsActive) { CsMove(dir); return; }

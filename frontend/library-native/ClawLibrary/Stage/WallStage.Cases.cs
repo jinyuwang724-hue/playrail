@@ -539,7 +539,7 @@ public sealed partial class WallStage
         if (_cs?.Page is not { } p) { Cue(Sfx.None); return; }
         if (LsOpenNow) { LsMove(dir); return; }
         if (SpOpenNow) { SpMove(dir); return; }
-        if (_rq != null) { Cue(Sfx.Bump); return; }
+        if (_rq != null) { RqMove(dir); return; }
         if (_rs != null) { RsMove(dir); return; }
         if (_rm != null) { RmMove(dir); return; }
         if (HdOpenNow) { HdMove(dir); return; }

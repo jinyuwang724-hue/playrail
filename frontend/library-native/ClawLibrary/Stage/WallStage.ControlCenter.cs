@@ -200,13 +200,11 @@ public sealed partial class WallStage
         if (ConsumeScreensaverWake()) return;
         MarkInput();
         if (_ob != null) return;
-        if (RqOverCcInput("x")) return;
         if (_ccOpen && CtpPadX()) return;
         if (_ccOpen && _agOpen) { MarkInput(); AgX(); return; }
         if (_ccOpen && _gpOpen) { MarkInput(); GpPadButton(isY: false); return; }
         if (_ccOpen && _shOpen) { ShX(); return; }
         if ((SpOpenNow || LsOpenNow) && !_ccOpen) return;   // 单行首页侧栏开着
-        if (!_ccOpen && CsActive && _rq is { Remove: not null }) { RqToggleFiles(); return; }   // 删除小窗：X 勾 / 不勾「同时删除游戏文件」
         if (!_ccOpen && CsActive && (_rq != null || RwQuitFocused())) return;   // 单行：焦点卡正在跑 → 退出游戏小窗
         if (!_ccOpen && CsActive && _rs == null && _rm == null && _cs?.Page is { Tab: 0 or 2 or 3 } gp && CgPadX(gp)) return;   // 单行主页 / Steam / 本地：X 展开或收起排序下拉
     }

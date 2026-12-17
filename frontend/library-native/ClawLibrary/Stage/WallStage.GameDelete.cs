@@ -17,8 +17,10 @@ using ClawLibrary.Data;
 using ClawLibrary.Engine;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Text;
+using Microsoft.Graphics.Canvas.UI.Composition;
 using Microsoft.UI.Composition;
 using Windows.UI;
+using Colors = Microsoft.UI.Colors;
 
 namespace ClawLibrary.Stage;
 
@@ -42,7 +44,7 @@ public sealed partial class WallStage
     /// <summary>勾选行：☐ 同时删除游戏文件 Ⓧ；下面一行灰字是要删的文件夹（勾上才显示），不能删时写原因。</summary>
     private void RqPaintFiles(CanvasDrawingSession ds, RqState rq)
     {
-        // 12-17 jinyu：不要勾选框（库里没有这种控件），也不显示路径。改成设置页那种一行：左边文字，右边液态玻璃开关；X 或点按切换，不画按键提示（jinyu）。
+        // 12-17 jinyu：不要勾选框（库里没有这种控件），也不显示路径。改成设置页那种一行：左边文字，右边液态玻璃开关；↑ 移到这一行按 A 切换，或者点按（jinyu：只要确认 / 取消，不加快捷键）。
         float x = 40, w = RqW - 80, h = 92, y = rq.TextBottom + 44 + 20, cy = y + h / 2;
         bool off = rq.FilesBlocked != null;
         DkWell(ds, x, y, w, h, h / 2);
@@ -60,7 +62,48 @@ public sealed partial class WallStage
         ApToggle(ds, tx, cy, tw, rq.Files, "rq-files");
     }
 
-    /// <summary>X / 点勾选行：勾 / 不勾「同时删除游戏文件」。</summary>
+    /// <summary>删除小窗里的方向键：↑ 到「同时删除游戏文件」这一行，↓ 回到是 / 否。别的小窗不动。</summary>
+    private void RqMove(Direction dir)
+    {
+        if (_rq is not { Remove: not null, Busy: false, Closing: false } rq || !RqHasFiles(rq) || rq.FilesBlocked != null
+            || dir is Direction.Left or Direction.Right || (dir == Direction.Up) == rq.OnFiles) { Cue(Sfx.Bump); return; }
+        rq.OnFiles = dir == Direction.Up;
+        Cue(Sfx.Nav);
+        RqFilesCursor(rq);
+    }
+
+    /// <summary>这一行的焦点框：和菜单行一样的括号 + 光晕，跟着 OnFiles 淡入淡出。</summary>
+    private void RqFilesCursor(RqState rq)
+    {
+        float x = 40, w = RqW - 80, h = 92, y = rq.TextBottom + 44 + 20, pad = 44;
+        float o = CurOutsetFor(w, h), W = w + o * 2, H = h + o * 2, r = h / 2 + o;
+        if (rq.FilesCur == null)
+        {
+            float R = CsRaster, sw = W + pad * 2, sh = H + pad * 2;
+            var surf = G.Surface((int)MathF.Ceiling(sw * R), (int)MathF.Ceiling(sh * R));
+            using (var path = CocoonBracketPath(G.Device, W, H, r, pad))
+            using (var ds = CanvasComposition.CreateDrawingSession(surf))
+            {
+                ds.Clear(Colors.Transparent);
+                using var cl = new CanvasCommandList(ds);
+                using (var s = cl.CreateDrawingSession()) { s.Transform = Matrix3x2.CreateScale(R); s.DrawGeometry(path, CurGlowColor, RwSw * 2, RwRoundStroke); }
+                using (var blur = new Microsoft.Graphics.Canvas.Effects.GaussianBlurEffect { Source = cl, BlurAmount = CurGlowBlurDp * RwDp * R / 2, BorderMode = Microsoft.Graphics.Canvas.Effects.EffectBorderMode.Soft })
+                    ds.DrawImage(blur);
+                ds.Transform = Matrix3x2.CreateScale(R);
+                ds.DrawGeometry(path, Colors.White, RwSw, RwRoundStroke);
+            }
+            rq.FilesCur = G.Sprite(G.C.CreateSurfaceBrush(surf), relative: false);
+            rq.FilesCur.Size = new Vector2(sw, sh);
+            rq.FilesCur.Offset = new Vector3(RqPad + x - o - pad, RqPad + y - o - pad, 0);
+            rq.FilesCur.Opacity = 0;
+            rq.Card.Children.InsertAtTop(rq.FilesCur);
+        }
+        float to = rq.OnFiles ? 1 : 0;
+        if (Reduced) rq.FilesCur.Opacity = to;
+        else rq.FilesCur.StartAnimation("Opacity", CsS(to, 120, Bezier.EaseOut));
+    }
+
+    /// <summary>A（焦点在这一行）/ 点这一行：开 / 关「同时删除游戏文件」。</summary>
     private void RqToggleFiles()
     {
         if (_rq is not { Remove: not null } rq || !RqHasFiles(rq)) { Cue(Sfx.Bump); return; }
@@ -152,7 +195,6 @@ public sealed partial class WallStage
         {
             case "a": RqActivate(); break;
             case "b": RqBack(); break;
-            case "x": RqToggleFiles(); break;
             default: Cue(Sfx.Bump); break;
         }
         return true;
