@@ -223,3 +223,15 @@ Off: roll back from the manifest (waits for the game to release dlls), byte-iden
   maps M1 to F22 in firmware (original LAlt+F12 kept in firmware.json for release).
 - `test_input_layer` M1 with layout AI-LIMIT.exe → engine SendInput Insert down/up, received by a test window.
   Physical M1 in the running game not tested: Steam refused the launch (account in use on another PC).
+
+## 跟随官方正式版自动更新（2026-12-18）
+
+- 来源不变：只从 GitHub 官方 release 下载（走系统代理），sha256 对照 GitHub 公布的 digest。
+- 后台启动、每次启动游戏时（后台线程，不拖慢启动）查一次最新正式版（6 小时缓存），有新版就下载校验。
+- 换版本只在游戏没在运行时做：后台启动时、游戏退出后。先整套还原游戏原文件（逐个校验备份 sha256），再用同样的设置注入新版本，校验放下的文件；任何一步出错就退回上一版。nightly 通道不自动换。
+- 玩家在 OptiScaler 菜单里保存过的 ini 改动（和我们写的不同的键）带到新版本，新版本没有的键丢掉。手柄档位里的 Insert 绑定不动。
+- 换完后第一次在游戏库里启动这款游戏时弹一次「OptiScaler 已更新到 x.y.z」（agent 方法 `upscale_notice`）。
+- 新版本上第一次运行就崩溃：退回上一版，并把这个版本记进这款游戏的 `skipTags`，之后不再自动换到它；正常跑完一次后不再保留退路。
+- manifest 新增 `components`（注入用的各组件版本）和 `previous`（可退回的上一版）。12-17 之前的 manifest 只有 OptiScaler 版本号，从缓存目录补齐。
+- 测试：在 AI LIMIT 上把缓存里的 nightly 包标成 v0.9.4-sim 当旧版本注入，走完失败退回、成功换新、崩溃退回三条路径，最后还原到测试前（游戏目录除了带时间戳的 claw-optiscaler.json 逐字节一致，settings.json / state.json 原样放回）。
+- 已装后台热补：claw_upscale/agent.py、core.py、runtime.py，备份在 repair-backups\before-upscale-autoupdate-20261218-011849。游戏库 0.1.425.0。

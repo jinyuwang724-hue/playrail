@@ -2,11 +2,13 @@
 installed game, plan, apply, rollback, pre-launch check and post-launch verdicts."""
 import json
 import os
+import threading
 import time
 
 from . import data_root, games as games_mod, detect, compat, components, install, plan as plan_mod
 
 SCAN_VERSION = 5
+LOCK = threading.RLock()   # apply / rollback / upgrade, from the agent and the watcher
 
 
 def _read(name, default):
@@ -94,16 +96,208 @@ def make_plan(key, channel=None, profile=None, fg=None, force=False, scan_entry=
     return p
 
 
-def apply(key, **kw):
+def apply(key, offline=False, **kw):
     p = make_plan(key, **kw)
-    comps = components.ensure_all(p["channel"])
+    comps = components.ensure_all(p["channel"], offline=offline)
     entry = load_scan().get(key)
     result = install.apply(p, comps, entry)
+    _record_components(key, comps)
     # a fresh injection starts a fresh verdict: no run (session) yet
     data = verdicts()
     data[key] = {"verdict": "applied", "why": "", "version": comps["optiscaler"]["tag"], "at": int(time.time())}
     _write("state.json", data)
     return {"plan": p, **result}
+
+
+# ---- following official stable releases (12-17 jinyu: 自动换) ------------------------------------
+# A newer OptiScaler / fakenvapi / OptiPatcher stable release that the agent has already downloaded and
+# verified replaces the injected one while the game is not running (agent start after the download,
+# after the game exits): originals restored first (rollback is checked byte for byte), then the new files
+# with the same plan settings. Any failure puts the previous version back. A crash on the new version
+# goes back to the previous one too, and that release is skipped for this game. Never at launch time:
+# the library calls note_game_launch after Steam was asked to start the game, so files could be in use.
+
+COMPONENTS = {"optiscaler": "optiscaler-stable", "fakenvapi": "fakenvapi", "optipatcher": "optipatcher"}
+
+
+def _comp_entry(entry):
+    return {k: entry[k] for k in ("tag", "asset", "dir", "files", "sha256", "verified") if k in entry}
+
+
+def _record_components(key, comps, previous=None):
+    man = install.load_manifest(key)
+    if not man or man.get("state") != "applied":
+        return
+    man["components"] = {k: _comp_entry(comps[k]) for k in COMPONENTS if isinstance(comps.get(k), dict)}
+    if previous:
+        man["previous"] = previous
+    else:
+        man.pop("previous", None)
+    install._save_manifest(key, man)
+
+
+def _installed_components(man):
+    """What the injection was made from; manifests from before 12-17 only know OptiScaler's tag."""
+    comps = dict(man.get("components") or {})
+    if "optiscaler" not in comps and (man.get("want") or {}).get("version"):
+        import re
+        tag = man["want"]["version"]
+        folder = data_root() / "cache" / ("optiscaler-stable-" + re.sub(r"[^\w.\-]", "_", tag))
+        if folder.is_dir():
+            files = {p.relative_to(folder).as_posix(): "" for p in sorted(folder.rglob("*")) if p.is_file()}
+            comps["optiscaler"] = {"tag": tag, "dir": str(folder), "files": files}
+        else:
+            comps["optiscaler"] = {"tag": tag}
+    return comps
+
+
+def newer_components(key):
+    """{component: (installed tag, cached newer tag)} for an applied stable-channel game, else None."""
+    man = install.load_manifest(key)
+    if not man or man.get("state") != "applied":
+        return None
+    want = man.get("want") or {}
+    if want.get("channel", "stable") != "stable":
+        return None
+    reg = components.load_registry()
+    have = _installed_components(man)
+    skip = set(settings().get("games", {}).get(key, {}).get("skipTags") or [])
+    changed = {}
+    for name, reg_name in COMPONENTS.items():
+        if name != "optiscaler" and not want.get(name):
+            continue
+        cur, old = reg.get(reg_name), (have.get(name) or {}).get("tag")
+        if cur and old and cur.get("tag") != old and cur["tag"] not in skip and os.path.isdir(cur.get("dir", "")):
+            changed[name] = (old, cur["tag"])
+    return changed or None
+
+
+def _ini_values(text):
+    out, section = {}, None
+    for line in text.splitlines():
+        t = line.strip()
+        if t.startswith("[") and t.endswith("]"):
+            section = t[1:-1]
+        elif section and "=" in t and not t.startswith(";"):
+            k, v = t.split("=", 1)
+            out[(section.lower(), k.strip().lower())] = (section, k.strip(), v.strip())
+    return out
+
+
+def _read_text(path):
+    try:
+        return open(path, encoding="utf-8", errors="replace").read()
+    except OSError:
+        return None
+
+
+def _user_ini_changes(man, previous, plan):
+    """What was changed in OptiScaler's own menu (Save INI) against what we wrote: carried to the new release."""
+    game = _read_text(os.path.join(man["exe_dir"], "OptiScaler.ini"))
+    template = _read_text(os.path.join((previous.get("optiscaler") or {}).get("dir", ""), "OptiScaler.ini"))
+    if not game or not template:
+        return {}
+    ours, now = _ini_values(install.build_ini(template, plan)), _ini_values(game)
+    return {k: v for k, v in now.items() if k in ours and ours[k][2] != v[2]}
+
+
+def _carry_ini(man, changes):
+    path = os.path.join(man["exe_dir"], "OptiScaler.ini")
+    text = _read_text(path)
+    if not changes or not text:
+        return
+    have = _ini_values(text)   # only keys the new release still has
+    values = {}
+    for k, (sec, name, value) in changes.items():
+        if k in have:
+            values.setdefault(have[k][0], {})[have[k][1]] = value
+    if values:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(install.set_ini(text, values))
+
+
+def _plan_for(key, prefs):
+    return make_plan(key, profile=prefs.get("profile") or "xess", fg=prefs.get("fg") or "off",
+                     ratio=prefs.get("ratio"), force=True)
+
+
+def upgrade(key, log=lambda *_: None):
+    """Swap the injected files for the cached newer release; returns {"upgraded": {...}} / {"failed": ..} / None."""
+    changed = newer_components(key)
+    if not changed:
+        return None
+    man = install.load_manifest(key)
+    previous = _installed_components(man)
+    current = components.ensure_all("stable", offline=True)
+    prefs = settings().get("games", {}).get(key, {})
+    p = _plan_for(key, prefs)
+    entry = load_scan().get(key)
+    prev = {k: v for k, v in previous.items() if v.get("dir") and os.path.isdir(v["dir"]) and v.get("files")}
+    if p["status"] != "ready" or "optiscaler" not in prev:
+        return None   # nothing to go back to if the new one fails: leave it as it is
+    ini_changes = _user_ini_changes(man, prev, p)
+    try:
+        back = install.rollback(key)
+        if back.get("errors"):
+            raise RuntimeError(f"还原游戏文件没对上: {back['errors'][:3]}")
+        if not back.get("clean"):
+            log(f"upgrade {key}: game folder changed since injection (saves / logs): {back.get('diff')}")
+        install.apply(p, current, entry)
+        problems = install.check(key)["problems"]
+        if problems:
+            raise RuntimeError(f"新版本文件校验失败: {problems[:3]}")
+        _carry_ini(man, ini_changes)
+    except Exception as exc:
+        log(f"upgrade {key} failed, back to the previous version: {exc!r}")
+        install.rollback(key)
+        old = {**current, **prev}
+        install.apply(p, old, entry)
+        _carry_ini(man, ini_changes)
+        _record_components(key, old)
+        return {"failed": str(exc)}
+    _record_components(key, current, previous=prev)
+    tag = current["optiscaler"]["tag"]
+    set_verdict(key, verdict="applied", why="", version=tag, session=None, upgradedFrom=changed)
+    data = _read("settings.json", {})
+    games = data.setdefault("games", {})
+    games[key] = {**games.get(key, {}), "upgradeNotice": tag}
+    _write("settings.json", data)
+    log(f"upgrade {key}: {changed}")
+    return {"upgraded": changed}
+
+
+def settle_upgrade(key):
+    """A clean run on the upgraded release: a later crash is the game's own, not the upgrade's."""
+    man = install.load_manifest(key)
+    if man and man.get("previous"):
+        man.pop("previous")
+        install._save_manifest(key, man)
+
+
+def revert_upgrade(key, log=lambda *_: None):
+    """The game crashed on a freshly upgraded release: back to the previous one and skip that release."""
+    man = install.load_manifest(key)
+    previous = (man or {}).get("previous")
+    if not previous or "optiscaler" not in previous:
+        return None
+    bad = (man.get("components") or {}).get("optiscaler", {}).get("tag")
+    current = components.ensure_all("stable", offline=True)
+    p = _plan_for(key, settings().get("games", {}).get(key, {}))
+    ini_changes = _user_ini_changes(man, man.get("components") or {}, p)
+    install.rollback(key)
+    old = {**current, **previous}
+    install.apply(p, old, load_scan().get(key))
+    _carry_ini(man, ini_changes)
+    _record_components(key, old)
+    data = _read("settings.json", {})
+    games = data.setdefault("games", {})
+    g = games.setdefault(key, {})
+    g["skipTags"] = sorted(set(g.get("skipTags") or []) | ({bad} if bad else set()))
+    g.pop("upgradeNotice", None)
+    _write("settings.json", data)
+    set_verdict(key, verdict="applied", why=f"{bad} 崩溃过，已退回 {previous['optiscaler']['tag']}", session=None)
+    log(f"upgrade {key}: crashed on {bad}, back to {previous['optiscaler']['tag']}")
+    return {"reverted": previous["optiscaler"]["tag"]}
 
 
 def rollback(key):
