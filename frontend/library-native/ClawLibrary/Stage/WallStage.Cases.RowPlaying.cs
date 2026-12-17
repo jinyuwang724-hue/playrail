@@ -344,7 +344,7 @@ public sealed partial class WallStage
             {
                 RqArrow(ds, RqW / 2, RqCoverY + RqCoverH / 2);
             }
-            if (del && RqHasFiles(rq)) RqPaintFiles(ds, rq);
+            if (del && RqHasFiles(rq)) using (ApHost(rq.Card, "rq")) RqPaintFiles(ds, rq);
             string warn = del ? RqDeleteNote(rq) : rq.Failed ? "没能结束游戏，可以再试一次" : "未保存的进度会丢失";
             using (var wf = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 32, FontWeight = new Windows.UI.Text.FontWeight(500), HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center })
                 ds.DrawText(warn, new Windows.Foundation.Rect(0, rq.TextBottom, RqW, 44), rq.Failed ? RmRed : RsSub, wf);

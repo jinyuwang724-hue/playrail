@@ -31,7 +31,7 @@ public sealed partial class WallStage
     /// <summary>这一款能不能删：装好的 Steam 游戏（卸载）、本地游戏、Steam 里的非 Steam 快捷方式；Xbox 和文件夹里扫到的不行。</summary>
     private static bool GameDeletable(LibraryItem g) => (g.Platform is "local" or "other" || g.Platform == "steam" && g.Installed) && g.Id.All(char.IsAsciiDigit);
 
-    private const float RqFilesH = 100;
+    private const float RqFilesH = 124;
 
     private static string RqDeleteNote(RqState rq) => rq.Remove!.Platform == "steam"
         ? (rq.Bytes > 0 ? $"删除游戏文件，释放 {DlSize(rq.Bytes)}" : "删除游戏文件")
@@ -42,32 +42,26 @@ public sealed partial class WallStage
     /// <summary>勾选行：☐ 同时删除游戏文件 Ⓧ；下面一行灰字是要删的文件夹（勾上才显示），不能删时写原因。</summary>
     private void RqPaintFiles(CanvasDrawingSession ds, RqState rq)
     {
-        float y = rq.TextBottom + 44 + 10, rowH = 52, box = 34;
+        // 12-17 jinyu：不要勾选框（库里没有这种控件），也不显示路径。改成设置页那种一行：左边文字，右边液态玻璃开关；X 切换（同编辑行的 Y 角标）。
+        float x = 40, w = RqW - 80, h = 92, y = rq.TextBottom + 44 + 20, cy = y + h / 2;
         bool off = rq.FilesBlocked != null;
+        DkWell(ds, x, y, w, h, h / 2);
         string label = "同时删除游戏文件";
-        using var tf = new CanvasTextFormat { FontFamily = RmFont(label), FontSize = 32, FontWeight = RsWt(label, 500), WordWrapping = CanvasWordWrapping.NoWrap };
-        using var lay = new CanvasTextLayout(ds.Device, label, tf, 2000, 100);
-        float tw = (float)lay.LayoutBounds.Width, total = box + 16 + tw + 16 + 36;
-        float x = (RqW - total) / 2, cy = y + rowH / 2;
-        var ink = off ? RsSub : RmInk;
-        if (rq.Files && !off) ds.FillRoundedRectangle(x, cy - box / 2, box, box, 9, 9, RmRed);
-        else ds.DrawRoundedRectangle(x + 1.5f, cy - box / 2 + 1.5f, box - 3, box - 3, 8, 8, off ? RsSub : Ck(Color.FromArgb(255, 0x9A, 0x9C, 0xA3)), 3);
-        if (rq.Files && !off)
+        using (var tf = new CanvasTextFormat { FontFamily = RmFont(label), FontSize = 34, FontWeight = RsWt(label), VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap })
+            ds.DrawText(label, new Windows.Foundation.Rect(x + 40, y, 420, h), off ? RsSub : RmInk, tf);
+        float right = x + w - 40;
+        if (off)
         {
-            using var pb = new Microsoft.Graphics.Canvas.Geometry.CanvasPathBuilder(ds.Device);
-            pb.BeginFigure(x + 8, cy + 1); pb.AddLine(x + 14.5f, cy + 7.5f); pb.AddLine(x + 26, cy - 6); pb.EndFigure(Microsoft.Graphics.Canvas.Geometry.CanvasFigureLoop.Open);
-            using var tick = Microsoft.Graphics.Canvas.Geometry.CanvasGeometry.CreatePath(pb);
-            ds.DrawGeometry(tick, Color.FromArgb(255, 0xFF, 0xFF, 0xFF), 4, RwRoundStroke);
+            using var sf = new CanvasTextFormat { FontFamily = RmFont(rq.FilesBlocked!), FontSize = 26, FontWeight = RsWt(rq.FilesBlocked!, 500), HorizontalAlignment = CanvasHorizontalAlignment.Right, VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap };
+            ds.DrawText(rq.FilesBlocked!, new Windows.Foundation.Rect(x + 380, y, right - x - 380, h), RsSub, sf);
+            return;
         }
-        ds.DrawTextLayout(lay, x + box + 16, cy - (float)lay.LayoutBounds.Height / 2 - (float)lay.LayoutBounds.Y, ink);
-        float kx = x + box + 16 + tw + 16 + 18;
-        ds.FillCircle(kx, cy, 18, Ck(Color.FromArgb(255, 0x9A, 0x9C, 0xA3)));
-        using (var kf = new CanvasTextFormat { FontFamily = RwPoppinsB, FontSize = 18, FontWeight = new Windows.UI.Text.FontWeight(700), HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center })
-            ds.DrawText("X", new Windows.Foundation.Rect(kx - 18, cy - 18, 36, 36), Color.FromArgb(255, 0xF2, 0xF2, 0xF4), kf);
-        string? sub = off ? rq.FilesBlocked : rq.Files ? rq.FilesDir : null;
-        if (sub != null)
-            using (var pf = new CanvasTextFormat { FontFamily = RmFont(sub), FontSize = 24, HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap, TrimmingGranularity = CanvasTextTrimmingGranularity.Character, TrimmingSign = CanvasTrimmingSign.Ellipsis })
-                ds.DrawText(sub, new Windows.Foundation.Rect(60, y + rowH, RqW - 120, 40), off ? RsSub : RmRed, pf);
+        float tw = 112, th = ApTgGeo(tw).H, tx = x + w - (h - th) / 2 - tw;   // 开关离右边 = 离上下边，套在胶囊里
+        ApToggle(ds, tx, cy, tw, rq.Files, "rq-files");
+        float kx = tx - 34;
+        ds.FillCircle(kx, cy, 16, Ck(Color.FromArgb(255, 0x9A, 0x9C, 0xA3)));
+        using var kf = new CanvasTextFormat { FontFamily = RwPoppinsB, FontSize = 16, FontWeight = new Windows.UI.Text.FontWeight(700), HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center };
+        ds.DrawText("X", new Windows.Foundation.Rect(kx - 16, cy - 16, 32, 32), Color.FromArgb(255, 0xF2, 0xF2, 0xF4), kf);
     }
 
     /// <summary>X / 点勾选行：勾 / 不勾「同时删除游戏文件」。</summary>
