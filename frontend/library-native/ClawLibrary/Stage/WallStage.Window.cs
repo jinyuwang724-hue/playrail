@@ -32,10 +32,11 @@ public sealed partial class WallStage
         _serviceTimer.IsRepeating = true;
         _serviceTimer.Tick += (_, _) =>
         {
-            try { _clockNow = DateTime.Now; _battery = SystemInfo.Battery(); }
+            try { _clockNow = DateTime.Now; _battery = SystemInfo.Battery(); WeTick(); }
             catch (Exception ex) { Log.Error("status timer", ex); }
         };
         _serviceTimer.Start();
+        WeWatchStart();
         var path = SystemInfo.AvatarPath();
         if (path != null)
             _ = Task.Run(async () =>
@@ -52,7 +53,7 @@ public sealed partial class WallStage
             bool was = _windowActive;
             _windowActive = e.WindowActivationState != WindowActivationState.Deactivated;
             OnScreensaverWindowActivation(_windowActive);
-            if (was != _windowActive) GpOnWindowActive(_windowActive);
+            if (was != _windowActive) { GpOnWindowActive(_windowActive); WeOnWindowActive(_windowActive); }
         };
         _ = GpCheckDesktopMode();   // 启动时手柄就在桌面模式：同样先切成手柄模式
     }
