@@ -55,6 +55,7 @@ public sealed partial class WallStage
                 var result = await Task.Run(async () =>
                 {
                     var local = LocalGames.Read();
+                    foreach (var game in local) Library.Unremove(game.Id);   // 删掉后又加回来的同一款
                     var shortcuts = Steam.ShortcutTargets(user);
                     var excluded = shortcuts.Select(s => s.Exe).Concat(local.Select(g => g.Exe)).ToList();
                     var played = FolderGames.ReadPlayed();

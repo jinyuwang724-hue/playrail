@@ -29,7 +29,14 @@ public sealed partial class WallStage
         public required SpriteVisual Scrim, Card, Icon;
         public SpriteVisual? Icon2;
         public required CsPage Page;
-        public required GameSession Running;
+        /// <summary>退出 / 切换游戏：正在跑的那局；删除确认小窗没有（null）。</summary>
+        public GameSession? Running;
+        /// <summary>12-17 删除确认「是否删除？」：要删的那款；是 / 否两个按钮。</summary>
+        public LibraryItem? Remove;
+        /// <summary>删除确认是从控制中心（设置页）里开的：挂在最上层，不糊首页。</summary>
+        public bool OverCc;
+        /// <summary>删除确认按了「是」之后先做的（设置页：关掉编辑页）。</summary>
+        public Action? Done;
         public LibraryItem? Next;
         public CompositionDrawingSurface? CardSurf;
         public LoadedImageSurface? IconSurf, Icon2Surf;
@@ -52,6 +59,7 @@ public sealed partial class WallStage
     private (float H, float TextBottom) RqMeasure(RqState rq)
     {
         float y = RqCoverY + RqCoverH + 44;
+        if (rq.Remove != null) return (y + 44 + 36 + RqBtnH + 40, y);   // 删除：封面下一行灰字（游戏名 · 会怎样），再是是 / 否
         // 11-29 jinyu：切换游戏不再写说明段落（两张封面 + 箭头已经说清楚），提示直接在封面下面
         float textBottom = y;
         float warnBottom = y + 44;
@@ -320,7 +328,8 @@ public sealed partial class WallStage
             ds.FillRoundedRectangle(0, 0, RqW, h, 60, 60, RsBg);
             if (CocoonPalette.Dark) DkEdge(ds, 0, 0, RqW, h, 60);
             RqHeaderPill(ds, 37, 37);
-            string title = sw ? "切换游戏" : "退出游戏";
+            bool del = rq.Remove != null;
+            string title = del ? "是否删除？" : sw ? "切换游戏" : "退出游戏";
             using (var tf = new CanvasTextFormat { FontFamily = RmFont(title), FontSize = 48, FontWeight = RsWt(title), VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap })
                 ds.DrawText(title, new Windows.Foundation.Rect(132, 37, 600, 74), RmInk, tf);
             // 封面下的投影（封面本身是单独的精灵）
@@ -330,11 +339,16 @@ public sealed partial class WallStage
             {
                 RqArrow(ds, RqW / 2, RqCoverY + RqCoverH / 2);
             }
-            string warn = rq.Failed ? "没能结束游戏，可以再试一次" : "未保存的进度会丢失";
+            string warn = del ? RqDeleteNote(rq.Remove!) : rq.Failed ? "没能结束游戏，可以再试一次" : "未保存的进度会丢失";
             using (var wf = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 32, FontWeight = new Windows.UI.Text.FontWeight(500), HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center })
                 ds.DrawText(warn, new Windows.Foundation.Rect(0, rq.TextBottom, RqW, 44), rq.Failed ? RmRed : RsSub, wf);
             float by = h - 40 - RqBtnH;
-            if (sw)
+            if (del)
+            {
+                RqButton(ds, 37, by, 404, "B", "否", green: false, busy: false);
+                RqButton(ds, 479, by, 404, "A", "是", green: true, busy: false, red: true);
+            }
+            else if (sw)
             {
                 RqButton(ds, 37, by, 404, "Y", "直接启动", green: false, busy: false);
                 RqButton(ds, 479, by, 404, "A", rq.Busy ? "正在关闭游戏…" : "退出并启动", green: true, busy: rq.Busy, accent: true);
@@ -413,10 +427,11 @@ public sealed partial class WallStage
         if (_rq is not { } rq || rq.Closing) return;
         rq.Closing = true;
         _rq = null;
-        RwBackdropFx(rq.Page, false, instant || Reduced ? 1 : 150);
+        // 删除确认开在游戏菜单上面：关掉时菜单还在，背景继续糊着
+        if (!rq.OverCc && _rm == null) RwBackdropFx(rq.Page, false, instant || Reduced ? 1 : 150);
         void Drop()
         {
-            _cs?.Root.Children.Remove(rq.Root);
+            (rq.Root.Parent as ContainerVisual)?.Children.Remove(rq.Root);
             rq.CardSurf?.Dispose();
             Images.Release(rq.IconSurf);
             Images.Release(rq.Icon2Surf);
@@ -432,6 +447,7 @@ public sealed partial class WallStage
     private void RqActivate()
     {
         if (_rq is not { } rq || rq.Busy) return;
+        if (rq.Remove != null) { RqDeleteYes(rq); return; }
         _ = RqQuit(rq, rq.Next);
     }
 
@@ -461,7 +477,7 @@ public sealed partial class WallStage
         Cue(Sfx.Activate);
         rq.Busy = true; rq.Failed = false;
         RqPaint(rq);
-        var g = rq.Running;
+        if (rq.Running is not { } g) return;
         await ForceQuitAsync(g);
         if (_rq != rq) return;
         if (_game == g)

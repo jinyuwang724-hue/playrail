@@ -346,16 +346,12 @@ public sealed partial class WallStage
         });
     }
 
-    private async Task AgRemove(AgDraft d)
+    private void AgRemove(AgDraft d)
     {
-        try
-        {
-            _agent ??= new AgentClient();
-            await _agent.Call("local_games_remove", JsonValue.Create(d.Id));
-            Toast("已移除");
-            if (_agDraft == d) AgClose();
-        }
-        catch (Exception ex) { Toast(ex.Message); }
+        if (d.Id == null) return;
+        // 和首页游戏菜单同一套删除：确认小窗 → 卡片原地拿掉 → 后台删记录和 Steam 快捷方式
+        var g = Lookup(d.Id) ?? new LibraryItem { Id = d.Id, Title = d.Name, Kind = ItemKind.Game, Platform = "local" };
+        RqShowDelete(g, overCc: _ccOpen, done: () => { if (_agDraft == d) AgClose(); });
     }
 
     private void AgRepaint(AgDraft d)
@@ -457,7 +453,7 @@ public sealed partial class WallStage
             new() { Title = "分类", Value = d.Steam ? AgCategoryText(d) : "", Disabled = !d.Steam, Press = () => AgGo(AgPage.Category) },
         };
         if (d.Id != null)
-            rows.Add(new PerfRow { Title = "从游戏库移除", Value = _stArmed == "agremove" ? "再按一次" : "", Press = () => { if (StConfirm("agremove")) _ = AgRemove(d); else AgPaint(); } });
+            rows.Add(new PerfRow { Title = "从游戏库移除", Value = "", Press = () => AgRemove(d) });   // 12-17：弹「是否删除？」，不再「再按一次」
         return rows;
     }
 

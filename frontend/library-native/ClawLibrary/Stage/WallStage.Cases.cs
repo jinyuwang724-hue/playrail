@@ -623,7 +623,8 @@ public sealed partial class WallStage
             if (rsOpen.Stack[^1].Click is { } click && click(tx, ty)) { Cue(Sfx.Nav); RsPaint(rsOpen); }
             return true;
         }
-        if (_rm != null || _rs != null || _rq != null || SpOpenNow || LsOpenNow) return true;   // 菜单 / 二级页开着：点到后面的卡片不算
+        if (_rq != null) { var (qx, qy) = CsLocal(sx, sy); RqClick(qx, qy); return true; }   // 退出 / 删除小窗：点按钮
+        if (_rm != null || _rs != null || SpOpenNow || LsOpenNow) return true;   // 菜单 / 二级页开着：点到后面的卡片不算
         var (x, y) = CsLocal(sx, sy);
         if (CgClick(p, x, y)) return true;
         if (p.Tab == 0 && RiAchClick(p, x, y)) return true;

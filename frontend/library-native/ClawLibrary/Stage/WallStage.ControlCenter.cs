@@ -164,6 +164,7 @@ public sealed partial class WallStage
         if (ConsumeScreensaverWake()) return;
         MarkInput();
         if (_ob != null) return;
+        if (RqOverCcInput("y")) return;
         if (_ccOpen && _rsOverCc && _rs != null) { RsSave(); return; }
         if (_ccOpen && CtpPadY()) return;
         if (_ccOpen && _agOpen) { AgY(); return; }
@@ -199,6 +200,7 @@ public sealed partial class WallStage
         if (ConsumeScreensaverWake()) return;
         MarkInput();
         if (_ob != null) return;
+        if (RqOverCcInput("x")) return;
         if (_ccOpen && CtpPadX()) return;
         if (_ccOpen && _agOpen) { MarkInput(); AgX(); return; }
         if (_ccOpen && _gpOpen) { MarkInput(); GpPadButton(isY: false); return; }
@@ -226,6 +228,7 @@ public sealed partial class WallStage
     /// <summary>点一下：交给开着的页面。</summary>
     private void CcClick(double sx, double sy)
     {
+        if (RqOverCcClick(sx, sy)) return;
         if (_agOpen) { AgClick(sx, sy); return; }
         if (_shOpen) { ShClick(sx, sy); return; }
         if (_stOpen && GsOverlayClick(sx, sy)) return;

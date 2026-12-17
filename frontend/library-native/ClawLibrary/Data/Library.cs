@@ -282,6 +282,13 @@ public sealed class Library
     /// <summary>设置页手动加的文件夹里扫出来的游戏（载入前填好）。</summary>
     public static List<(string Title, string Exe, long? Last)> FolderGames = new();
     internal static List<XboxGames.Game> XboxLibrary = new();
+    /// <summary>
+    /// 12-17 刚删掉的游戏：Steam 的隐藏分类、快捷方式文件可能过一会儿才写到盘上，这次运行里先不上墙（不然一刷新卡片又回来）。
+    /// 只记在内存里；同一款重新添加（本地游戏记录里又有它）时由刷新清掉。
+    /// </summary>
+    private static readonly HashSet<string> _removed = new();
+    public static void MarkRemoved(string id) { lock (_removed) _removed.Add(id); }
+    public static void Unremove(string id) { lock (_removed) _removed.Remove(id); }
 
     public static Library Build(List<LibraryItem> games, List<SteamCollection> steamCollections)
     {
@@ -290,7 +297,9 @@ public sealed class Library
         foreach (var g in games)
             g.LastPlayedDays = g.LastPlayed is long l ? (int)Math.Max(0, (now - l) / Day) : null;
         var hidden = ShowHidden ? new HashSet<string>() : steamCollections.FirstOrDefault(c => c.Id == "hidden")?.Added.ToHashSet() ?? new HashSet<string>();
-        var shown = games.Where(g => !hidden.Contains(g.Id)
+        HashSet<string> removed;
+        lock (_removed) removed = new HashSet<string>(_removed);
+        var shown = games.Where(g => !hidden.Contains(g.Id) && !removed.Contains(g.Id)
             && (g.Platform != "steam" || (IncludeSteam && (!SteamInstalledOnly || g.Installed)))).ToList();
         var lib = new Library { Games = shown, _sourceGames = games, _sourceCollections = steamCollections };
 

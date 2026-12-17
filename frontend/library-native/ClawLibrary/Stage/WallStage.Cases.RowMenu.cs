@@ -34,7 +34,6 @@ public sealed partial class WallStage
         public int[] Acts = RmDefaultActs;
         /// <summary>成就行行尾的「已解锁 / 总数」（后台读完再画上）。</summary>
         public string? AchText;
-        public bool Armed;   // 移除：按第一次变成「再按一次确认」
         public bool Closing;
         /// <summary>焦点框拆成左右两半：开菜单时先在「启动」行左边冒出一对小括号，右半再滑到行尾（Cocoon 的展开方式）。</summary>
         public ContainerVisual Cur = null!, CurL = null!, CurR = null!;
@@ -122,6 +121,7 @@ public sealed partial class WallStage
         SpriteVisual Sp() => G.Sprite(G.C.CreateSurfaceBrush(), relative: false);
         var rm = new RmState { Root = root, Scrim = scrim, Card = Sp(), Cover = Sp(), Title = Sp(), Glow = Sp(), Line = Sp(), Rim = Sp(), Item = g, Page = p };
         if (AchSrc(g) is var (sp, sid) && Achievements.Available(sp, sid)) { rm.Acts = RmAchActs; _ = RmLoadAch(rm); }
+        if (!GameDeletable(g)) rm.Acts = rm.Acts.Where(a => a != RmActRemove).ToArray();   // Xbox / 文件夹里扫到的：这里删不掉
         _rm = rm;
         root.Children.InsertAtTop(scrim);
         foreach (var v in new Visual[] { rm.Title, rm.Card }) root.Children.InsertAtTop(v);
@@ -302,7 +302,8 @@ public sealed partial class WallStage
         rm.Title.StartAnimation("Opacity", CsS(1, 100, Bezier.EaseOut, 80));
     }
 
-    private void RmClose(bool instant = false)
+    /// <param name="deleted">这款刚删掉：封面不飞回卡片，原地往下沉、缩小、淡出（和卡片进场反着来），那张卡也不再显示。</param>
+    private void RmClose(bool instant = false, bool deleted = false)
     {
         if (_rm is not { } rm || rm.Closing) return;
         rm.Closing = true;
@@ -318,14 +319,24 @@ public sealed partial class WallStage
         }
         void Restore()
         {
-            try { if (rm.From != null) rm.From.Opacity = 1; } catch (ObjectDisposedException) { }
-            if (rm.Page.Rw is { PanelFocus: < 0, Disposed: false }) RwCursorShow(rm.Page, true);
+            try { if (rm.From != null && !deleted) rm.From.Opacity = 1; } catch (ObjectDisposedException) { }
+            if (rm.Page.Rw is { PanelFocus: < 0, Disposed: false } && rm.Page.Items.Count > 0) RwCursorShow(rm.Page, true);
         }
         RwBackdropFx(rm.Page, false, instant || Reduced ? 1 : 220);
         if (instant || Reduced) { Restore(); Drop(); return; }
         // 关：白卡、焦点框、标题先淡掉，封面原路飞回卡片位置，背景同时退回清晰
         foreach (var v in new Visual[] { rm.Card, rm.Cur, rm.Title }) v.StartAnimation("Opacity", CsS(0, 100, Bezier.EaseOut));
         rm.Scrim.StartAnimation("Opacity", CsS(0, 220, Bezier.EaseOut));
+        if (deleted)
+        {
+            rm.Cover.StopAnimation("RotationAngleInDegrees");
+            rm.Cover.CenterPoint = new Vector3(RmCoverW / 2, RmCoverH / 2, 0);
+            rm.Cover.StartAnimation("Offset", RwSpring(RmCoverHome + new Vector3(0, CsVanishDrop, 0), CsVanishK));
+            rm.Cover.StartAnimation("Scale", RwSpring(new Vector3(CsVanishScale, CsVanishScale, 1), CsVanishK));
+            rm.Cover.StartAnimation("Opacity", CsS(0, CsVanishMs, CsQuart));
+            After(CsVanishMs + 20, () => { Restore(); Drop(); });
+            return;
+        }
         if (rm.From != null)
         {
             var back = rm.FromCenter - new Vector3(RmCoverW / 2, RmCoverH / 2, 0);
@@ -388,7 +399,7 @@ public sealed partial class WallStage
                 float y = pad + i * (RmRowH + RmSep);
                 if (i > 0) ds.FillRectangle(pad, y - RmSep, RmCardW, RmSep, GfSeparator);
                 bool danger = act == RmActRemove;
-                string label = danger && rm.Armed ? "再按一次确认移除" : RmLabels[act];
+                string label = RmLabels[act];
                 RmIcon(ds, act, pad + 62, y + RmRowH / 2);
                 using var f = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 38, VerticalAlignment = CanvasVerticalAlignment.Center };
                 ds.DrawText(label, new Windows.Foundation.Rect(pad + 112, y, RmCardW - 200, RmRowH), danger ? RmRed : RmInk, f);
@@ -575,7 +586,6 @@ public sealed partial class WallStage
         if (j < 0 || j >= rm.Acts.Length) { Cue(Sfx.Bump); return; }
         CuePan(0);
         rm.Sel = j;
-        if (rm.Armed) { rm.Armed = false; RmPaintCard(rm); }
         RmCursorTo(rm, move: true);
     }
 
@@ -607,9 +617,8 @@ public sealed partial class WallStage
                 _ = RmOpenFolder(g);
                 return;
             default:
-                if (!rm.Armed) { rm.Armed = true; Cue(Sfx.Error); RmPaintCard(rm); return; }
-                RmClose();
-                _ = RmRemove(g);
+                // 12-17 jinyu：不要「再按一次」——弹「是否删除？」，是 / 否
+                RqShowDelete(g, overCc: false);
                 return;
         }
     }
@@ -655,27 +664,5 @@ public sealed partial class WallStage
             Toast("找不到这款游戏的文件");
         }
         catch (Exception ex) { Log.Warn($"open folder {g.Id}: {ex.Message}"); Toast("没读到游戏位置"); }
-    }
-
-    /// <summary>移除：本地游戏从游戏库删掉记录（不删文件）；Steam 游戏在库中隐藏（和 Steam 里「隐藏此游戏」一样）。</summary>
-    private async Task RmRemove(LibraryItem g)
-    {
-        try
-        {
-            _agent ??= new AgentClient();
-            if (g.Platform == "steam")
-            {
-                var req = new JsonObject { ["id"] = g.Id, ["platform"] = g.Platform, ["title"] = g.Title };
-                await _agent.CallLong("game_settings_set", 40, req, JsonValue.Create("hidden"), JsonValue.Create(true));
-                Toast($"已在游戏库中隐藏「{g.Title}」");
-            }
-            else
-            {
-                await _agent.Call("local_games_remove", JsonValue.Create(g.Id));
-                Toast($"已移除「{g.Title}」");
-            }
-            await LgRefresh();
-        }
-        catch (Exception ex) { Toast(ex.Message.Contains("不支持的后台调用") ? "工具箱后台版本太旧" : $"没有移除：{ex.Message}"); }
     }
 }

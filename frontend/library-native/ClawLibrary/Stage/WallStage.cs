@@ -242,6 +242,7 @@ public sealed partial class WallStage : IDisposable
         NavHaptic(dir switch { Direction.Up => "moveUp", Direction.Down => "moveDown", Direction.Left => "moveLeft", _ => "moveRight" });
         if (_ob != null) { ObMove(dir); return; }
         if (LaunchMotionIntercept(false, dir)) { if (_lm?.Mode != LmMode.Playing) Cue(Sfx.None); return; }
+        if (RqOverCcInput("move")) return;
         if (_ccOpen && _rsOverCc && _rs != null) { RsMove(dir); return; }
         if (_ccOpen) { CcMove(dir); return; }
         if (CsActive) { CsMove(dir); return; }
@@ -258,6 +259,7 @@ public sealed partial class WallStage : IDisposable
         NavHaptic("confirm");
         if (_ob != null) { ObActivate(); return; }
         if (LaunchMotionIntercept(false, activate: true)) { if (_lm?.Mode != LmMode.Playing) Cue(Sfx.None); return; }
+        if (RqOverCcInput("a")) return;
         if (_ccOpen && _rsOverCc && _rs != null) { RsActivate(); return; }
         if (_ccOpen) { CcActivate(); return; }
         if (CsActive) { CsActivate(); return; }
@@ -272,6 +274,7 @@ public sealed partial class WallStage : IDisposable
         NavHaptic("back");
         if (_ob != null) { ObBack(); return; }
         if (LaunchMotionIntercept(true)) return;
+        if (RqOverCcInput("b")) return;
         if (_ccOpen && _rsOverCc && _rs != null) { RsBack(); return; }
         if (_ccOpen) { if (!CcBack()) CloseControlCenter(); return; }
         if (CsActive && CsBack()) return;
@@ -285,6 +288,7 @@ public sealed partial class WallStage : IDisposable
         if (_ob != null || LaunchMotionIntercept(false)) { Cue(Sfx.None); return; }
         if (ConsumeScreensaverWake()) return;
         MarkInput();
+        if (RqOverCcInput("tab")) return;
         if (_ccOpen && _rsOverCc && _rs != null) { RsTab(delta); return; }
         if (_ccOpen && CtpSwitchTab(delta)) return;
         if (_ccOpen && _agOpen) { AgSwitchTab(delta); return; }   // 添加游戏页换图种

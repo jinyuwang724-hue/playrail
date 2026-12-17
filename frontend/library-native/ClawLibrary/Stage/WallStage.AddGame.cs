@@ -39,7 +39,7 @@ public sealed partial class WallStage
             bool wasBusy = Bool(_lgState?["busy"]);
             if (await _agent.Call("local_games_state") is JsonObject o) _lgState = (JsonObject)o.DeepClone();
             if (_servicesDisposed) return;
-            string stamp = $"{_lgState?["games"]?.ToJsonString()}|{_lgState?["collections"]?.ToJsonString()}|{_lgState?["lastSync"]?.ToJsonString()}";
+            string stamp = LgStamp();
             if (_lgState != null && (_localLibraryStamp != stamp || wasBusy && !Bool(_lgState["busy"])))
             {
                 _localLibraryStamp = stamp;
@@ -54,6 +54,8 @@ public sealed partial class WallStage
         if (_stOpen && !_agOpen && _stCat == 1 && _stBrowse == null) Repaint();
         if (Bool(_lgState?["busy"]) && !_lgPolling) _ = LgPoll();
     }
+
+    private string LgStamp() => $"{_lgState?["games"]?.ToJsonString()}|{_lgState?["collections"]?.ToJsonString()}|{_lgState?["lastSync"]?.ToJsonString()}";
 
     /// <summary>后台在补封面 / 写 Steam 的时候，一秒读一次进度。</summary>
     private async Task LgPoll()

@@ -128,6 +128,13 @@ def exists(appid):
     return bool(evaluate(f"!!appStore.GetAppOverviewByAppID({int(appid)})"))
 
 
+def remove_shortcut(appid):
+    """Deletes a non-Steam shortcut from the running client; waits until the library no longer lists it."""
+    return evaluate("(async()=>{" + _WAIT + f"const id={int(appid)};SteamClient.Apps.RemoveShortcut(id);"
+                    "for(let i=0;i<40&&appStore.GetAppOverviewByAppID(id);i++)await wait(100);"
+                    "return !appStore.GetAppOverviewByAppID(id);})()")
+
+
 def set_artwork(appid, kind, path):
     """One library image from a local file (png / jpg); path None clears Steam's custom image of that kind."""
     t = ASSET_TYPES[kind]
