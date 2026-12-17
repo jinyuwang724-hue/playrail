@@ -54,6 +54,7 @@ public sealed partial class WallStage
         public required ContainerVisual Root;
         /// <summary>背景层：壁纸、换背景时的淡入层、动态横幅、Cocoon 背景（实时液态玻璃从这里取画面，不含面板本身）。</summary>
         public ContainerVisual Back = null!;
+        public SpriteVisual? BgDim;
         /// <summary>背景层上面、面板下面的整屏内容（负一屏、暗角、顶边托底）——也在玻璃取画面的范围里。</summary>
         public ContainerVisual Mid = null!;
         /// <summary>Back + Mid：实时液态玻璃取画面的根（面板正下方实际是什么就取什么）。</summary>
@@ -111,6 +112,11 @@ public sealed partial class WallStage
         var back = G.Container(relative: false);
         back.Size = new Vector2(CsW, CsH);
         back.Children.InsertAtTop(wall);
+        // 12-18 背景亮度：一层黑，盖在壁纸 / 视频 / 动图上（它们都插在 wall 正上方，所以这层一直在最上），液态玻璃取 rw.Scene 也是压暗后的
+        var bgDim = G.Sprite(G.Solid(Gfx.Rgba(0, 0, 0)), relative: false);
+        bgDim.Size = new Vector2(CsW, CsH);
+        bgDim.Opacity = 1 - _prefs.BgBright / 100f;
+        back.Children.InsertAtTop(bgDim);
         var mid = G.Container(relative: false);
         mid.Size = new Vector2(CsW, CsH);
         var scene = G.Container(relative: false);
@@ -120,7 +126,7 @@ public sealed partial class WallStage
         root.Children.InsertAtTop(scene);
         SpriteVisual Sp() { var s = G.Sprite(G.C.CreateSurfaceBrush(), relative: false); return s; }
         var rw = new RwChrome { Root = root, Wall = wall, PanelL = Sp(), PanelR = Sp(), More = Sp(), Glow = Sp(), Line = Sp(), Rim = Sp(), RGlow = Sp(), RLine = Sp(), RRim = Sp() };
-        rw.Back = back; rw.Mid = mid; rw.Scene = scene;
+        rw.Back = back; rw.Mid = mid; rw.Scene = scene; rw.BgDim = bgDim;
         rw.Bat = _rwBat; rw.Net = _rwNet;
         rw.Ui = G.C.CreateLayerVisual();
         rw.Ui.Size = new Vector2(CsW, CsH);
@@ -317,7 +323,7 @@ public sealed partial class WallStage
         rw.Raster = R;
         string key = RwBgKey(src);
         int gen = ++_rwBgGen;
-        if (!src.Video) RwVideoClose();
+        if (!src.Video && src.Live == 0) RwVideoClose();
         AhSync(page, src);   // 动态横幅：换了游戏就淡掉旧的，没转好的去下载 / 转码
         if (key == _rwWallKey && _rwWall.ContainsKey(0))
         {
@@ -328,24 +334,49 @@ public sealed partial class WallStage
                 {
                     if (!_rwWall.ContainsKey(mode)) RwDeriveDim();
                     RwApplyWall(page, entry, mode);
-                    if (src.Video && mode == 0 && _rwVideo is { } v) RwVideoAttach(page, v);
+                    if ((src.Video || src.Live != 0) && mode == 0 && _rwVideo is { } v) RwVideoAttach(page, v);
                     if (src.Anim != null && mode == 0) AhAttach(page, src.Anim, src.Poster);
                 }
                 catch (Exception ex) { Log.Error("row wallpaper", ex); CsBgReady(page, entry); }
             });
             return;
         }
-        var video = src.Video && path != null ? RwVideoOpen(path) : null;
+        var video = src.Live != 0 ? RwLiveOpen(src.Live, WallpaperEngineSource.IsVideo(path ?? "")) : src.Video && path != null ? RwVideoOpen(path) : null;
         _ = Task.Run(async () =>
         {
             CanvasBitmap? bmp = null;
+            bool ownBmp = false;   // 预览图是这次自己读的，用完要放（视频 / 实时画面的首帧归 RwVideoState）
             try
             {
-                if (video != null)
+                string? poster = video != null && src.Video && path != null ? RwPosterFile(path) : null;
+                if (poster != null && File.Exists(poster))
+                {
+                    // 12-18 jinyu：打开时不要灰底等视频——上次存下的第一帧立刻当底图，视频出帧后盖上去（同一帧，看不出接缝）
+                    using var fs = new FileStream(poster, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    using var ms = new MemoryStream();
+                    await fs.CopyToAsync(ms);
+                    ms.Position = 0;
+                    bmp = await CanvasBitmap.LoadAsync(dev, ms.AsRandomAccessStream(), 96);
+                    ownBmp = true;
+                }
+                else if (video != null)
                 {
                     // 视频：等第一帧（最多 4 秒），磨砂玻璃和网格页的压暗版都用它
-                    var first = await Task.WhenAny(video.First.Task, Task.Delay(4000));
-                    if (first == video.First.Task) bmp = video.First.Task.Result;
+                    var first = await Task.WhenAny(video.First.Task, Task.Delay(src.Live != 0 ? 1500 : 4000));
+                    if (first == video.First.Task)
+                    {
+                        bmp = video.First.Task.Result;
+                    }
+                    else if (src.Live != 0 && path != null && File.Exists(path) && !WallpaperEngineSource.IsVideo(path))
+                    {
+                        // 实时画面 1.5 秒还没来第一帧（WE 停着、图标那一刻没藏上）：底图先用 WE 的预览图，别留黑底
+                        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                        using var ms = new MemoryStream();
+                        await fs.CopyToAsync(ms);
+                        ms.Position = 0;
+                        bmp = await CanvasBitmap.LoadAsync(dev, ms.AsRandomAccessStream(), 96);
+                        ownBmp = true;
+                    }
                 }
                 else if (path != null)
                 {
@@ -362,8 +393,8 @@ public sealed partial class WallStage
             {
                 try
                 {
-                    if (rw.Disposed || gen != _rwBgGen) { if (video == null) bmp?.Dispose(); return; }   // 已经有更新的请求（翻得快）
-                    if (video is { Disposed: true }) bmp = null;
+                    if (rw.Disposed || gen != _rwBgGen) { if (video == null || ownBmp) bmp?.Dispose(); return; }   // 已经有更新的请求（翻得快）
+                    if (video is { Disposed: true } && !ownBmp) bmp = null;
                     if (_rwWall.Count > 0)
                     {
                         // 换了背景 / 缩放：旧的像素等淡完再释放
@@ -396,7 +427,7 @@ public sealed partial class WallStage
                     using (var ds = CanvasComposition.CreateDrawingSession(surf)) ds.DrawImage(sharp);
                     _rwWall[0] = (sharp, soft, surf);
                     _rwWallKey = key;
-                    if (video == null) bmp?.Dispose();   // 视频首帧是 RwVideoState 的，几次请求共用（12-18：先完成的那次把它释放了，后一次画背景就 ObjectDisposed，视频壁纸出不来），关视频时才释放
+                    if (video == null || ownBmp) bmp?.Dispose();   // 视频首帧是 RwVideoState 的，几次请求共用（12-18：先完成的那次把它释放了，后一次画背景就 ObjectDisposed，视频壁纸出不来），关视频时才释放
                     if (!_rwWall.ContainsKey(mode)) RwDeriveDim();
                     RwApplyWall(page, entry, mode);
                     if (video != null && mode == 0 && !video.Disposed) RwVideoAttach(page, video);
@@ -546,7 +577,8 @@ public sealed partial class WallStage
             {
                 float cover = Math.Clamp(0.5f - best * R, 0, 1);
                 float depth = MathF.Max(-best, 0);
-                float gb = soft[k] / 255f, gg = soft[k + 1] / 255f, gr = soft[k + 2] / 255f;
+                float bb = _prefs.BgBright / 100f;
+                float gb = soft[k] / 255f * bb, gg = soft[k + 1] / 255f * bb, gr = soft[k + 2] / 255f * bb;
                 if (p.Kind == 0)
                 {
                     float l = 0.299f * gr + 0.587f * gg + 0.114f * gb;
@@ -1329,4 +1361,46 @@ public sealed partial class WallStage
         LaunchOrInstall(g);
     }
 
+}
+
+public sealed partial class WallStage
+{
+    /// <summary>设置里改了背景亮度：已经建好的首页马上换，磨砂面板重画。</summary>
+    private void RwBgBrightApply()
+    {
+        float o = 1 - _prefs.BgBright / 100f;
+        if (_cs == null) return;
+        foreach (var page in _cs.Leaving.Append(_cs.Page))
+            if (page?.Rw is { Disposed: false, BgDim: { } d }) { d.Opacity = o; RwPaintPanels(page); }
+    }
+}
+
+public sealed partial class WallStage
+{
+    /// <summary>视频壁纸的「第一帧」存在缓存里（按路径 + 大小 + 修改时间），下次打开立刻有底图。</summary>
+    private static string? RwPosterFile(string video)
+    {
+        try
+        {
+            var fi = new FileInfo(video);
+            if (!fi.Exists) return null;
+            string key = $"{video.ToLowerInvariant()}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}";
+            var hash = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(key)))[..16];
+            return Path.Combine(App.CacheDir, "bg-poster", hash + ".jpg");
+        }
+        catch { return null; }
+    }
+
+    private static async Task RwPosterSave(CanvasBitmap bmp, string file)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            string tmp = file + ".tmp";
+            await bmp.SaveAsync(tmp, CanvasBitmapFileFormat.Jpeg, 0.92f);
+            File.Move(tmp, file, true);
+            Log.Info($"video wallpaper poster saved {Path.GetFileName(file)}");
+        }
+        catch (Exception ex) { Log.Warn($"video wallpaper poster: {ex.Message}"); }
+    }
 }

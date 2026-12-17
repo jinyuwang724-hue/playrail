@@ -163,7 +163,7 @@ public sealed partial class WallStage
                     st.Surf = G.Surface((int)vw, (int)vh);
                     st.VSize = new Vector2(vw, vh);
                 }
-                st.Player.CopyFrameToVideoSurface(st.Raw!);
+                using (G.Device.Lock()) st.Player.CopyFrameToVideoSurface(st.Raw!);   // 设备锁，见 RwVideoFrame
                 using (var fd = st.Frame.CreateDrawingSession())
                 using (var tone = RwTone(st.Raw!))
                 {
