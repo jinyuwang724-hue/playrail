@@ -46,7 +46,7 @@ public sealed partial class WallStage
         if (WallpaperEngineSource.Current() is { } we)
         {
             // 12-18：WE 在跑就直接用它画好的画面（场景 / 网页也会动）；抓不了（或视频壁纸被 WE 暂停了）才自己播视频 / 用预览图
-            if (WeLiveWindow(we) is { } h and not 0) return new RwBgSrc(we.File, false, false, Live: h);
+            if (!we.Video && WeLiveWindow(we) is { } h and not 0) return new RwBgSrc(we.File, false, false, Live: h);
             return new RwBgSrc(we.File, we.Video, false);
         }
         return new RwBgSrc(RwWallpaperPath(), false, false);
@@ -283,6 +283,7 @@ public sealed partial class WallStage
                 st.Player?.Dispose();
                 st.Cap?.Dispose();
                 if (st.Cap is { Desktop: true }) WeIcons(hide: false);
+                if (st.Cap != null) WeControl("pause");
                 (st.Sprite.Parent as ContainerVisual)?.Children.Remove(st.Sprite);
                 st.Sprite.Dispose();
                 st.Surf?.Dispose();
@@ -299,6 +300,7 @@ public sealed partial class WallStage
         if (_rwVideo is not { Disposed: false } st) return;
         st.Paused = pause;
         if (st.Cap is { Desktop: true }) WeIcons(hide: !pause);
+        WeControl(st.Cap != null && !pause ? "play" : "pause");   // 视频壁纸游戏库自己播，WE 一直停着
         try { if (pause) st.Player?.Pause(); else if (st.Sprite.Parent != null) st.Player?.Play(); } catch { }
     }
 }

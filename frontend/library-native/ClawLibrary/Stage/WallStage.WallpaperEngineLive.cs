@@ -134,6 +134,7 @@ public sealed partial class WallStage
     /// <summary>藏 / 还原桌面图标。只还原自己藏的；用户本来就关了图标的不动。藏着时留一个标记文件，游戏库被强关也能在下次启动时还原。</summary>
     private void WeIcons(bool hide)
     {
+        if (hide && (nint)GetForegroundWindow() != WinRT.Interop.WindowNative.GetWindowHandle(_window)) hide = false;   // 不在前台（显示桌面等）就别藏
         if (hide == _weIconsHidden) return;
         nint dv = WallpaperEngineSource.DesktopIcons();
         if (dv == 0) return;
@@ -145,7 +146,7 @@ public sealed partial class WallStage
         if (hide && !_weIconsExitHook)
         {
             _weIconsExitHook = true;
-            AppDomain.CurrentDomain.ProcessExit += (_, _) => { if (_weIconsHidden) WallpaperEngineSource.Show(WallpaperEngineSource.DesktopIcons(), true); };
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => { if (_weIconsHidden) WallpaperEngineSource.Show(WallpaperEngineSource.DesktopIcons(), true); if (_weCtlLast == "play") WeControlNow("pause"); };
         }
     }
 
