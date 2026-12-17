@@ -19,7 +19,7 @@ public sealed partial class WallStage
             try
             {
                 var w = new FileSystemWatcher(dir, "config.json") { NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName };
-                FileSystemEventHandler h = (_, _) => WeKick(600);
+                FileSystemEventHandler h = (_, e) => { Log.Info($"wallpaper engine config {e.ChangeType}"); WeKick(600); };
                 w.Changed += h; w.Created += h; w.Renamed += (_, _) => WeKick(600);
                 w.EnableRaisingEvents = true;
                 _weWatch.Add(w);
@@ -53,11 +53,11 @@ public sealed partial class WallStage
     /// <summary>该用的背景和现在显示的不一样就重新载入（外观里没换，但桌面壁纸 / WE 换了）。</summary>
     private void RwBgRecheck()
     {
-        if (_cs?.Page is not { Rw: { Disposed: false } } page) return;
+        if (_cs?.Page is not { Rw: { Disposed: false } } page) { Log.Info($"background recheck skipped (page={_cs?.Page != null})"); return; }
         try
         {
             var src = RwBgSource(page);
-            if (RwBgKey(src) == _rwWallKey) return;
+            if (RwBgKey(src) == _rwWallKey) { Log.Info($"background recheck: unchanged {src.Path}"); return; }
             Log.Info($"background changed: {src.Path} video={src.Video}");
             RwLoadWallpaper(page, entry: false);
         }
