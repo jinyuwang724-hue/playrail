@@ -42,7 +42,7 @@ public sealed partial class WallStage
     /// <summary>勾选行：☐ 同时删除游戏文件 Ⓧ；下面一行灰字是要删的文件夹（勾上才显示），不能删时写原因。</summary>
     private void RqPaintFiles(CanvasDrawingSession ds, RqState rq)
     {
-        // 12-17 jinyu：不要勾选框（库里没有这种控件），也不显示路径。改成设置页那种一行：左边文字，右边液态玻璃开关；X 切换（同编辑行的 Y 角标）。
+        // 12-17 jinyu：不要勾选框（库里没有这种控件），也不显示路径。改成设置页那种一行：左边文字，右边液态玻璃开关；X 或点按切换，不画按键提示（jinyu）。
         float x = 40, w = RqW - 80, h = 92, y = rq.TextBottom + 44 + 20, cy = y + h / 2;
         bool off = rq.FilesBlocked != null;
         DkWell(ds, x, y, w, h, h / 2);
@@ -58,10 +58,6 @@ public sealed partial class WallStage
         }
         float tw = 112, th = ApTgGeo(tw).H, tx = x + w - (h - th) / 2 - tw;   // 开关离右边 = 离上下边，套在胶囊里
         ApToggle(ds, tx, cy, tw, rq.Files, "rq-files");
-        float kx = tx - 34;
-        ds.FillCircle(kx, cy, 16, Ck(Color.FromArgb(255, 0x9A, 0x9C, 0xA3)));
-        using var kf = new CanvasTextFormat { FontFamily = RwPoppinsB, FontSize = 16, FontWeight = new Windows.UI.Text.FontWeight(700), HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center };
-        ds.DrawText("X", new Windows.Foundation.Rect(kx - 16, cy - 16, 32, 32), Color.FromArgb(255, 0xF2, 0xF2, 0xF4), kf);
     }
 
     /// <summary>X / 点勾选行：勾 / 不勾「同时删除游戏文件」。</summary>
