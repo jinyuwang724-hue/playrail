@@ -188,3 +188,23 @@ Off: roll back from the manifest (waits for the game to release dlls), byte-iden
 - unsupported 16: no modern upscaler (most VNs, Monster Hunter: World = DLSS 1,
   Arknights Endfield launcher only).
 - blocked 51: 32-bit (visual novels).
+
+## Round 6 (2026-12-17) — OptiScaler panel (library 0.1.421.1, branch `claude/optiscaler-panel`)
+
+- 游戏配置 row 超分与补帧 → **OptiScaler** with grey state by ▸ (可注入 / 已注入 / 生效 / 未生效 / 不可注入).
+  Sub-page (`Stage/WallStage.Upscale.cs`, same RowSheet rows, focus frame and 是/否 dialog as the rest):
+  info card (能否注入 + 原因, or 注入 = 已注入 and after a real run 生效 + 原因), Insert 键 pill (A records,
+  B cancels), 一键注入 / 一键移除 with spinner and toast. Anti-cheat and key conflicts ask 是/否.
+  Old upscaler / render-res / FG pickers removed.
+- Backend (hot-patched into installed agent 0.17.58.6; backup `repair-backups\before-optiscaler-panel-20261217-205448`):
+  `upscale_state` adds injectable / reason / injected / run / insert; new `upscale_insert(game, binding, force)`,
+  `upscale_record(on)` (M1/M2 → F22/F23 in firmware while recording, auto-restore after 30 s);
+  `insert.py` writes Insert into the game's input-layer layout (creates it from 全局 if needed, chord for combos)
+  and removal strips it and reverts to 全局 if the profile was created by injection. `apply()` writes a fresh verdict.
+- Verified on device: 9-nine 32-bit → 不可注入 / 32 位程序; AI Limit inject → 已注入; M1 recorded (firmware restored
+  after); 手柄档位 shows 游戏配置档 + M1 → Insert; M2 → 是否改成 Insert？ / M2 已是截图; library launch → Insert
+  (sent from an elevated helper) opens the OptiScaler 0.9.5 menu in game; exit at main menu → 未生效 · 游戏内没开 DLSS;
+  一键移除 → 3051 files same size/mtime, top-level SHA-256 identical, game layout file gone, 手柄档位 back to 全局.
+- Not verified: the physical M1 → Insert path in game. The input layer is not running on the device: pad is in MSI
+  firmware mode (layer only runs in XInput mode) and every layer start since ~12-08 fails with 参数错误 because
+  HidHide's whitelist read returns 0x57. The bundled Payload agent.zip does not carry the new claw_upscale yet.

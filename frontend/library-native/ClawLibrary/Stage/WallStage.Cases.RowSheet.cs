@@ -318,7 +318,7 @@ public sealed partial class WallStage
             v.StartAnimation("Scale", CsV3(Vector3.One, 120, outQuint, d));
         }
         // 焦点框和下箭头：面板放大到位时直接出现（最晚 260 ms）
-        bool Cursor() => page.Paint == null ? page.Rows.Count > 0 : RsFocusOf(rs, page) != null;
+        bool Cursor() => page.Paint == null ? page.Rows.Count > 0 && RsFocusable(page, page.Sel) : RsFocusOf(rs, page) != null;
         foreach (var v in new Visual[] { rs.Glow, rs.Line, rs.Line2, rs.Rim, rs.Chev }) { v.StopAnimation("Opacity"); v.Opacity = 0; }
         After(Math.Min(260, Math.Max(durBody, tRows + stagger * Math.Max(0, items.Count - 1) + 90)), () =>
         {

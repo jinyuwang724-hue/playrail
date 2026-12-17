@@ -174,6 +174,7 @@ public sealed partial class WallStage
             var r = await _agent.CallLong("upscale_set", 240, UpRequest(g), changes) as JsonObject;
             if (_gsItem?.Id == g.Id && r != null) UpTake(r);
             if (r?["needsConfirm"] is JsonArray { Count: > 0 }) { _upBusy = null; UpInject(g, false); return; }
+            UpPadChanged();   // 移除会拿掉 Insert，注入时建的游戏配置档回到全局
             Toast(done);
         }
         catch (Exception ex) { Toast(ex.Message.Contains("不支持的后台调用") ? "后台版本太旧" : $"没有做成：{ex.Message}"); }
@@ -293,11 +294,17 @@ public sealed partial class WallStage
                 return;
             }
             if (r != null && _gsItem?.Id == g.Id) UpTake(r);
-            _gsPadFor = null;   // 手柄档位那页下次打开重新读这款游戏的配置档
-            _ = GsLoad();
+            UpPadChanged();
         }
         catch (Exception ex) { Toast(ex.Message.Contains("不支持的后台调用") ? "后台版本太旧" : $"没有做成：{ex.Message}"); }
         RsRefresh();
+    }
+
+    /// <summary>后台改了这款游戏的手柄配置档：手柄档位那页下次打开重新读。</summary>
+    private void UpPadChanged()
+    {
+        _gsPadFor = null;
+        _ = GsLoad();
     }
 
     private async Task UpBackKeys(bool on)
