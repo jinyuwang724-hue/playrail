@@ -43,7 +43,7 @@ public sealed partial class WallStage
         {
             Log.Warn($"upscale state: {ex.Message}");
             if (_gsItem?.Id == g.Id)
-                _upState = new JsonObject { ["error"] = ex.Message.Contains("不支持的后台调用") ? "后台版本太旧" : "找不到这个游戏" };
+                _upState = new JsonObject { ["error"] = ex.Message.Contains("不支持的后台调用") ? "后台版本太旧" : !g.Installed ? "没安装" : "找不到这个游戏" };
         }
         if (_gsItem?.Id != g.Id) return;
         if (_stOpen) Repaint();

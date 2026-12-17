@@ -208,3 +208,18 @@ Off: roll back from the manifest (waits for the game to release dlls), byte-iden
 - Not verified: the physical M1 → Insert path in game. The input layer is not running on the device: pad is in MSI
   firmware mode (layer only runs in XInput mode) and every layer start since ~12-08 fails with 参数错误 because
   HidHide's whitelist read returns 0x57. The bundled Payload agent.zip does not carry the new claw_upscale yet.
+
+### Input layer fix (2026-12-17, library 0.1.423.0)
+- Root cause of 参数错误: HidHide's whitelist had grown to 65920 bytes; the driver reports the size but refuses
+  to return a list over 64 KB (ERROR_INVALID_PARAMETER), so HidHideCLI and every input-layer start failed since
+  ~12-08. The engine's `Hiding.Ensure` added each new game-library MSIX path while running and never removed
+  the old one (journal: 136 ClawLibrary versions).
+- Fix: `Hiding.Ensure` (native/InputLayer and repairs/perf-20261114/InputLayer, the deployed linger build) now
+  removes entries it added that are no longer wanted. Deployed over the installed `ClawInput-0.17.58-linger.exe`
+  (backup + journal + state in `repair-backups\before-hidhide-whitelist-20261217-221229`). The over-limit list
+  was cleared with SetWhitelist; it could not be read for a backup (driver refuses, registry key SYSTEM-only).
+  Checked: library upgrade 0.1.422.0 → 0.1.423.0 replaced the entry, whitelist stays at 8 entries.
+- Pad switched from MSI firmware mode to XInput so the layer runs; with AI Limit's profile binding M1 the layer
+  maps M1 to F22 in firmware (original LAlt+F12 kept in firmware.json for release).
+- `test_input_layer` M1 with layout AI-LIMIT.exe → engine SendInput Insert down/up, received by a test window.
+  Physical M1 in the running game not tested: Steam refused the launch (account in use on another PC).
