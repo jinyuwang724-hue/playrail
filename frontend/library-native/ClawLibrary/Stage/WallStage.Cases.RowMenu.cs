@@ -399,7 +399,7 @@ public sealed partial class WallStage
                 float y = pad + i * (RmRowH + RmSep);
                 if (i > 0) ds.FillRectangle(pad, y - RmSep, RmCardW, RmSep, GfSeparator);
                 bool danger = act == RmActRemove;
-                string label = RmLabels[act];
+                string label = danger && rm.Item.Platform == "steam" ? "卸载" : RmLabels[act];   // 12-17：Steam 游戏删除 = 卸载文件，卡片留着
                 RmIcon(ds, act, pad + 62, y + RmRowH / 2);
                 using var f = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 38, VerticalAlignment = CanvasVerticalAlignment.Center };
                 ds.DrawText(label, new Windows.Foundation.Rect(pad + 112, y, RmCardW - 200, RmRowH), danger ? RmRed : RmInk, f);

@@ -188,6 +188,18 @@ public static class Steam
         return set;
     }
 
+    /// <summary>装好的游戏占多少空间（appmanifest 的 SizeOnDisk）；读不到 = 0。</summary>
+    public static long InstallSize(string root, string id)
+    {
+        try
+        {
+            foreach (var (i, st, _) in Manifests(root))
+                if (i == id && long.TryParse(st.Value("SizeOnDisk"), out var b)) return b;
+        }
+        catch (Exception ex) { Log.Warn($"steam size {id}: {ex.Message}"); }
+        return 0;
+    }
+
     /// <summary>appid → 安装目录（库目录\steamapps\common\installdir），截图按进程路径归游戏用。</summary>
     public static Dictionary<string, string> InstallDirs(string root)
     {

@@ -1,4 +1,8 @@
 // 删除游戏（12-17 jinyu：删了「终末地」提示已删除，卡片却还在首页和游戏库里，也没有删除动画；不要「再按一次」）。
+// 两种删除（12-17 jinyu 第二条）：
+//   平台上买的（Steam）= 卸载游戏文件：用 Steam 自己的卸载接口（不弹 Steam 窗口），卡片留在库里变「未安装」；没装的不给删。
+//   本地添加的 = 从库里拿掉；小窗里一个勾选「同时删除游戏文件」（默认不勾，X / 点按切换），勾上删游戏文件夹（进回收站，
+//   太大进不了回收站时 Windows 会问一句）。磁盘根、桌面、Program Files、Steam 库、扫描文件夹、里面还有别的游戏的文件夹都不给删。
 //   确认：和「退出游戏」同一种小窗——标题「是否删除？」、封面、一行灰字说会怎样，白色「Ⓑ 否」+ 红色「Ⓐ 是」；点按钮、点窗外也行。
 //   删除：卡片当场从这一页拿掉，不等后台、不重建页面（不闪）：
 //     被删的卡往下沉 60、缩到 0.9、淡出（和卡片进场的「从下往上浮出来」正好反过来）；
@@ -7,9 +11,12 @@
 //   后台：本地游戏 / 非 Steam 快捷方式 = 删记录 + 删 Steam 里的快捷方式（后台 local_games_remove）；Steam 游戏 = 在 Steam 里隐藏。
 //     Steam 的文件晚一点才写盘，所以这次运行里删掉的编号先记着不上墙（Library.MarkRemoved）；后台失败就放回来并提示。
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using ClawLibrary.Data;
 using ClawLibrary.Engine;
+using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Text;
 using Microsoft.UI.Composition;
 using Windows.UI;
 
@@ -21,10 +28,57 @@ public sealed partial class WallStage
     private const float CsVanishDrop = 60, CsVanishScale = 0.9f, CsVanishK = 700;
     private const double CsVanishMs = 220;
 
-    /// <summary>这一款能不能从游戏库删：Steam（隐藏）、本地游戏、Steam 里的非 Steam 快捷方式；Xbox 和文件夹里扫到的不行。</summary>
-    private static bool GameDeletable(LibraryItem g) => g.Platform is "steam" or "local" or "other" && g.Id.All(char.IsAsciiDigit);
+    /// <summary>这一款能不能删：装好的 Steam 游戏（卸载）、本地游戏、Steam 里的非 Steam 快捷方式；Xbox 和文件夹里扫到的不行。</summary>
+    private static bool GameDeletable(LibraryItem g) => (g.Platform is "local" or "other" || g.Platform == "steam" && g.Installed) && g.Id.All(char.IsAsciiDigit);
 
-    private static string RqDeleteNote(LibraryItem g) => g.Platform == "steam" ? "只在 Steam 里隐藏，不卸载" : "不会删除游戏文件";
+    private const float RqFilesH = 100;
+
+    private static string RqDeleteNote(RqState rq) => rq.Remove!.Platform == "steam"
+        ? (rq.Bytes > 0 ? $"删除游戏文件，释放 {DlSize(rq.Bytes)}" : "删除游戏文件")
+        : RqHasFiles(rq) ? "从游戏库移除" : "从游戏库移除，不删除游戏文件";
+
+    private static bool RqHasFiles(RqState rq) => rq.Remove is { Platform: not "steam" } && (rq.FilesDir != null || rq.FilesBlocked != null);
+
+    /// <summary>勾选行：☐ 同时删除游戏文件 Ⓧ；下面一行灰字是要删的文件夹（勾上才显示），不能删时写原因。</summary>
+    private void RqPaintFiles(CanvasDrawingSession ds, RqState rq)
+    {
+        float y = rq.TextBottom + 44 + 10, rowH = 52, box = 34;
+        bool off = rq.FilesBlocked != null;
+        string label = "同时删除游戏文件";
+        using var tf = new CanvasTextFormat { FontFamily = RmFont(label), FontSize = 32, FontWeight = RsWt(label, 500), WordWrapping = CanvasWordWrapping.NoWrap };
+        using var lay = new CanvasTextLayout(ds.Device, label, tf, 2000, 100);
+        float tw = (float)lay.LayoutBounds.Width, total = box + 16 + tw + 16 + 36;
+        float x = (RqW - total) / 2, cy = y + rowH / 2;
+        var ink = off ? RsSub : RmInk;
+        if (rq.Files && !off) ds.FillRoundedRectangle(x, cy - box / 2, box, box, 9, 9, RmRed);
+        else ds.DrawRoundedRectangle(x + 1.5f, cy - box / 2 + 1.5f, box - 3, box - 3, 8, 8, off ? RsSub : Ck(Color.FromArgb(255, 0x9A, 0x9C, 0xA3)), 3);
+        if (rq.Files && !off)
+        {
+            using var pb = new Microsoft.Graphics.Canvas.Geometry.CanvasPathBuilder(ds.Device);
+            pb.BeginFigure(x + 8, cy + 1); pb.AddLine(x + 14.5f, cy + 7.5f); pb.AddLine(x + 26, cy - 6); pb.EndFigure(Microsoft.Graphics.Canvas.Geometry.CanvasFigureLoop.Open);
+            using var tick = Microsoft.Graphics.Canvas.Geometry.CanvasGeometry.CreatePath(pb);
+            ds.DrawGeometry(tick, Color.FromArgb(255, 0xFF, 0xFF, 0xFF), 4, RwRoundStroke);
+        }
+        ds.DrawTextLayout(lay, x + box + 16, cy - (float)lay.LayoutBounds.Height / 2 - (float)lay.LayoutBounds.Y, ink);
+        float kx = x + box + 16 + tw + 16 + 18;
+        ds.FillCircle(kx, cy, 18, Ck(Color.FromArgb(255, 0x9A, 0x9C, 0xA3)));
+        using (var kf = new CanvasTextFormat { FontFamily = RwPoppinsB, FontSize = 18, FontWeight = new Windows.UI.Text.FontWeight(700), HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center })
+            ds.DrawText("X", new Windows.Foundation.Rect(kx - 18, cy - 18, 36, 36), Color.FromArgb(255, 0xF2, 0xF2, 0xF4), kf);
+        string? sub = off ? rq.FilesBlocked : rq.Files ? rq.FilesDir : null;
+        if (sub != null)
+            using (var pf = new CanvasTextFormat { FontFamily = RmFont(sub), FontSize = 24, HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap, TrimmingGranularity = CanvasTextTrimmingGranularity.Character, TrimmingSign = CanvasTrimmingSign.Ellipsis })
+                ds.DrawText(sub, new Windows.Foundation.Rect(60, y + rowH, RqW - 120, 40), off ? RsSub : RmRed, pf);
+    }
+
+    /// <summary>X / 点勾选行：勾 / 不勾「同时删除游戏文件」。</summary>
+    private void RqToggleFiles()
+    {
+        if (_rq is not { Remove: not null } rq || !RqHasFiles(rq)) { Cue(Sfx.Bump); return; }
+        if (rq.FilesBlocked != null) { Cue(Sfx.Bump); return; }
+        rq.Files = !rq.Files;
+        Cue(rq.Files ? Sfx.ToggleOn : Sfx.ToggleOff);
+        RqPaint(rq);
+    }
 
     // ---------------- 确认小窗 ----------------
 
@@ -40,6 +94,8 @@ public sealed partial class WallStage
         scrim.Size = new Vector2(CsW, CsH);
         SpriteVisual Sp() => G.Sprite(G.C.CreateSurfaceBrush(), relative: false);
         var rq = new RqState { Root = root, Scrim = scrim, Card = Sp(), Icon = Sp(), Page = p, Remove = g, OverCc = overCc, Done = done };
+        if (g.Platform == "steam") rq.Bytes = _steamRoot is { } sr ? Steam.InstallSize(sr, g.Id) : 0;
+        else (rq.FilesDir, rq.FilesBlocked) = GameFilesDir(g);
         _rq = rq;
         root.Children.InsertAtTop(scrim);
         root.Children.InsertAtTop(rq.Card);
@@ -79,7 +135,8 @@ public sealed partial class WallStage
         Cue(Sfx.Activate);
         RqClose(instant: true);
         rq.Done?.Invoke();
-        GameDelete(g);
+        if (g.Platform == "steam") _ = GameUninstallSteam(g, rq.Bytes);
+        else GameDelete(g, rq.Files && rq.FilesBlocked == null ? rq.FilesDir : null);
     }
 
     /// <summary>点按小窗：按钮照手柄键；窗外 = 否 / 取消。</summary>
@@ -88,6 +145,7 @@ public sealed partial class WallStage
         if (_rq is not { } rq) return;
         float h = rq.H, x0 = (CsW - RqW) / 2, y0 = (CsH - h) / 2;
         if (x < x0 || x > x0 + RqW || y < y0 || y > y0 + h) { RqBack(); return; }
+        if (RqHasFiles(rq) && y >= y0 + rq.TextBottom + 44 && y < y0 + rq.TextBottom + 44 + RqFilesH) { RqToggleFiles(); return; }
         float by = y0 + h - 40 - RqBtnH;
         if (y < by || y > by + RqBtnH) return;
         bool left = x < x0 + RqW / 2;
@@ -104,6 +162,7 @@ public sealed partial class WallStage
         {
             case "a": RqActivate(); break;
             case "b": RqBack(); break;
+            case "x": RqToggleFiles(); break;
             default: Cue(Sfx.Bump); break;
         }
         return true;
@@ -120,7 +179,7 @@ public sealed partial class WallStage
 
     // ---------------- 删除 ----------------
 
-    private void GameDelete(LibraryItem g)
+    private void GameDelete(LibraryItem g, string? filesDir = null)
     {
         Library.MarkRemoved(g.Id);
         var next = _lib.Refilter();
@@ -139,7 +198,7 @@ public sealed partial class WallStage
             if (inPlace && !RwTabsShown().SequenceEqual(tabsWas)) After(CsVanishMs + 200, CsRebuild);
         }
         if (!inPlace) ApplyLibrarySnapshot(next, preservePosition: true);
-        _ = GameDeleteBackend(g);
+        _ = GameDeleteBackend(g, filesDir);
     }
 
     /// <summary>
@@ -197,7 +256,7 @@ public sealed partial class WallStage
     }
 
     /// <summary>后台：本地 / 快捷方式删记录和 Steam 快捷方式，Steam 游戏在 Steam 里隐藏。失败就把卡放回来。</summary>
-    private async Task GameDeleteBackend(LibraryItem g)
+    private async Task GameDeleteBackend(LibraryItem g, string? filesDir)
     {
         try
         {
@@ -220,6 +279,12 @@ public sealed partial class WallStage
                 if (_stOpen && !_agOpen && _stCat == 1 && _stBrowse == null) Repaint();
             }
             Log.Info($"delete {g.Id} ({g.Platform}) done");
+            if (filesDir != null)
+            {
+                var (ok, err) = await Task.Run(() => RecycleFolder(filesDir));
+                Log.Info($"delete {g.Id} files {filesDir}: {(ok ? "recycled" : err)}");
+                Toast(ok ? $"游戏文件已移到回收站" : $"游戏已移除，文件没删掉：{err}");
+            }
         }
         catch (Exception ex)
         {
@@ -228,5 +293,120 @@ public sealed partial class WallStage
             ApplyLibrarySnapshot(_lib.Refilter(), preservePosition: true);
             Toast(ex.Message.Contains("不支持的后台调用") ? "工具箱后台版本太旧" : $"没有删除：{ex.Message}");
         }
+    }
+
+    // ---------------- Steam：卸载 ----------------
+
+    /// <summary>Steam 游戏：Steam 自己的卸载（不弹窗），卡片留着变「未安装」；只看已安装时卡片原地拿掉。</summary>
+    private async Task GameUninstallSteam(LibraryItem g, long bytes)
+    {
+        if (_rm is { Closing: false } rm && rm.Item.Id == g.Id) RmClose();
+        if (!uint.TryParse(g.Id, out var appid) || !await SteamDownloads.Uninstall(appid, g.Title, bytes))
+        {
+            Toast("没能卸载：Steam 没有开着");
+            return;
+        }
+        Log.Info($"delete {g.Id}: steam uninstall started ({bytes} bytes)");
+        var installed = _steamRoot is { } sr ? Steam.ReadInstalled(sr) : _lib.Games.Where(x => x.Platform == "steam" && x.Installed).Select(x => x.Id).ToHashSet();
+        installed.Remove(g.Id);   // Steam 要过一会儿才改 appmanifest；先当它没装了，之后的刷新会对上
+        _lib = _lib.Refilter(installed);
+        _allTabs = null;
+        ApplyTabPrefs();
+        if (_cs?.Page is { } p) CsRefreshInPlace(p, g.Id);
+        Toast($"正在卸载「{g.Title}」");
+    }
+
+    /// <summary>库没变顺序时原地刷新标记（正在玩 / 未安装胶囊）；只是少了这一款就原地拿掉；别的情况整页重建。</summary>
+    private void CsRefreshInPlace(CsPage p, string id)
+    {
+        var fresh = CsList(p.Tab);
+        if (fresh.Select(x => x.Id).SequenceEqual(p.Items.Select(x => x.Id)))
+        {
+            p.Items = fresh;
+            RwMarkRunning(p);
+            return;
+        }
+        if (!CsRemoveInPlace(p, id)) CsRebuild();
+    }
+
+    // ---------------- 本地：游戏文件 ----------------
+
+    private static readonly HashSet<string> GfBinNames = new(StringComparer.OrdinalIgnoreCase) { "bin", "bin32", "bin64", "binaries", "win32", "win64", "x86", "x64" };
+
+    /// <summary>
+    /// 要删的游戏文件夹：程序所在的文件夹；程序在 bin / Binaries\Win64 这类子目录里就往上找。
+    /// 不能删的（返回原因）：磁盘根、系统 / 用户文件夹、Steam 库、设置里的扫描文件夹（或它们的上级），里面还有别的游戏，游戏正在运行。
+    /// </summary>
+    private (string? Dir, string? Blocked) GameFilesDir(LibraryItem g)
+    {
+        try
+        {
+            string? exe = g.LocalExePath ?? g.ExePath;
+            if (exe == null && g.Platform == "other")
+                exe = Steam.ShortcutTargets(_steamUser).FirstOrDefault(s => s.AppId == g.Id).Exe;
+            exe = exe?.Trim().Trim('"');
+            if (string.IsNullOrEmpty(exe) || !File.Exists(exe)) return (null, null);
+            string dir = Path.GetFullPath(Path.GetDirectoryName(exe)!).TrimEnd('\\');
+            for (int i = 0; i < 3 && GfBinNames.Contains(Path.GetFileName(dir)) && Path.GetDirectoryName(dir) is { } up && up.Length > 3; i++) dir = up.TrimEnd('\\');
+            if (RunningGame(g.Id) != null) return (dir, "游戏正在运行，不能删文件");
+            static string N(string s) => Path.GetFullPath(s).TrimEnd('\\') + "\\";
+            string d = N(dir);
+            if (Path.GetPathRoot(dir) is { } r && N(r) == d || dir.Count(c => c == '\\') < 1) return (dir, "不能删整个磁盘");
+            var guarded = new List<string>();
+            foreach (var sf in new[] { Environment.SpecialFolder.Desktop, Environment.SpecialFolder.MyDocuments, Environment.SpecialFolder.UserProfile,
+                Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.Windows,
+                Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolder.ApplicationData, Environment.SpecialFolder.CommonApplicationData,
+                Environment.SpecialFolder.MyPictures, Environment.SpecialFolder.MyVideos, Environment.SpecialFolder.MyMusic })
+                if (Environment.GetFolderPath(sf) is { Length: > 0 } f) guarded.Add(f);
+            guarded.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"));
+            guarded.AddRange(_prefs.Folders);
+            if (_steamRoot is { } sr)
+            {
+                guarded.Add(sr);
+                foreach (var lib in Steam.InstallDirs(sr).Values) { if (Path.GetDirectoryName(Path.GetDirectoryName(lib)) is { } sa) guarded.Add(sa); }
+            }
+            foreach (var gd in guarded)
+            {
+                string n = N(gd);
+                if (n.StartsWith(d, StringComparison.OrdinalIgnoreCase)) return (dir, "这个文件夹不能删");   // 就是它，或它的上级
+            }
+            if (d.StartsWith(N(Environment.GetFolderPath(Environment.SpecialFolder.Windows)), StringComparison.OrdinalIgnoreCase)) return (dir, "这个文件夹不能删");
+            // 里面还有别的游戏（同一个文件夹装了好几款、或者选到了游戏合集的上级）
+            foreach (var o in _lib.Games)
+            {
+                if (o.Id == g.Id) continue;
+                string? oe = o.LocalExePath ?? o.ExePath;
+                if (oe != null && N(Path.GetDirectoryName(oe.Trim().Trim('"')) ?? "").StartsWith(d, StringComparison.OrdinalIgnoreCase)) return (dir, "文件夹里还有别的游戏，不能删");
+            }
+            if (_steamRoot is { } sr2 && Steam.InstallDirs(sr2).Values.Any(x => N(x).StartsWith(d, StringComparison.OrdinalIgnoreCase))) return (dir, "文件夹里还有 Steam 游戏，不能删");
+            return (dir, null);
+        }
+        catch (Exception ex) { Log.Warn($"files dir {g.Id}: {ex.Message}"); return (null, null); }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ShFileOp
+    {
+        public nint Hwnd; public uint Func; public nint From, To; public ushort Flags; public int Aborted; public nint Mappings, Title;
+    }
+
+    [DllImport("shell32.dll", EntryPoint = "SHFileOperationW")]
+    private static extern int SHFileOperation(ref ShFileOp op);
+
+    /// <summary>整个文件夹移到回收站（进不了回收站时 Windows 自己问要不要直接删）。</summary>
+    private (bool Ok, string? Error) RecycleFolder(string dir)
+    {
+        if (!Directory.Exists(dir)) return (false, "文件夹不在了");
+        nint from = Marshal.StringToHGlobalUni(dir + "\0");
+        try
+        {
+            // FO_DELETE；FOF_SILENT | FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOF_NOERRORUI | FOF_WANTNUKEWARNING
+            var op = new ShFileOp { Hwnd = _windowHandle, Func = 3, From = from, Flags = 0x4 | 0x10 | 0x40 | 0x400 | 0x4000 };
+            int rc = SHFileOperation(ref op);
+            if (rc != 0) return (false, $"错误 {rc:X}");
+            if (op.Aborted != 0) return (false, "取消了");
+            return (!Directory.Exists(dir), Directory.Exists(dir) ? "有文件删不掉（可能正在使用）" : null);
+        }
+        finally { Marshal.FreeHGlobal(from); }
     }
 }

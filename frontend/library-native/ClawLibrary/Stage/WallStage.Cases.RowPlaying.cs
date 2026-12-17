@@ -37,6 +37,11 @@ public sealed partial class WallStage
         public bool OverCc;
         /// <summary>删除确认按了「是」之后先做的（设置页：关掉编辑页）。</summary>
         public Action? Done;
+        /// <summary>本地游戏：「同时删除游戏文件」勾上了没有；要删的文件夹；不能删时的原因（勾选框灰掉）。</summary>
+        public bool Files;
+        public string? FilesDir, FilesBlocked;
+        /// <summary>Steam 游戏：卸载能释放多少（字节）。</summary>
+        public long Bytes;
         public LibraryItem? Next;
         public CompositionDrawingSurface? CardSurf;
         public LoadedImageSurface? IconSurf, Icon2Surf;
@@ -59,7 +64,7 @@ public sealed partial class WallStage
     private (float H, float TextBottom) RqMeasure(RqState rq)
     {
         float y = RqCoverY + RqCoverH + 44;
-        if (rq.Remove != null) return (y + 44 + 36 + RqBtnH + 40, y);   // 删除：封面下一行灰字（游戏名 · 会怎样），再是是 / 否
+        if (rq.Remove != null) return (y + 44 + (RqHasFiles(rq) ? RqFilesH : 0) + 36 + RqBtnH + 40, y);   // 删除：封面下一行灰字，本地游戏再一行勾选 + 路径，再是是 / 否
         // 11-29 jinyu：切换游戏不再写说明段落（两张封面 + 箭头已经说清楚），提示直接在封面下面
         float textBottom = y;
         float warnBottom = y + 44;
@@ -329,7 +334,7 @@ public sealed partial class WallStage
             if (CocoonPalette.Dark) DkEdge(ds, 0, 0, RqW, h, 60);
             RqHeaderPill(ds, 37, 37);
             bool del = rq.Remove != null;
-            string title = del ? "是否删除？" : sw ? "切换游戏" : "退出游戏";
+            string title = del ? (rq.Remove!.Platform == "steam" ? "是否卸载？" : "是否删除？") : sw ? "切换游戏" : "退出游戏";
             using (var tf = new CanvasTextFormat { FontFamily = RmFont(title), FontSize = 48, FontWeight = RsWt(title), VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap })
                 ds.DrawText(title, new Windows.Foundation.Rect(132, 37, 600, 74), RmInk, tf);
             // 封面下的投影（封面本身是单独的精灵）
@@ -339,7 +344,8 @@ public sealed partial class WallStage
             {
                 RqArrow(ds, RqW / 2, RqCoverY + RqCoverH / 2);
             }
-            string warn = del ? RqDeleteNote(rq.Remove!) : rq.Failed ? "没能结束游戏，可以再试一次" : "未保存的进度会丢失";
+            if (del && RqHasFiles(rq)) RqPaintFiles(ds, rq);
+            string warn = del ? RqDeleteNote(rq) : rq.Failed ? "没能结束游戏，可以再试一次" : "未保存的进度会丢失";
             using (var wf = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 32, FontWeight = new Windows.UI.Text.FontWeight(500), HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center })
                 ds.DrawText(warn, new Windows.Foundation.Rect(0, rq.TextBottom, RqW, 44), rq.Failed ? RmRed : RsSub, wf);
             float by = h - 40 - RqBtnH;
