@@ -4,6 +4,7 @@
 // 没有 logo（或 logo 太暗压在暗底上看不清）时用游戏名代替。
 using System.Numerics;
 using ClawLibrary.Data;
+using ClawLibrary.Engine;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.Graphics.Canvas.Text;
