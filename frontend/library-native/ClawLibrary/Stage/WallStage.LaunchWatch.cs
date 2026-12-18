@@ -30,6 +30,12 @@ public sealed partial class WallStage
         public int CoverTries;
         public HashSet<nint> SteamBefore = [];   // 启动前就开着的 Steam 窗（主窗口之类），不算弹窗
         public long StartedUnix;
+        // 窗口出来后的「落定」阶段：加载画面先留在游戏后面，游戏稳稳占住前台 2.5 秒才悄悄撤掉；
+        // 其间游戏换窗口（启动小窗 → 正式窗口、切全屏）前台掉回游戏库时，看到的还是加载画面，并把前台再交给新窗口。
+        public bool Settling;
+        public DateTime SettleStart;
+        public DateTime? StableSince;
+        public int Rehands;
     }
 
     private LaunchWatch? _launch;
@@ -59,10 +65,18 @@ public sealed partial class WallStage
         LaunchStateChanged?.Invoke(item, LaunchState.Starting, 0);
     }
 
+    private DateTime _launchAbortAt;
+    private string? _launchAbortId;
+
+    /// <summary>刚取消过这款（1.2 秒内）：再来的「启动」多半是取消那一下的连按 / 点穿，不当真。</summary>
+    internal bool JustAbortedLaunch(LibraryItem item) => _launchAbortId == item.Id && (DateTime.Now - _launchAbortAt).TotalSeconds < 1.2;
+
     /// <summary>B / ✕：取消这次启动——收起加载画面、丢掉会话，并结束已经 / 将要起来的游戏进程。</summary>
     internal void AbortLaunch()
     {
+        if (_launch is { Done: true, Settling: true } settled) { EndSettle(settled, animate: true); return; }   // 游戏窗口已经出来了：只收画面，不关游戏
         if (_launch is not { Done: false } w) return;
+        _launchAbortAt = DateTime.Now; _launchAbortId = w.Item.Id;
         var item = w.Item;
         string? folder = w.Folder ?? (item.Platform == "steam" && _steamRoot != null ? Steam.InstallDirs(_steamRoot).GetValueOrDefault(item.Id) : null);
         Cue(Sfx.Back);
@@ -101,7 +115,8 @@ public sealed partial class WallStage
 
     private void LaunchWatchTick(LaunchWatch w)
     {
-        if (w.Done || _launch != w) { w.Timer.Stop(); return; }
+        if (_launch != w) { w.Timer.Stop(); return; }
+        if (w.Done) { if (w.Settling) SettleTick(w); else w.Timer.Stop(); return; }
         nint hwnd = FindLaunchWindow(w);
         if ((DateTime.Now - w.Started).TotalSeconds > LaunchWatchGiveUpSeconds)
         {
@@ -204,8 +219,50 @@ public sealed partial class WallStage
             RefreshRunningGameActions(g.Item.Id);
         }
         if (w.Covering) { w.Covering = false; (_window as MainWindow)?.CoverLaunch(false); }
-        if (_launch == w || state != LaunchState.Cancelled) DropLaunchCurtain();
+        if (state == LaunchState.WindowShown && _launch == w && _curtain is { Leaving: false })
+        {
+            w.Settling = true; w.SettleStart = DateTime.Now; w.StableSince = null;
+            w.Timer.Start();
+        }
+        else if (_launch == w || state != LaunchState.Cancelled) DropLaunchCurtain();
         if (state == LaunchState.Failed) Cue(Sfx.Error);
         LaunchStateChanged?.Invoke(w.Item, state, hwnd);
+    }
+
+    private void SettleTick(LaunchWatch w)
+    {
+        double age = (DateTime.Now - w.SettleStart).TotalSeconds;
+        if (_game is not { } g || g.Item.Id != w.Item.Id) { EndSettle(w, animate: LibraryWindow.Foreground == _windowHandle); return; }   // 游戏已经退了
+        nint fg = LibraryWindow.Foreground;
+        GetWindowThreadProcessId(fg, out uint fgPid);
+        if (fgPid != (uint)Environment.ProcessId)
+        {
+            // 游戏（或别的程序）在前台、游戏库在后面：稳住 2.5 秒就把加载画面悄悄撤掉（看不见，不放动画）
+            w.StableSince ??= DateTime.Now;
+            if ((DateTime.Now - w.StableSince.Value).TotalSeconds >= 2.5 || age > 20) EndSettle(w, animate: false);
+            return;
+        }
+        w.StableSince = null;
+        nint game = GameWindow(g);
+        if (game == 0) game = FindLaunchWindow(w);
+        if (game != 0 && IsWindowVisible(game) && w.Rehands < 4)
+        {
+            (_window as MainWindow)?.HandOffForeground();
+            bool ok = LibraryWindow.BringForward(game) || LibraryWindow.BringForward(game, unlock: true);
+            w.Rehands++;
+            Log.Info($"launch settle {w.Item.Id} foreground back to game hwnd={game} ok={ok} try={w.Rehands}");
+            if (ok) { g.Hwnd = game; GetWindowThreadProcessId(game, out uint gp); g.WindowPid = gp; g.WindowStart = ReadGameProcessStart(gp); }
+            return;
+        }
+        if (age > 20 || w.Rehands >= 4) EndSettle(w, animate: true);
+    }
+
+    private void EndSettle(LaunchWatch w, bool animate)
+    {
+        if (!w.Settling) return;
+        w.Settling = false;
+        w.Timer.Stop();
+        Log.Info($"launch settle {w.Item.Id} done after {(DateTime.Now - w.SettleStart).TotalSeconds:F1}s (animate={animate}, rehands={w.Rehands})");
+        DropLaunchCurtain(animate);
     }
 }

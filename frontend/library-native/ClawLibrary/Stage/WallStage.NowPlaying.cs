@@ -224,7 +224,9 @@ public sealed partial class WallStage
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         g.Item.LastPlayed = now;
         if (_lib.ById.TryGetValue(g.Item.Id, out var same)) same.LastPlayed = now;
+        var orderBefore = _cs?.Page is { } before ? before.Items.Select(x => x.Id).ToList() : null;
         try { ApplyLibrarySnapshot(_lib.Refilter()); } catch (Exception ex) { Log.Error("reorder after game", ex); }
+        if (orderBefore != null) CsAnimateReorder(orderBefore);
         RefreshRunningGameActions(g.Item.Id);
         if (CsActive && _cs?.Page is { } && !NowPlayingShown)
         {

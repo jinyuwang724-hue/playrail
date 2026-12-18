@@ -220,6 +220,40 @@ public sealed partial class WallStage
         CsShowTab(tab, 0, entry: false);
     }
 
+    /// <summary>
+    /// 重排后（刚玩过的排到第一位）卡片滑到新位置，不再秒切：每张卡从「旧序号 − 新序号」个卡位外滑回来
+    /// （刚玩的那张从原来的位置滑到第一位，排在它前面的各往后挪一格）。远处的最多从 8 个卡位外进场。
+    /// </summary>
+    private void CsAnimateReorder(List<string> before)
+    {
+        if (_cs?.Page is not { } p || p.Cases.Count < 2 || Reduced) return;
+        if (!p.Cases.TryGetValue(0, out var c0) || !p.Cases.TryGetValue(1, out var c1)) return;
+        float pitch = c1.Offset.X - c0.Offset.X;
+        if (pitch <= 1) return;
+        var old = new Dictionary<string, int>();
+        for (int i = 0; i < before.Count; i++) old.TryAdd(before[i], i);
+        int moved = 0;
+        foreach (var (i, c) in p.Cases)
+        {
+            if (c.Item is not { } it || !old.TryGetValue(it.Id, out int oi) || oi == i) continue;
+            float dx = Math.Clamp(oi - i, -2, 8) * pitch;
+            try
+            {
+                c.Root.Properties.InsertVector3("Translation", new Vector3(dx, 0, 0));
+                var a = G.C.CreateVector3KeyFrameAnimation();
+                a.InsertKeyFrame(0, new Vector3(dx, 0, 0));
+                a.InsertKeyFrame(1, Vector3.Zero, G.C.CreateCubicBezierEasingFunction(new Vector2(.2f, .9f), new Vector2(.2f, 1)));
+                a.Duration = TimeSpan.FromMilliseconds(Math.Min(900, 520 + 40 * Math.Abs(oi - i)));
+                a.DelayTime = TimeSpan.FromMilliseconds(160);
+                a.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
+                c.Root.StartAnimation("Translation", a);
+                moved++;
+            }
+            catch (Exception ex) { Log.Warn($"reorder slide: {ex.Message}"); return; }
+        }
+        if (moved > 0) Log.Info($"reorder slide: {moved} card(s)");
+    }
+
     /// <summary>封面套件晚到（后台生成）：用到它的卡盒、卡带换图。</summary>
     private void CsRefreshItem(string id)
     {

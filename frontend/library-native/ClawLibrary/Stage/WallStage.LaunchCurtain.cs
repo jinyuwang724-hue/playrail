@@ -257,15 +257,16 @@ public sealed partial class WallStage
     /// <summary>加载画面开着：B 取消这次启动（连游戏一起结束），别的输入都吞掉。</summary>
     private bool LaunchCurtainIntercept(bool back)
     {
-        if (_curtain is not { Leaving: false }) return false;
-        if (back) AbortLaunch();
+        // 收起动画期间、取消后 0.6 秒内也吞掉输入：连按的 A / B 不落到底下刚回来的首页上
+        if (_curtain is null && (DateTime.Now - _launchAbortAt).TotalSeconds > 0.6) return false;
+        if (back && _curtain is { Leaving: false }) AbortLaunch();
         return true;
     }
 
     /// <summary>加载画面开着时的点击：点在 ✕ 上（放宽到 88 DIP 圆）就取消，别处吞掉。</summary>
     private void LaunchCurtainClick(double sx, double sy)
     {
-        if (_curtain is not { Leaving: false } c) return;
+        if (_curtain is not { Leaving: false } c) return;   // 收起中 / 刚取消：点击吞掉，不点穿到卡片
         if (Vector2.Distance(new Vector2((float)sx, (float)sy), c.CancelAt) <= 44) AbortLaunch();
     }
 }

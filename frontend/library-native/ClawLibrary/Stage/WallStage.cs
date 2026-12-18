@@ -303,6 +303,7 @@ public sealed partial class WallStage : IDisposable
     {
         // 12-16：没装的 Steam 游戏开我们自己的安装页，不交出前台、不算启动
         if (item.Platform == "steam" && !item.Installed && item.ExePath == null && item.XboxAumid == null) { DiOpen(item); return; }
+        if (JustAbortedLaunch(item)) { Log.Info($"launch {item.Id} ignored: just cancelled"); return; }
         if (InterceptLaunchWhilePlaying(item)) return;
         (_window as MainWindow)?.HandOffForeground();
         if (item.XboxAumid is string aumid) { _ = LaunchXboxGame(item, aumid); return; }
@@ -405,7 +406,7 @@ public sealed partial class WallStage : IDisposable
         MarkInput();
         if (_ob != null) { ObClick(sx, sy); return; }
         // 启动 / 正在游戏画面开着：点它自己的按钮，别的地方吞掉
-        if (_curtain is { Leaving: false }) { LaunchCurtainClick(sx, sy); return; }
+        if (_curtain != null || (DateTime.Now - _launchAbortAt).TotalSeconds < 0.6) { LaunchCurtainClick(sx, sy); return; }
         if (_lm is { Leaving: false }) { LaunchMotionClick(sx, sy); return; }
         if (_ccOpen) { CcClick(sx, sy); return; }
         if (CsActive) CsClick(sx, sy);
