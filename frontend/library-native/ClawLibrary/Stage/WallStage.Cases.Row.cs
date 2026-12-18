@@ -237,7 +237,9 @@ public sealed partial class WallStage
                 rw.StatusBusy = false;
                 if (rw.Disposed) return;
                 rw.Bat = b; rw.Net = n; _rwBat = b; _rwNet = n;
-                if (rw.Sharp != null && RwStatusKey(rw) != rw.Drawn) RwPaintPanels(page);
+                // 12-18：这里没包 try，每分钟换时钟时重画面板出错（视频解码线程同时占着显卡）整个进程就闪退
+                try { if (rw.Sharp != null && RwStatusKey(rw) != rw.Drawn) RwPaintPanels(page); }
+                catch (Exception ex) { Log.Error("row status panels", ex); rw.Drawn = ""; }
             });
         });
     }
