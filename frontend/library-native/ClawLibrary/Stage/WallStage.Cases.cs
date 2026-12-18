@@ -232,25 +232,23 @@ public sealed partial class WallStage
         if (pitch <= 1) return;
         var old = new Dictionary<string, int>();
         for (int i = 0; i < before.Count; i++) old.TryAdd(before[i], i);
-        int moved = 0;
+        var moves = new List<(CsCase C, float Dx)>();
         foreach (var (i, c) in p.Cases)
+            if (c.Item is { } it && old.TryGetValue(it.Id, out int oi) && oi != i) moves.Add((c, Math.Clamp(oi - i, -2, 8) * pitch));
+        if (moves.Count == 0) return;
+        // 等这一轮布局 / 焦点刷新落完再起（布局不带动画时会把位置动画停掉），用行里统一的弹簧
+        After(60, () =>
         {
-            if (c.Item is not { } it || !old.TryGetValue(it.Id, out int oi) || oi == i) continue;
-            float dx = Math.Clamp(oi - i, -2, 8) * pitch;
-            try
-            {
-                c.Root.Properties.InsertVector3("Translation", new Vector3(dx, 0, 0));
-                var a = G.C.CreateVector3KeyFrameAnimation();
-                a.InsertKeyFrame(0, new Vector3(dx, 0, 0));
-                a.InsertKeyFrame(1, Vector3.Zero, G.C.CreateCubicBezierEasingFunction(new Vector2(.2f, .9f), new Vector2(.2f, 1)));
-                a.Duration = TimeSpan.FromMilliseconds(Math.Min(900, 520 + 40 * Math.Abs(oi - i)));
-                a.DelayTime = TimeSpan.FromMilliseconds(160);
-                a.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
-                c.Root.StartAnimation("Translation", a);
-                moved++;
-            }
-            catch (Exception ex) { Log.Warn($"reorder slide: {ex.Message}"); return; }
-        }
+            if (_cs?.Page != p) return;
+            foreach (var (c, dx) in moves)
+                try
+                {
+                    c.Root.Offset = c.Offset + new Vector3(dx, 0, 0);
+                    c.Root.StartAnimation("Offset", RwSpring(c.Offset, 260));
+                }
+                catch (ObjectDisposedException) { }
+        });
+        int moved = moves.Count;
         if (moved > 0) Log.Info($"reorder slide: {moved} card(s)");
     }
 
