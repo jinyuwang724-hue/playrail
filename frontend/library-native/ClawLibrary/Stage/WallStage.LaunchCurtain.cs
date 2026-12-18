@@ -1,7 +1,7 @@
 // 启动加载画面（12-17 jinyu 定稿）：按下启动后，当前画面压暗 60 %，游戏 logo 放在屏幕正中，
 // 下方四分之一处是全局统一的加载圈（RsSpinner 的样子：淡色整圈 + 0.9π 圆头弧，0.9 秒一圈），没有文字。
 // 由启动看守（WallStage.LaunchWatch）驱动：游戏窗口到前台 / 没等到 / B 取消，都淡出收起。
-// 没有 logo（或 logo 太暗压在暗底上看不清）时用游戏名代替。
+// 黑色 logo 压在暗底上看不见：只取它的形状，画成白色；没有 logo 时才用游戏名代替。
 using System.Numerics;
 using ClawLibrary.Data;
 using ClawLibrary.Engine;
@@ -83,7 +83,7 @@ public sealed partial class WallStage
         if (path != null)
             try { logo = await CanvasBitmap.LoadAsync(G.Device, path, 96); }
             catch (Exception ex) { Log.Warn($"curtain logo {path}: {ex.Message}"); }
-        if (logo != null && LogoTooDark(logo)) { logo.Dispose(); logo = null; }
+        bool dark = logo != null && LogoTooDark(logo);
         if (_curtain != c || c.Leaving) { logo?.Dispose(); return; }
         CcSet(c.Logo, CcDraw(boxW, boxH, Chrome.Dpi, ds =>
         {
@@ -93,7 +93,25 @@ public sealed partial class WallStage
                 var src = LogoInkBounds(logo) ?? logo.Bounds;
                 double k = Math.Min(Math.Min(boxW / src.Width, boxH / src.Height), 1.5 * logo.SizeInPixels.Width / Chrome.Dpi / logo.Bounds.Width);
                 float w = (float)(src.Width * k), h = (float)(src.Height * k);
-                ds.DrawImage(logo, new Windows.Foundation.Rect((boxW - w) / 2, (boxH - h) / 2, w, h), src, 1, CanvasImageInterpolation.HighQualityCubic);
+                var dest = new Windows.Foundation.Rect((boxW - w) / 2, (boxH - h) / 2, w, h);
+                if (dark)
+                {
+                    // 颜色全换成白、保留透明度（logo 的形状）
+                    using var white = new Microsoft.Graphics.Canvas.Effects.ColorMatrixEffect
+                    {
+                        Source = logo,
+                        ColorMatrix = new Microsoft.Graphics.Canvas.Effects.Matrix5x4
+                        {
+                            M11 = 0, M22 = 0, M33 = 0, M44 = 1,
+                            M51 = 1, M52 = 1, M53 = 1, M54 = 0,
+                        },
+                    };
+                    var list = new CanvasCommandList(ds);
+                    using (var ls = list.CreateDrawingSession()) ls.DrawImage(white, 0, 0);
+                    ds.DrawImage(list, dest, src, 1, CanvasImageInterpolation.HighQualityCubic);
+                    list.Dispose();
+                }
+                else ds.DrawImage(logo, dest, src, 1, CanvasImageInterpolation.HighQualityCubic);
             }
             else
             {
