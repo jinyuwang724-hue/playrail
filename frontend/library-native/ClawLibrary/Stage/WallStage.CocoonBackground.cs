@@ -44,7 +44,8 @@ public sealed partial class WallStage
                 {
                     if (WallpaperEngineSource.IsVideo(cp))
                     {
-                        if (BgVideoPlayable(cp) is { } play && !RwVideoCrashed(play)) return new RwBgSrc(play, true, false);
+                        string play = BgVideoPlayable(cp) ?? cp;
+                        if (!RwVideoCrashed(play)) return new RwBgSrc(play, true, false);
                         if (RwPosterFile(cp) is { } pf && File.Exists(pf)) return new RwBgSrc(pf, false, false);
                         break;
                     }
@@ -57,7 +58,9 @@ public sealed partial class WallStage
             if (we.Video)
             {
                 // 12-18：4K / 120 帧的视频先转成屏幕大小 60 帧再播（原片硬解太重，Intel 驱动会崩）；没转好之前先用预览图
-                if (BgVideoPlayable(we.File) is { } play && !RwVideoCrashed(play)) return new RwBgSrc(play, true, false);
+                // 转码期间先播原片（12-18 jinyu：预览图分辨率低还不动；崩溃的真因是后台线程画面撞车，已修），转好了 RwBgRecheck 换过去
+                string play = BgVideoPlayable(we.File) ?? we.File;
+                if (!RwVideoCrashed(play)) return new RwBgSrc(play, true, false);
                 return new RwBgSrc(we.Preview ?? RwWallpaperPath(), false, false);
             }
             // 12-18：WE 在跑就直接用它画好的画面（场景 / 网页也会动）；抓不了（或视频壁纸被 WE 暂停了）才自己播视频 / 用预览图
