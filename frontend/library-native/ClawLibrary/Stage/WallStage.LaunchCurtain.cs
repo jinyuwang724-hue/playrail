@@ -1,6 +1,6 @@
 // 启动加载画面（12-17 jinyu 定稿，12-18 第二轮）：按下启动后，首页组件（卡片、顶栏、面板、焦点框）淡出并微缩到 0.96，
 // 整屏重模糊 + 压暗，壁纸慢慢放大一点；游戏 logo 放在屏幕正中，下方四分之一处是全局统一的加载圈
-// （RsSpinner 的样子：淡色整圈 + 0.9π 圆头弧，0.9 秒一圈），最下面一个玻璃圆钮 ✕（触摸取消；手柄 B），没有文字。
+// （主题色弧 + 3 个拖尾圆点，0.9 秒一圈），最下面一个玻璃圆钮 ✕（触摸取消；手柄 B），没有文字。
 // 由启动看守（WallStage.LaunchWatch）驱动：游戏窗口到前台 / 没等到 / 取消，都反向收起。
 // 黑色 logo 压在暗底上看不见：只取它的形状，画成白色；没有 logo 时才用游戏名代替。
 using System.Numerics;
@@ -95,18 +95,52 @@ public sealed partial class WallStage
         Log.Info($"launch curtain {item.Id} logo={lw:F0}x{lh:F0} spinner={s:F0}dip");
     }
 
-    /// <summary>与 RsSpinner 同一个图形（淡色整圈 + 0.9π 圆头弧，线宽 = 半径 / 4），只是画一次、交给合成层转。</summary>
+    /// <summary>
+    /// 主题色弧 + 拖尾圆点（jinyu 12-18 要的样子）：一段 210° 圆头细弧，头部主题起始色、沿弧渐变到结束色；
+    /// 弧尾后面同一圆上 3 个圆点（直径 = 线宽，间隔 37.5°），透明度 0.6 / 0.35 / 0.15，空出到弧头一格。
+    /// 逐像素算一次，交给合成层整体顺时针转（弧头在前）。
+    /// </summary>
     private static void PaintCurtainSpinner(CanvasDrawingSession ds, float s)
     {
-        float r = s / 2 * 0.8f, stroke = r / 4, c = s / 2;
-        var ink = Microsoft.UI.Colors.White;
-        ds.DrawCircle(c, c, r, Windows.UI.Color.FromArgb(60, ink.R, ink.G, ink.B), stroke);
-        using var pb = new CanvasPathBuilder(ds.Device);
-        pb.BeginFigure(c + r, c);
-        pb.AddArc(new Vector2(c, c), r, r, 0, MathF.PI * 0.9f);
-        pb.EndFigure(CanvasFigureLoop.Open);
-        using var arc = CanvasGeometry.CreatePath(pb);
-        ds.DrawGeometry(arc, ink, stroke, RwRoundStroke);
+        float dpi = ds.Dpi, k = dpi / 96f;
+        int n = Math.Max(8, (int)MathF.Ceiling(s * k));
+        float r = s / 2 * 0.8f, stroke = r / 4.5f, c = s / 2, aa = 0.6f / k, half = stroke / 2;
+        const float Deg = MathF.PI / 180;
+        float span = 210 * Deg, tail = 0, headA = span;
+        var pal = CocoonPalette.Current;
+        static Vector3 V(Windows.UI.Color x) => new(x.R / 255f, x.G / 255f, x.B / 255f);
+        Vector2 At(float a) => new(c + r * MathF.Cos(a), c + r * MathF.Sin(a));
+        var endCol = V(pal.End);
+        var dots = new (Vector2 P, float A)[] { (At(tail - 37.5f * Deg), 0.6f), (At(tail - 75 * Deg), 0.35f), (At(tail - 112.5f * Deg), 0.15f) };
+        Vector2 tailPt = At(tail), headPt = At(headA);
+        var px = new Windows.UI.Color[n * n];
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++)
+            {
+                var q = new Vector2((x + 0.5f) / k, (y + 0.5f) / k);
+                var d = q - new Vector2(c, c);
+                float ang = MathF.Atan2(d.Y, d.X); if (ang < 0) ang += MathF.PI * 2;
+                float al = 0; Vector3 col = endCol;
+                if (ang <= span)
+                {
+                    al = Math.Clamp((half - MathF.Abs(d.Length() - r)) / aa + 0.5f, 0, 1);
+                    col = V(CocoonPalette.MixFlow(1 - ang / span));
+                }
+                float ch = Math.Clamp((half - Vector2.Distance(q, headPt)) / aa + 0.5f, 0, 1);
+                if (ch > al) { al = ch; col = V(pal.Start); }
+                float ct = Math.Clamp((half - Vector2.Distance(q, tailPt)) / aa + 0.5f, 0, 1);
+                if (ct > al) { al = ct; col = endCol; }
+                foreach (var (dp, da) in dots)
+                {
+                    float cd = Math.Clamp((half - Vector2.Distance(q, dp)) / aa + 0.5f, 0, 1) * da;
+                    if (cd > al) { al = cd; col = endCol; }
+                }
+                if (al <= 0.002f) continue;
+                var pre = col * al;
+                px[y * n + x] = Windows.UI.Color.FromArgb((byte)(al * 255 + .5f), (byte)(pre.X * 255 + .5f), (byte)(pre.Y * 255 + .5f), (byte)(pre.Z * 255 + .5f));
+            }
+        using var bmp = CanvasBitmap.CreateFromColors(ds, px, n, n, dpi);
+        ds.DrawImage(bmp, new Windows.Foundation.Rect(0, 0, s, s));
     }
 
     /// <summary>首页组件层（卡片、顶栏面板、焦点框）淡出 + 缩到 0.96；壁纸层 12 秒里慢慢放大到 1.04。</summary>
