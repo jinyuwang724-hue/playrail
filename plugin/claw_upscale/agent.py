@@ -17,6 +17,7 @@ import os
 import threading
 
 from . import core, install, insert as insert_mod, plan as plan_mod
+from . import launch_cancel
 
 _lock = core.LOCK                 # one apply / rollback / upgrade at a time (shared with the watcher)
 SCREEN = (1920, 1200)             # Claw 8 EX panel; render sizes keep 16:10
@@ -446,7 +447,23 @@ def hook(service_module, methods, logging):
         async def upscale_notice(self, game):
             return await asyncio.to_thread(take_notice, game)
 
-        for fn in (upscale_state, upscale_set, upscale_tags, upscale_insert, upscale_record, upscale_notice):
+        async def launch_cancel_game(self, folder, since):
+            # 游戏库启动画面上取消启动：结束这次刚起来的游戏进程（只认游戏目录里、这次启动之后创建的进程）
+            found = await asyncio.to_thread(launch_cancel.targets, folder, since)
+            killed = []
+            for p in sorted(found, key=lambda q: q["created"]):
+                if not await asyncio.to_thread(launch_cancel.still, p):
+                    continue
+                try:
+                    await self._power._call("kill", pid=p["pid"])
+                    killed.append({"pid": p["pid"], "name": p["name"]})
+                except Exception as ex:
+                    logging.warning("launch cancel: kill %s %s failed: %s", p["pid"], p["name"], ex)
+            if killed:
+                logging.info("launch cancel: %s", killed)
+            return killed
+
+        for fn in (upscale_state, upscale_set, upscale_tags, upscale_insert, upscale_record, upscale_notice, launch_cancel_game):
             setattr(Service, fn.__name__, fn)
             methods.add(fn.__name__) if isinstance(methods, set) else methods.update({fn.__name__: None})
 

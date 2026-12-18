@@ -26,7 +26,7 @@ public sealed partial class MainWindow
             if (e.WindowActivationState == WindowActivationState.Deactivated)
             {
                 // Foreground may still be in transit during deactivation: re-check once the switch has settled.
-                if (_shortcutWindow?.SetTopmost(false) == true)
+                if (_shortcutWindow is { HoldTopmost: false } sw && sw.SetTopmost(false))
                     DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => _shortcutWindow?.StayBehindForeground());
                 // An explicit switch away must also cancel pending focus retries.
                 if (!_shortcutHiding)
@@ -51,7 +51,16 @@ public sealed partial class MainWindow
     }
 
     /// <summary>A game (or Steam's install dialog) is about to open: let it come in front of the library.</summary>
-    internal void HandOffForeground() => _shortcutWindow?.HandOffForeground();
+    internal void HandOffForeground() { if (_shortcutWindow != null) _shortcutWindow.HoldTopmost = false; _shortcutWindow?.HandOffForeground(); }
+
+    /// <summary>启动加载画面盖住 Steam「启动中…」窗：置顶并在失去前台时保持；off 时撤掉（排到前台窗口后面）。</summary>
+    internal void CoverLaunch(bool on)
+    {
+        if (_shortcutWindow is not { } sw) return;
+        if (!on && !sw.HoldTopmost) return;
+        sw.HoldTopmost = on;
+        sw.SetTopmost(on);
+    }
 
     private void StopShortcutTimers()
     {

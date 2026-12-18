@@ -405,7 +405,7 @@ public sealed partial class WallStage : IDisposable
         MarkInput();
         if (_ob != null) { ObClick(sx, sy); return; }
         // 启动 / 正在游戏画面开着：点它自己的按钮，别的地方吞掉
-        if (_curtain is { Leaving: false }) return;
+        if (_curtain is { Leaving: false }) { LaunchCurtainClick(sx, sy); return; }
         if (_lm is { Leaving: false }) { LaunchMotionClick(sx, sy); return; }
         if (_ccOpen) { CcClick(sx, sy); return; }
         if (CsActive) CsClick(sx, sy);
