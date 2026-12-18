@@ -21,6 +21,8 @@ public sealed partial class WallStage
         public required Microsoft.UI.Dispatching.DispatcherQueueTimer Timer;
         public bool Done;
         public int Handoffs;
+        public DateTime? HelperGone;   // Steam 的弹窗（启动选项 / 账号在别处）关掉、前台回到游戏库的时刻
+        public bool SawHelper;
     }
 
     private LaunchWatch? _launch;
@@ -64,7 +66,7 @@ public sealed partial class WallStage
             FinishLaunch(w, hwnd != 0 ? LaunchState.WindowShown : LaunchState.Failed, hwnd, "timeout");
             return;
         }
-        if (hwnd == 0) return;
+        if (hwnd == 0) { WatchSteamDialog(w); return; }
         nint fg = LibraryWindow.Foreground;
         if (fg == hwnd || LibraryWindow.OwnsForeground(hwnd)) { FinishLaunch(w, LaunchState.WindowShown, hwnd, "game has foreground"); return; }
         GetWindowThreadProcessId(fg, out uint fgPid);
@@ -75,6 +77,27 @@ public sealed partial class WallStage
         w.Handoffs++;
         Log.Info($"launch watch {w.Item.Id} hand foreground hwnd={hwnd} ok={ok} try={w.Handoffs}");
         if (ok) FinishLaunch(w, LaunchState.WindowShown, hwnd, "handed foreground");
+    }
+
+    /// <summary>
+    /// Steam 弹了窗（启动选项、账号在别处登录）又被关掉，游戏却没在 Steam 里跑起来：多半是点了取消，
+    /// 不再转 90 秒，收起启动画面。正常启动时 Steam 先记下游戏在跑、再关「正在启动」小窗，会话早已不是待定。
+    /// </summary>
+    private void WatchSteamDialog(LaunchWatch w)
+    {
+        if (_game is not { Pending: true, Source: SessionSource.Steam } g || g.Item.Id != w.Item.Id) { w.HelperGone = null; return; }
+        nint fg = LibraryWindow.Foreground;
+        GetWindowThreadProcessId(fg, out uint pid);
+        if (pid == (uint)Environment.ProcessId)
+        {
+            if (!w.SawHelper) return;
+            w.HelperGone ??= DateTime.Now;
+            if ((DateTime.Now - w.HelperGone.Value).TotalSeconds >= 6) FinishLaunch(w, LaunchState.Cancelled, 0, "steam dialog dismissed");
+            return;
+        }
+        w.HelperGone = null;
+        try { using var p = System.Diagnostics.Process.GetProcessById((int)pid); if (LaunchHelpers.Contains(p.ProcessName)) w.SawHelper = true; }
+        catch { }
     }
 
     /// <summary>这次启动的游戏窗口（看得见的顶层窗口）；还没有就是 0。</summary>
@@ -104,6 +127,13 @@ public sealed partial class WallStage
         {
             BeginGameSession(w.Item, hwnd);   // Steam / 本地：记下窗口；Xbox：会话从这个进程开始
             if (_prefs.AfterLaunch == AfterLaunch.Hide && LibraryWindow.Foreground != _windowHandle) HideAfterLaunch();
+        }
+        else if (_game is { Pending: true } g && g.Item.Id == w.Item.Id)
+        {
+            // 没等到窗口就收起（按 B / 超时 / Steam 弹窗里点了取消）：丢掉待定会话，否则 2 分钟内再开别的游戏会被「先退出」拦住
+            Log.Info($"game session {g.Item.Id} dropped ({state})");
+            _game = null; _gameTimer?.Stop(); ClearSteamEntry(g);
+            RefreshRunningGameActions(g.Item.Id);
         }
         if (_launch == w || state != LaunchState.Cancelled) DropLaunchCurtain();
         if (state == LaunchState.Failed) Cue(Sfx.Error);
