@@ -208,6 +208,7 @@ public sealed partial class WallStage
         public bool Broken;
         public int Errors;
         public long LastCopy;
+        public int Pending;
         /// <summary>开机底图：播稳 1.2 秒后存一帧（第一帧硬解出来常是撕裂的），连同播放位置；下次打开先显示它，视频从同一位置接着播。</summary>
         public string? PosterFile;
         public bool PosterSaved;
@@ -215,6 +216,19 @@ public sealed partial class WallStage
     }
 
     private RwVideoState? _rwVideo;
+
+    // 12-18：媒体线程 / 抓屏线程来的帧统一合并回界面线程画（同 AhScheduleFrame）。CompositionGraphicsDevice 同一时间只能开一个
+    // 绘制会话，后台线程直接画会和界面线程撞（0x80131509），撞多了 resize / 液态玻璃也跟着失败，甚至卡死。最多排队一帧，不积压。
+    private void RwVideoSchedule(RwVideoState st, Action draw)
+    {
+        if (st.Disposed || System.Threading.Interlocked.Exchange(ref st.Pending, 1) != 0) return;
+        if (!_dq.TryEnqueue(() =>
+        {
+            System.Threading.Interlocked.Exchange(ref st.Pending, 0);
+            try { draw(); } catch (Exception ex) { Log.Warn($"video wallpaper draw: {ex.Message}"); }
+        }))
+            System.Threading.Interlocked.Exchange(ref st.Pending, 0);
+    }
 
     private static string VideoGuardFile => Path.Combine(App.CacheDir, "video-guard");
     private static string? _videoCrashed;
@@ -284,7 +298,7 @@ public sealed partial class WallStage
         var sprite = G.Sprite(G.C.CreateSurfaceBrush(), relative: false);
         sprite.Size = new Vector2(CsW, CsH);
         var st = new RwVideoState { Path = path, Player = player, Sprite = sprite };
-        player.VideoFrameAvailable += (_, _) => RwVideoFrame(st);
+        player.VideoFrameAvailable += (_, _) => RwVideoSchedule(st, () => RwVideoFrame(st));
         player.MediaFailed += (_, e) => { Log.Warn($"video wallpaper {path}: {e.ErrorMessage}"); st.First.TrySetResult(null); };
         st.PosterFile = RwPosterFile(path);
         if (st.PosterFile != null && File.Exists(st.PosterFile) && File.Exists(st.PosterFile + ".pos")

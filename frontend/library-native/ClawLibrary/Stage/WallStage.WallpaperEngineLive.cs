@@ -72,7 +72,7 @@ public sealed partial class WallStage
         var st = new RwVideoState { Path = key, Sprite = sprite };
         st.Cap = new WeCapture { Item = item, Pool = pool, Session = session, Desktop = desktop };
         if (desktop && _windowActive) WeIcons(hide: true);
-        pool.FrameArrived += (p, _) => RwLiveFrame(st, p);
+        pool.FrameArrived += (p, _) => RwVideoSchedule(st, () => RwLiveFrame(st, p));   // 界面线程上取帧画（见 RwVideoSchedule）
         item.Closed += (_, _) => { Log.Info("wallpaper engine live: window closed"); WeKick(500); };
         _rwVideo = st;
         session.StartCapture();
