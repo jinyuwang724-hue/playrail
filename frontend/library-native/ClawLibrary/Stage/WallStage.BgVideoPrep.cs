@@ -28,7 +28,7 @@ public sealed partial class WallStage
         _bgVideoPrep.GetOrAdd(video, v => Task.Run(() => BgVideoPrep(v, cached)).ContinueWith(t =>
         {
             string? res = t.IsCompletedSuccessfully ? t.Result : null;
-            if (res != null) { _bgVideoReady[v] = res; _dq.TryEnqueue(RwBgRecheck); }
+            if (res != null) { _bgVideoReady[v] = res; _dq.TryEnqueue(() => { if (res == v) return; RwVideoHotSwap(v, res); }); }
             return res;
         }));
         return null;
@@ -78,5 +78,78 @@ public sealed partial class WallStage
             return cached;
         }
         catch (System.Exception ex) { Log.Warn($"background video prep {video}: {ex.Message}"); return null; }
+    }
+}
+
+public sealed partial class WallStage
+{
+    /// <summary>
+    /// 12-18 jinyu：转好的版本出来后别整页重载（会跳回片头、闪一下）——在同一个视频层里换播放器：
+    /// 新播放器先跳到旧的当前位置，出了稳定的帧再接管，画面在同一张面上继续，看不出切换。开机底图也一并复制过去。
+    /// </summary>
+    private void RwVideoHotSwap(string original, string ready)
+    {
+        if (_rwVideo is not { Disposed: false, Player: { } oldPlayer } st || !string.Equals(st.Path, original, System.StringComparison.OrdinalIgnoreCase))
+        {
+            RwBgRecheck();
+            return;
+        }
+        var np = new Windows.Media.Playback.MediaPlayer { IsLoopingEnabled = true, IsMuted = true, IsVideoFrameServerEnabled = true, AutoPlay = true };
+        int frames = 0; bool seeked = false, done = false;
+        np.MediaOpened += (pl, _) =>
+        {
+            try { pl.PlaybackSession.Position = oldPlayer.PlaybackSession.Position + System.TimeSpan.FromMilliseconds(120); } catch { }
+            seeked = true;
+        };
+        np.MediaFailed += (_, e) => { Log.Warn($"video wallpaper swap: {e.ErrorMessage}"); _dq.TryEnqueue(() => { if (!done) { done = true; np.Dispose(); } }); };
+        np.VideoFrameAvailable += (_, _) =>
+        {
+            if (done) { RwVideoSchedule(st, () => RwVideoFrame(st)); return; }
+            if (!seeked || ++frames < 3) return;   // 跳转后头几帧常是黑帧 / 旧显存
+            _dq.TryEnqueue(() =>
+            {
+                if (done) return;
+                done = true;
+                if (st.Disposed || st.Player != oldPlayer) { np.Dispose(); return; }
+                try
+                {
+                    if (st.PosterFile is { } pf && File.Exists(pf) && RwPosterFile(ready) is { } npf && !File.Exists(npf))
+                    {
+                        File.Copy(pf, npf, true);
+                        if (File.Exists(pf + ".pos")) File.Copy(pf + ".pos", npf + ".pos", true);
+                    }
+                }
+                catch { }
+                lock (st)
+                {
+                    st.Player = np;
+                    st.Path = ready;
+                    st.PosterFile = RwPosterFile(ready);
+                    st.PosterSaved = true;
+                }
+                if (st.Paused) np.Pause();
+                _rwWallKey = RwBgKey(new RwBgSrc(ready, true, false));
+                try { oldPlayer.Pause(); oldPlayer.Dispose(); } catch { }
+                Log.Info($"video wallpaper swapped to {Path.GetFileName(ready)} at {np.PlaybackSession.Position.TotalSeconds:0.00}s");
+            });
+        };
+        np.Source = Windows.Media.Core.MediaSource.CreateFromUri(new System.Uri(ready));
+    }
+}
+
+public sealed partial class WallStage
+{
+    private static string LastVideoFile => Path.Combine(App.CacheDir, "bg-last-video");
+
+    private void RwVideoPrewarm()
+    {
+        try
+        {
+            if (_prefs.CocoonBg is not (2 or 3) || Reduced || !File.Exists(LastVideoFile)) return;
+            string p = File.ReadAllText(LastVideoFile).Trim();
+            if (p.Length == 0 || !File.Exists(p) || RwVideoCrashed(p)) return;
+            RwVideoOpen(p);
+        }
+        catch (System.Exception ex) { Log.Warn($"video prewarm: {ex.Message}"); }
     }
 }

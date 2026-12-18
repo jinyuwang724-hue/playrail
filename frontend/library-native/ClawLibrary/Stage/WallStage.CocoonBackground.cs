@@ -313,6 +313,7 @@ public sealed partial class WallStage
         player.Source = MediaSource.CreateFromUri(new Uri(path));
         _rwVideo = st;
         RwVideoGuard(path);
+        try { File.WriteAllText(LastVideoFile, path); } catch { }
         Log.Info($"video wallpaper open {path}");
         return st;
     }
@@ -341,7 +342,7 @@ public sealed partial class WallStage
                 }
                 // 12-18：解码线程上拷帧要拿 D2D 的设备锁——UI 线程同时在用同一个设备画，不锁会在 Intel 驱动里崩（igd10umt64xe 0xc0000005）
                 using (dev.Lock()) st.Player.CopyFrameToVideoSurface(st.Frame);
-                if (st.FirstAt == 0) st.FirstAt = now;
+                if (st.FirstAt == 0) { st.FirstAt = now; Log.Info($"video wallpaper first frame {(DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds:0} ms since process start"); }
                 if (!st.PosterSaved && st.PosterFile != null && now - st.FirstAt > 1200)
                 {
                     st.PosterSaved = true;
