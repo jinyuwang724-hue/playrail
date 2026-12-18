@@ -82,6 +82,7 @@ public sealed partial class WallStage : IDisposable
         var t0 = NowMs;
         Measure();
         ApplyUiPrefsBeforeLoad();
+        RwVideoPrewarm();   // 12-18：上次的视频壁纸先开始解码，和游戏库加载并行（首页建好时第一帧已经在了）
         LoadLibrary();
         ApplyTabPrefs();
         if (Program.Args.FirstOrDefault(a => a.StartsWith("--export-web=")) is { } exp)
