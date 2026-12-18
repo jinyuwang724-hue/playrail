@@ -222,7 +222,7 @@ Off: roll back from the manifest (waits for the game to release dlls), byte-iden
 - Pad switched from MSI firmware mode to XInput so the layer runs; with AI Limit's profile binding M1 the layer
   maps M1 to F22 in firmware (original LAlt+F12 kept in firmware.json for release).
 - `test_input_layer` M1 with layout AI-LIMIT.exe → engine SendInput Insert down/up, received by a test window.
-  Physical M1 in the running game not tested: Steam refused the launch (account in use on another PC).
+  Physical M1 in the running game: confirmed by jinyu on 2026-12-18, the OptiScaler menu opens.
 
 ## 跟随官方正式版自动更新（2026-12-18）
 
