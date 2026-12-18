@@ -1,6 +1,6 @@
 // 启动加载画面（12-17 jinyu 定稿，12-18 第二轮）：按下启动后，首页组件（卡片、顶栏、面板、焦点框）淡出并微缩到 0.96，
 // 整屏重模糊 + 压暗，壁纸慢慢放大一点；游戏 logo 放在屏幕正中，下方四分之一处是全局统一的加载圈
-// （主题色弧 + 3 个拖尾圆点，0.9 秒一圈），最下面一个玻璃圆钮 ✕（触摸取消；手柄 B），没有文字。
+// （主题色弧拖着 3 个圆点，1.1 秒一圈、快慢交替），最下面一个玻璃圆钮 ✕（触摸取消；手柄 B），没有文字。
 // 由启动看守（WallStage.LaunchWatch）驱动：游戏窗口到前台 / 没等到 / 取消，都反向收起。
 // 黑色 logo 压在暗底上看不见：只取它的形状，画成白色；没有 logo 时才用游戏名代替。
 using System.Numerics;
@@ -66,7 +66,7 @@ public sealed partial class WallStage
         spin.CenterPoint = new Vector3(s / 2, s / 2, 0);
         spin.Offset = new Vector3((W - s) / 2, H * 0.75f - s / 2, 0);
         spin.Opacity = 0;
-        CcSet(spin, CcDraw(s, s, Chrome.Dpi, ds => PaintCurtainSpinner(ds, s)));
+        BuildCurtainSpinner(spin, s);
         // 取消钮：玻璃圆，圆心离底边 64
         float cd = CurtainCancelD, pad = 4;
         var cancel = G.Sprite(G.C.CreateSurfaceBrush(), relative: false);
@@ -86,54 +86,95 @@ public sealed partial class WallStage
         cancel.StartAnimation("Opacity", G.Scalar(0, 1, ms(300), Bezier.EaseOut, ms(320)));
         CurtainHideHome(c, W, H, ms);
         spin.StartAnimation("Opacity", G.Scalar(0, 1, ms(300), Bezier.EaseOut, ms(220)));
-        var turn = G.C.CreateScalarKeyFrameAnimation();
-        turn.InsertKeyFrame(0, 0); turn.InsertKeyFrame(1, 360, G.C.CreateLinearEasingFunction());
-        turn.Duration = TimeSpan.FromMilliseconds(900);
-        turn.IterationBehavior = AnimationIterationBehavior.Forever;
-        spin.StartAnimation("RotationAngleInDegrees", turn);
         _ = LoadCurtainLogoAsync(c, lw, lh);
         Log.Info($"launch curtain {item.Id} logo={lw:F0}x{lh:F0} spinner={s:F0}dip");
     }
 
+    // 加载圈动效（jinyu 12-18：要「弧拖着圆点走」，不是整圈一起转）：
+    // 弧头每圈 1.1 秒、先快后慢再快（缓动），弧切成 14 片、圆点各自一层，都跑同一条转角动画，只是越往后起步越晚。
+    // 弧头加速时后面跟不上：弧被拉长、圆点拉开；弧头放慢时后面追上来：弧缩短、圆点挤在一起。
+    private const float SpinArcDeg = 150, SpinDotGap = 30, SpinTurnMs = 1100, SpinArcLagMs = 100;
+    private static readonly float[] SpinDotLagMs = [140, 180, 220];
+    private static readonly float[] SpinDotAlpha = [0.6f, 0.35f, 0.15f];
+    private const int SpinSlices = 14;
+
+    private void BuildCurtainSpinner(SpriteVisual host, float s)
+    {
+        var parts = new List<(SpriteVisual V, float Lag)>();
+        SpriteVisual Part(Action<CanvasDrawingSession> paint, float lag)
+        {
+            var v = G.Sprite(G.C.CreateSurfaceBrush(), relative: false);
+            v.Size = new Vector2(s, s);
+            v.CenterPoint = new Vector3(s / 2, s / 2, 0);
+            CcSet(v, CcDraw(s, s, Chrome.Dpi, paint));
+            parts.Add((v, lag));
+            return v;
+        }
+        // 圆点在最下层，弧片从尾到头往上叠（头在最上面，盖住下一片的硬边）
+        for (int i = SpinDotLagMs.Length - 1; i >= 0; i--)
+        {
+            int k = i;
+            float at = -(SpinArcDeg + SpinDotGap * (k + 1));
+            host.Children.InsertAtTop(Part(ds => PaintSpinnerPiece(ds, s, at, at, dot: SpinDotAlpha[k], tailCap: false, headCap: false), SpinDotLagMs[k]));
+        }
+        float step = SpinArcDeg / SpinSlices;
+        for (int j = SpinSlices - 1; j >= 0; j--)
+        {
+            float hi = -j * step, lo = -(j + 1) * step - (j == SpinSlices - 1 ? 0 : 6);
+            int jj = j;
+            host.Children.InsertAtTop(Part(ds => PaintSpinnerPiece(ds, s, lo, hi, dot: 0, tailCap: jj == SpinSlices - 1, headCap: jj == 0), SpinArcLagMs * j / (SpinSlices - 1)));
+        }
+        var ease = G.C.CreateCubicBezierEasingFunction(new Vector2(0.35f, 0.15f), new Vector2(0.65f, 0.85f));
+        foreach (var (v, lag) in parts)
+        {
+            var turn = G.C.CreateScalarKeyFrameAnimation();
+            turn.InsertKeyFrame(0, 0);
+            turn.InsertKeyFrame(1, 360, Reduced ? G.C.CreateLinearEasingFunction() : ease);
+            turn.Duration = TimeSpan.FromMilliseconds(SpinTurnMs);
+            turn.IterationBehavior = AnimationIterationBehavior.Forever;
+            turn.DelayTime = TimeSpan.FromMilliseconds(Reduced ? 0 : lag);
+            turn.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
+            v.StartAnimation("RotationAngleInDegrees", turn);
+        }
+    }
+
     /// <summary>
-    /// 主题色弧 + 拖尾圆点（jinyu 12-18 要的样子）：一段 210° 圆头细弧，头部主题起始色、沿弧渐变到结束色；
-    /// 弧尾后面同一圆上 3 个圆点（直径 = 线宽，间隔 37.5°），透明度 0.6 / 0.35 / 0.15，空出到弧头一格。
-    /// 逐像素算一次，交给合成层整体顺时针转（弧头在前）。
+    /// 画加载圈的一片（角度单位度，0 = 弧头的起始位置，负数 = 头后面）。dot > 0 时画一个透明度为 dot 的圆点；
+    /// 否则画 [lo, hi] 这一段弧（颜色沿整段弧从主题起始色渐变到结束色），按需带圆头。逐像素算，边缘抗锯齿。
     /// </summary>
-    private static void PaintCurtainSpinner(CanvasDrawingSession ds, float s)
+    private static void PaintSpinnerPiece(CanvasDrawingSession ds, float s, float lo, float hi, float dot, bool tailCap, bool headCap)
     {
         float dpi = ds.Dpi, k = dpi / 96f;
         int n = Math.Max(8, (int)MathF.Ceiling(s * k));
         float r = s / 2 * 0.8f, stroke = r / 4.5f, c = s / 2, aa = 0.6f / k, half = stroke / 2;
         const float Deg = MathF.PI / 180;
-        float span = 210 * Deg, tail = 0, headA = span;
+        // 0° 摆在 12 点方向
+        Vector2 At(float deg) => new(c + r * MathF.Cos((deg - 90) * Deg), c + r * MathF.Sin((deg - 90) * Deg));
         var pal = CocoonPalette.Current;
         static Vector3 V(Windows.UI.Color x) => new(x.R / 255f, x.G / 255f, x.B / 255f);
-        Vector2 At(float a) => new(c + r * MathF.Cos(a), c + r * MathF.Sin(a));
-        var endCol = V(pal.End);
-        var dots = new (Vector2 P, float A)[] { (At(tail - 37.5f * Deg), 0.6f), (At(tail - 75 * Deg), 0.35f), (At(tail - 112.5f * Deg), 0.15f) };
-        Vector2 tailPt = At(tail), headPt = At(headA);
+        Vector3 ColAt(float deg) => V(CocoonPalette.MixFlow(Math.Clamp(-deg / SpinArcDeg, 0, 1)));
         var px = new Windows.UI.Color[n * n];
+        Vector2 pLo = At(lo), pHi = At(hi);
         for (int y = 0; y < n; y++)
             for (int x = 0; x < n; x++)
             {
                 var q = new Vector2((x + 0.5f) / k, (y + 0.5f) / k);
-                var d = q - new Vector2(c, c);
-                float ang = MathF.Atan2(d.Y, d.X); if (ang < 0) ang += MathF.PI * 2;
-                float al = 0; Vector3 col = endCol;
-                if (ang <= span)
+                float al; Vector3 col;
+                if (dot > 0)
                 {
-                    al = Math.Clamp((half - MathF.Abs(d.Length() - r)) / aa + 0.5f, 0, 1);
-                    col = V(CocoonPalette.MixFlow(1 - ang / span));
+                    al = Math.Clamp((half - Vector2.Distance(q, pLo)) / aa + 0.5f, 0, 1) * dot;
+                    col = V(pal.End);
                 }
-                float ch = Math.Clamp((half - Vector2.Distance(q, headPt)) / aa + 0.5f, 0, 1);
-                if (ch > al) { al = ch; col = V(pal.Start); }
-                float ct = Math.Clamp((half - Vector2.Distance(q, tailPt)) / aa + 0.5f, 0, 1);
-                if (ct > al) { al = ct; col = endCol; }
-                foreach (var (dp, da) in dots)
+                else
                 {
-                    float cd = Math.Clamp((half - Vector2.Distance(q, dp)) / aa + 0.5f, 0, 1) * da;
-                    if (cd > al) { al = cd; col = endCol; }
+                    var d = q - new Vector2(c, c);
+                    float deg = MathF.Atan2(d.Y, d.X) / Deg + 90;   // 12 点 = 0，顺时针为正
+                    while (deg > hi) deg -= 360;
+                    while (deg < hi - 360) deg += 360;
+                    al = 0; col = Vector3.Zero;
+                    if (deg >= lo) { al = Math.Clamp((half - MathF.Abs(d.Length() - r)) / aa + 0.5f, 0, 1); col = ColAt(deg); }
+                    if (headCap) { float ch = Math.Clamp((half - Vector2.Distance(q, pHi)) / aa + 0.5f, 0, 1); if (ch > al) { al = ch; col = ColAt(hi); } }
+                    if (tailCap) { float ct = Math.Clamp((half - Vector2.Distance(q, pLo)) / aa + 0.5f, 0, 1); if (ct > al) { al = ct; col = ColAt(lo); } }
                 }
                 if (al <= 0.002f) continue;
                 var pre = col * al;
