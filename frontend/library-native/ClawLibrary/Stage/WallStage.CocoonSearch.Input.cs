@@ -276,4 +276,50 @@ public sealed partial class WallStage
         catch (Exception ex) { Log.Error("recsearch", ex); }
         Log.Info("recsearch done");
     }
+
+    [DllImport("user32.dll")] private static extern void keybd_event(byte vk, byte scan, uint flags, nint extra);
+    [DllImport("user32.dll")] private static extern uint MapVirtualKeyW(uint code, uint type);
+
+    /// <summary>自测（--state=recsearchime）：真按键走一遍输入法（只在本窗口在前台、焦点在搜索框里时才发键），再试触屏点按。</summary>
+    internal async Task RecSearchImeAsync()
+    {
+        await Task.Delay(3000);
+        string dir = Path.Combine(App.CacheDir, "rec");
+        async Task Keys(params byte[] vks)
+        {
+            foreach (byte vk in vks)
+            {
+                if (GetForegroundWindow() != _windowHandle || _srBox is not { } b || b.FocusState == FocusState.Unfocused) throw new InvalidOperationException("search box not in front");
+                byte sc = (byte)MapVirtualKeyW(vk, 0); uint ext = vk is >= 0x21 and <= 0x28 ? 1u : 0;
+                keybd_event(vk, sc, ext, 0); await Task.Delay(30); keybd_event(vk, sc, ext | 2, 0); await Task.Delay(70);
+            }
+        }
+        async Task Still(string name)
+        {
+            var r = new FrameRecorder { Full = true, Display = true };
+            if (!r.Start(HostWindow)) return;
+            await Task.Delay(150);
+            await r.StopAndSaveAsync(Path.Combine(dir, "ime-" + name), System.Diagnostics.Stopwatch.GetTimestamp());
+        }
+        try
+        {
+            if (_cs?.Page is not { } p) throw new InvalidOperationException("no page");
+            SrOpen(p); await Task.Delay(2200);
+            var s = _srState!;
+            void Say(string tag) => Log.Info($"recsearchime {tag}: text '{_srBox!.Text}' composing {_srComposing} query '{s.Query}' results {s.Results.Count} sel {s.Sel} typing {SrTyping(s)} caret {_srCaretOn} open {_rs != null}");
+            Say("open"); await Still("open");
+            await Keys(0x47, 0x55, 0x41, 0x49); await Task.Delay(500); Say("guai"); await Still("guai");
+            await Keys(0x20); await Task.Delay(700); Say("space"); await Still("space");
+            await Keys(0x0D); await Task.Delay(700); Say("enter"); await Still("enter");
+            var o = _cs.Root.Offset; float k = _cs.K;
+            void Tap(float x, float y) => CsClick(o.X + x * k, o.Y + y * k);
+            Tap(CaX + 60, CaTop + 50); await Task.Delay(500); Say("tap field");
+            Tap(CaX + 400, 1000); await Task.Delay(500); Say("tap away");
+            Tap(CaX + 60, CaTop + 50); await Task.Delay(500); Say("tap field again");
+            Tap(170, 140); await Task.Delay(700); Log.Info($"recsearchime tap back 1: typing {SrTyping(s)} open {_rs != null}");
+            if (_rs != null) { Tap(170, 140); await Task.Delay(700); Log.Info($"recsearchime tap back 2: open {_rs != null}"); }
+        }
+        catch (Exception ex) { Log.Error("recsearchime", ex); }
+        Log.Info("recsearchime done");
+    }
 }
