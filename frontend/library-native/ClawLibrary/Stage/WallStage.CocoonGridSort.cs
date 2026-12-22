@@ -150,7 +150,7 @@ public sealed partial class WallStage
         CgPaintFrostedPill(rw, ref cg.SearchSurf, cg.Search, cg.SearchBox.X, CgH, (ds, ink, shadow) => CgDrawSearchGlyph(ds, cg.SearchBox.X + CgH / 2, CgY + CgH / 2, ink, shadow));
         CgPaintFrostedPill(rw, ref cg.AddSurf, cg.Add, cg.AddBox.X, CgH, (ds, ink, shadow) => CgDrawPlusGlyph(ds, cg.AddBox.X + CgH / 2, CgY + CgH / 2, ink, shadow));
         CgPaintFrostedPill(rw, ref cg.SetSurf, cg.Set, cg.SetBox.X, CgH, (ds, ink, shadow) => CgDrawGearGlyph(ds, cg.SetBox.X + CgH / 2, CgY + CgH / 2, ink, shadow));
-        CgPaintFrostedPill(rw, ref cg.DlSurf, cg.Dl, cg.DlBox.X, CgH, (ds, ink, shadow) => CgDrawDownloadGlyph(ds, cg.DlBox.X + CgH / 2, CgY + CgH / 2, ink, shadow));
+        CgPaintDl(page, cg, rw);   // 有游戏在下载时换成封面 + 进度环（WallStage.DownloadBadge.cs）
         CgPaintFrostedPill(rw, ref cg.DiceSurf, cg.Dice, cg.DiceBox.X, CgH, (ds, ink, shadow) => CgDrawDiceGlyph(ds, cg.DiceBox.X + CgH / 2, CgY + CgH / 2, ink, shadow));
         CgPaintFrostedPill(rw, ref cg.SortSurf, cg.Sort, cg.SortBox.X, CgH, (ds, ink, shadow) => CgDrawSortBarsGlyph(ds, cg.SortBox.X + CgH / 2, CgY + CgH / 2, sortActive ? accent : ink, shadow));
         CgPaintFrostedPill(rw, ref cg.FilterSurf, cg.Filter, cg.FilterBox.X, CgH, (ds, ink, shadow) => CgDrawFunnelGlyph(ds, cg.FilterBox.X + CgH / 2, CgY + CgH / 2, filterActive ? accent : ink, shadow));
@@ -160,6 +160,17 @@ public sealed partial class WallStage
 
         // 4. 更新焦点括号位置
         CgSyncCursor(page, cg, rw, move: false);
+    }
+
+    private void CgPaintDl(CsPage page, CgState cg, RwChrome rw)
+    {
+        DlBadgeEnsureLoop();
+        var badge = _dlBadge;
+        CgPaintFrostedPill(rw, ref cg.DlSurf, cg.Dl, cg.DlBox.X, CgH, (ds, ink, shadow) =>
+        {
+            if (badge != null) CgDrawDlBadge(ds, cg.DlBox.X + CgH / 2, CgY + CgH / 2, badge, ink, shadow);
+            else CgDrawDownloadGlyph(ds, cg.DlBox.X + CgH / 2, CgY + CgH / 2, ink, shadow);
+        });
     }
 
     /// <summary>按背景磨砂像素的真实相对亮度决定胶囊内图标与文字用深墨还是白字。</summary>
