@@ -15,6 +15,7 @@ public static class Bench
             try {
             switch (state)
             {
+                case "fps": await s.FpsAllAsync(); break;
                 case "recrow": await s.RecRowAsync(); break;
                 case "recside": await s.RecSideAsync(); break;
                 case "rechd": await s.RecHdAsync(); break;
