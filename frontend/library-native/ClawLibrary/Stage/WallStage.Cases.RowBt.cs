@@ -19,13 +19,6 @@ public sealed partial class WallStage
     /// <summary>自测用（--state=recbt）：替代真实状态。</summary>
     private BtIcon? _rwBtFake;
 
-    /// <summary>图形本身的实际宽度（不含白边）；顶栏等距靠它，改图形要跟着改（--state=recbt 会逐个量）。</summary>
-    private static float RwBtWidth(BtIcon k, bool linking) => linking ? 39.8f : k switch
-    {
-        BtIcon.Idle => 21.6f, BtIcon.Connected => 39.8f, BtIcon.Headphones => 36, BtIcon.Speaker => 24,
-        BtIcon.Gamepad => 43, BtIcon.Keyboard => 44, BtIcon.Mouse => 24, BtIcon.Phone => 22, _ => 0,
-    };
-
     /// <summary>从「没连」变成「连着」时播一次；Windows 不告诉应用「正在连接」，能读到的只有连上那一刻。</summary>
     private void RwBtChanged(BtIcon old, BtIcon now)
     {
@@ -60,13 +53,13 @@ public sealed partial class WallStage
         return rune.Stroke(4.6f, st);
     }
 
-    /// <summary>left = 图标看得见的左边缘（含白边）。</summary>
+    /// <summary>left = 固定位置（RwBtSlot）的左边缘，图标在里面居中。</summary>
     private static void RwDrawBt(CanvasDrawingSession ds, BtIcon kind, int phase, float left)
     {
         if (kind == BtIcon.Off) return;
         var dev = ds.Device;
         bool linking = phase >= 0;
-        float w = RwBtWidth(kind, linking), cx = left + RwStickerEdge + w / 2, cy = 80;
+        float cx = left + RwBtSlot / 2, cy = 80;
         CanvasLinearGradientBrush Grad(bool blue) => blue
             ? new(dev, Color.FromArgb(255, 0x8C, 0xC9, 0xF9), Color.FromArgb(255, 0x5B, 0xA3, 0xFF)) { StartPoint = new Vector2(0, 62), EndPoint = new Vector2(0, 98) }
             : new(dev, Color.FromArgb(255, 0xC6, 0xC8, 0xD0), Color.FromArgb(255, 0xA4, 0xA7, 0xB2)) { StartPoint = new Vector2(0, 62), EndPoint = new Vector2(0, 98) };
@@ -77,8 +70,8 @@ public sealed partial class WallStage
         {
             using var rune = RwBtRune(dev, cx);
             if (kind == BtIcon.Idle && !linking) { RwSticker(ds, rune, 10); ds.FillGeometry(rune, gray); return; }
-            using var dl = CanvasGeometry.CreateCircle(dev, cx - 16.5f, cy, 3.4f);
-            using var dr = CanvasGeometry.CreateCircle(dev, cx + 16.5f, cy, 3.4f);
+            using var dl = CanvasGeometry.CreateCircle(dev, cx - 15.8f, cy, 3.4f);
+            using var dr = CanvasGeometry.CreateCircle(dev, cx + 15.8f, cy, 3.4f);
             using var a = rune.CombineWith(dl, Matrix3x2.Identity, CanvasGeometryCombine.Union);
             using var all = a.CombineWith(dr, Matrix3x2.Identity, CanvasGeometryCombine.Union);
             RwSticker(ds, all, 10);
@@ -111,7 +104,7 @@ public sealed partial class WallStage
                 break;
             }
             case BtIcon.Speaker:
-                solid = RR(-12, -18, 24, 36, 6);
+                solid = RR(-13, -18, 26, 36, 6);
                 holes.Add(CanvasGeometry.CreateCircle(dev, cx, cy - 9.5f, 2.8f));
                 using (var o = CanvasGeometry.CreateCircle(dev, cx, cy + 5.5f, 7.6f))
                 using (var i = CanvasGeometry.CreateCircle(dev, cx, cy + 5.5f, 3.6f))
@@ -153,6 +146,14 @@ public sealed partial class WallStage
                 holes.Add(RR(-3.5f, 11.6f, 7, 2.6f, 1.3f));
                 break;
         }
+        // 手柄、键盘比别的宽，收到 39，左右留白才和其他状态接近
+        float k0 = kind == BtIcon.Gamepad ? 39 / 43f : kind == BtIcon.Keyboard ? 39 / 44f : 1;
+        if (k0 < 1)
+        {
+            var m = Matrix3x2.CreateScale(k0, new Vector2(cx, cy));
+            var s0 = solid; solid = s0.Transform(m); s0.Dispose();
+            for (int n = 0; n < holes.Count; n++) { var h0 = holes[n]; holes[n] = h0.Transform(m); h0.Dispose(); }
+        }
         using (solid)
         {
             RwSticker(ds, solid, 10);
@@ -183,7 +184,7 @@ public sealed partial class WallStage
                 foreach (var clock in new[] { "9:11", "12:58" })
                 {
                     rw.Bt = k; RbOverride = b;
-                    float left = RwRightLayout(rw, RwClockWidth(G.Device, clock, "下午")).Left;
+                    var lay = RwRightLayout(rw, RwClockWidth(G.Device, clock, "下午")); float left = lay.Left;
                     using var rt = new CanvasRenderTarget(G.Device, 500, 112, 192);
                     using (var ds = rt.CreateDrawingSession())
                     {
@@ -204,7 +205,7 @@ public sealed partial class WallStage
                     int items = k == BtIcon.Off ? 3 : 4;
                     var gaps = Enumerable.Range(1, items - 1).Select(i => ((runs[i].A - runs[i - 1].B - 1) / 2f).ToString("0.0"));
                     string all = string.Join(" ", gaps);
-                    Log.Info($"recbt {k} {bn} {clock}: pad {1390 + runs[0].A / 2f - left:0.0} gaps {all} pad {RwPanelRRight - 1390 - (runs[^1].B + 1) / 2f:0.0}");
+                    Log.Info($"recbt {k} {bn} {clock}: pad {1390 + runs[0].A / 2f - left:0.0} center {(items == 4 ? 1390 + (runs[0].A + runs[0].B + 1) / 4f - (lay.BtX + RwBtSlot / 2) : 0):0.00} gaps {all} pad {RwPanelRRight - 1390 - (runs[^1].B + 1) / 2f:0.0}");
                     if (bn == "bat" && clock == "12:58") await rt.SaveAsync(Path.Combine(dir, (int)k + ".png"));
                 }
             }
