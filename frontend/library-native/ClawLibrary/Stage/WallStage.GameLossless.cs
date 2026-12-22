@@ -35,12 +35,7 @@ public sealed partial class WallStage
         if (!_gsLosslessPending.TryGetValue(id, out var pending)) _gsLosslessPending[id] = pending = new JsonObject();
         pending[field] = value?.DeepClone();
         _gsLosslessError = null;
-        _gsLosslessWrites ??= new SettingsWriteQueue(ex =>
-        {
-            _gsLosslessError = ex.Message;
-            Toast("小黄鸭没有应用：" + ex.Message);
-        }, () => { if (_gsItem != null) _ = GsLoad(); });
-        _ = _gsLosslessWrites.Enqueue("lossless-" + id, 250, async () =>
+        _ = DuckWrites().Enqueue("lossless-" + id, 500, async () =>
         {
             var patch = (JsonObject)pending.DeepClone();
             pending.Clear();
@@ -50,4 +45,11 @@ public sealed partial class WallStage
         });
         Repaint();
     }
+
+    /// <summary>小黄鸭的写队列：每款游戏的参数和热键排成一队（每次写都要重开小黄鸭），全部写完再读一次真实状态。</summary>
+    private SettingsWriteQueue DuckWrites() => _gsLosslessWrites ??= new SettingsWriteQueue(ex =>
+    {
+        _gsLosslessError = ex.Message;
+        Toast("小黄鸭没有应用：" + ex.Message);
+    }, () => { if (_gsItem != null) _ = GsLoad(); });
 }

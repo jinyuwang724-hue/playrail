@@ -128,7 +128,7 @@ public sealed partial class WallStage
             {
                 Kind = RsKind.Pick, KeyPill = true, Icon = "keyboard", Title = "Insert 键", Break = true,
                 Value = _upRec != null ? "按下按键" : Str(s["insert"]) ?? "未设置", Pulse = _upRec != null,
-                Press = () => { if (_upRec != null) UpRecordEnd(null, cancel: true); else UpRecordBegin(g); },
+                Press = () => { if (_upRec != null) UpRecordEnd(null, cancel: true); else UpRecordBegin(g, (src, with) => _ = UpSaveKey(g, src, with, force: false)); },
             });
         }
         string busy = _upBusy ?? "";
@@ -189,7 +189,7 @@ public sealed partial class WallStage
 
     private sealed class UpRecState
     {
-        public required LibraryItem Game;
+        public required Action<string, string?> Done;   // 录到了：键、按住的那个（OptiScaler 的 Insert 键 / 小黄鸭的开关按键共用）
         public ushort Ignore;                 // 开始录时还按着的键（按 A 进来的那一下）：松开前不算
         public string? First;
         public readonly HashSet<string> Down = new();
@@ -212,11 +212,11 @@ public sealed partial class WallStage
         (0x0040, "LS"), (0x0080, "RS"), (0x0001, "Up"), (0x0002, "Down"), (0x0004, "Left"), (0x0008, "Right"),
     };
 
-    private void UpRecordBegin(LibraryItem g)
+    private void UpRecordBegin(LibraryItem g, Action<string, string?> done)
     {
         if (_upRec != null || _upBusy != null) return;
         var snap = _pad?.Last ?? default;
-        _upRec = new UpRecState { Game = g, Ignore = snap.Buttons, Started = Environment.TickCount64 };
+        _upRec = new UpRecState { Done = done, Ignore = snap.Buttons, Started = Environment.TickCount64 };
         _upM1 = _upM2 = false;
         UpHookOn();
         _ = UpBackKeys(true);
@@ -276,7 +276,7 @@ public sealed partial class WallStage
         // 松开之前别让这次按下的键再被当成导航（A / B 的按下沿已经过去，GamepadPoller 只看按下沿）
         if (cancel || key == null) { Cue(Sfx.Back); RsRefresh(); return; }
         Cue(Sfx.Positive);
-        _ = UpSaveKey(rec.Game, key.Value.Src, key.Value.With, force: false);
+        rec.Done(key.Value.Src, key.Value.With);
     }
 
     private async Task UpSaveKey(LibraryItem g, string src, string? with, bool force)
@@ -321,7 +321,7 @@ public sealed partial class WallStage
         t.Interval = TimeSpan.FromMilliseconds(33);
         t.Tick += (_, _) =>
         {
-            if ((_upRec == null && _upBusy == null) || _rs is not { } rs || rs.Stack.Count == 0 || rs.Stack[^1].Title != "OptiScaler")
+            if ((_upRec == null && _upBusy == null) || _rs is not { } rs || rs.Stack.Count == 0 || rs.Stack[^1].Title is not ("OptiScaler" or DuckTitle))
             {
                 t.Stop(); _upTicker = null;
                 return;
