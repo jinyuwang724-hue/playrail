@@ -742,6 +742,21 @@ public sealed partial class WallStage : IDisposable
 
     private readonly HashSet<DispatcherQueueTimer> _pendingTimers = new();
 
+    /// <summary>
+    /// 下一帧画之前调一次，跟着屏幕刷新率走（12-22 jinyu：120 Hz 屏上动画要有 120 帧；计时器最细也就 16 ms 一次）。
+    /// 每帧都要画的在回调里再排下一次；没人排就不占帧。
+    /// </summary>
+    private void NextFrame(Action action)
+    {
+        void Tick(object? s, object e)
+        {
+            CompositionTarget.Rendering -= Tick;
+            if (_servicesDisposed) return;
+            try { action(); } catch (Exception ex) { Log.Error("frame", ex); }
+        }
+        CompositionTarget.Rendering += Tick;
+    }
+
 
     public void Dispose()
     {

@@ -150,34 +150,19 @@ public sealed partial class WallStage
             async Task Still(string name) { var r = new FrameRecorder { Full = true, MaxFrames = 1 }; if (r.Start(HostWindow)) { await Task.Delay(250); await r.StopAndSaveAsync(Path.Combine(dir, "ab-" + name), Stopwatch.GetTimestamp()); } }
             void Set(bool small, bool pair, bool clip, bool center, bool strips = true) { LgSmallT2DOn = small; LgPairOn = pair; LgRectClipOn = clip; LgCenterPlainOn = center; LgRingStripsOn = strips; Resync(); }
             void Show(bool on) { foreach (var g in all) g.Value.Live!.Root.IsVisible = on; }
-            Set(false, false, false, false); await Phase("old");
-            Set(true, false, false, false); await Phase("t2d");
-            Set(true, true, false, false); await Phase("t2d+pair");
-            Set(true, true, true, false); await Phase("t2d+pair+clip");
-            Set(true, true, true, true); await Phase("t2d+pair+clip+center");
-            Set(true, true, true, true, false); await Phase("all, no strips");
-            Set(true, true, true, true);
-            var fxs = all.Select(g => g.Value.Live!.Layer.Effect).ToList();
-            foreach (var g in all) g.Value.Live!.Layer.Effect = null; await Phase("dbg no-effect");
-            for (int i = 0; i < all.Count; i++) all[i].Value.Live!.Layer.Effect = fxs[i];
-            foreach (var g in all) foreach (var v in g.Value.Live!.Layer.Children.Skip(1)) v.IsVisible = false; await Phase("dbg no-rings");
-            foreach (var g in all) foreach (var v in g.Value.Live!.Layer.Children) v.IsVisible = true;
-            var dummy = G.Sprite(G.Solid(Microsoft.UI.Colors.Gray), relative: false); dummy.Size = new System.Numerics.Vector2(CsW, CsH);
-            var srcs = all.Select(g => g.Value.Live!.Surf.SourceVisual).ToList();
-            foreach (var g in all) g.Value.Live!.Surf.SourceVisual = dummy; await Phase("dbg dummy-source");
-            for (int i = 0; i < all.Count; i++) all[i].Value.Live!.Surf.SourceVisual = srcs[i];
+            FrameThreads.Apply(true, false); await Phase("hiqos");
+            FrameThreads.Apply(true, true); await Phase("hiqos+pcore");
+            FrameThreads.Apply(true, true, 2); await Phase("hiqos+pcore+prio2");
+            Set(false, false, false, false); await Phase("old glass, hiqos+pcore+prio2"); Set(true, true, true, true);
+            FrameThreads.Apply(false, false); await Phase("default");
+            FrameThreads.Apply(true, true, 2); await Phase("hiqos+pcore+prio2 b");
             Show(false); await Phase("dbg no-glass"); Show(true);
-            // 画面对比：背景换成不动的底图、停掉流光，新旧画法各截一张
+            await Phase("again"); 
+            if (_hd == null) Move(Direction.Down);
+            await Task.Delay(1500); await Phase("down page"); 
+            FrameThreads.Apply(false, false); await Phase("down page default");
+            Back(); await Task.Delay(900); FrameThreads.Apply(true, true, 2);
             rec.StopCount();
-            if (_rwVideo != null) _rwVideo.Sprite.IsVisible = false;
-            rw.FlowProps?.StopAnimation("a");
-            await Task.Delay(800);
-            Set(false, false, false, false); await Task.Delay(500); await Still("old"); await Still("old2");
-            Set(true, false, false, false); await Task.Delay(500); await Still("t2d");
-            Set(true, true, false, false); await Task.Delay(500); await Still("pair");
-            Set(true, true, true, false); await Task.Delay(500); await Still("clip");
-            Set(true, true, true, true); await Task.Delay(500); await Still("center");
-            if (_rwVideo != null) _rwVideo.Sprite.IsVisible = true;
         }
         catch (Exception ex) { Log.Error("fpsab", ex); }
         rec.StopCount();

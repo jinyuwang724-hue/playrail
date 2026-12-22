@@ -443,7 +443,7 @@ public sealed partial class WallStage
         if ((a.NeedTick || a.Saving.Count > 0 || a.Busy) && !a.Ticking)
         {
             a.Ticking = true;
-            After(1, () => { a.Ticking = false; RaTick(a); });
+            NextFrame(() => { a.Ticking = false; RaTick(a); });
         }
     }
 
