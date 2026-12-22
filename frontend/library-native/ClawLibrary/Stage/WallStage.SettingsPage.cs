@@ -18,10 +18,11 @@ namespace ClawLibrary.Stage;
 
 public sealed partial class WallStage
 {
-    private static readonly string[] StCatsMain = { "通用", "游戏库", "外观", "Magpie", "小黄鸭", "声音与反馈", "账户与服务", "开机自启", "禁用第三方软件", "维护", "Steam 插件", "性能显示", "关于" };
-    private const int StOsdCat = 11;
+    private static readonly string[] StCatsMain = { "通用", "游戏库", "外观与主题", "Magpie", "小黄鸭", "账户与服务", "开机自启", "禁用第三方软件", "维护", "关于" };
+    private const int StServicesCat = 5;
+    private static readonly string[] StMusicBrowseCats = { DsSoundSection };
     /// <summary>左栏的分类：游戏设置时换成游戏的那几类（WallStage.GameSettings.cs）。</summary>
-    private string[] StCats => _gsItem != null ? GsCats : StCatsMain;
+    private string[] StCats => _gsItem != null ? GsCats : _stBrowseMusic ? StMusicBrowseCats : StCatsMain;
     private const float StCatH = PerfRowH;
     /// <summary>
     /// 两栏的位置：设置页和性能页一样（左栏 40–388、右栏 428–1240）；游戏设置照手柄页的比例 ——
@@ -31,10 +32,8 @@ public sealed partial class WallStage
     private float StRightX => _gsItem != null ? 250 : PerfRightX;
     private float StRightW => _gsItem != null ? 990 : PerfRightW;
     /// <summary>首页：游戏库打开后先到哪（控制中心，或它下面的六个页面之一）。顺序和 BootTarget 一致。</summary>
-    private static readonly string[] BootNames = { "游戏库", "控制中心", "性能", "手柄", "显示与声音", "系统", "设置" };
 
     private UiPrefs _prefs = new();
-    internal bool WindowManagerOn => _prefs.WindowManager;
     private ContainerVisual? _st;
     private ContainerVisual _stRightView = null!;
     private SpriteVisual _stTitle = null!, _stLeft = null!, _stRight = null!;
@@ -56,6 +55,7 @@ public sealed partial class WallStage
     private void ApplyUiPrefsBeforeLoad()
     {
         _prefs = UiPrefs.Load();
+        CocoonPalette.ApplyFromPrefs(_prefs);
         Library.ShowHidden = _prefs.ShowHiddenGames;
         Library.IncludeSteam = _prefs.SourceSteam;
         _connections = new PlatformConnectionStore(App.CacheDir);
@@ -68,9 +68,6 @@ public sealed partial class WallStage
                 catch (Exception ex) { Log.Warn($"Steam preload: {ex.Message}"); }
             });
         Library.SteamInstalledOnly = _prefs.SteamInstalledOnly;
-        if (!Program.Args.Contains("--style=b"))
-            Style = Enum.TryParse<TitleStyle>(_prefs.TitleStyleKey, out var style) && Enum.IsDefined(style)
-                ? style : _prefs.StyleB ? TitleStyle.B : TitleStyle.D;
         _reducedLocal = _prefs.Reduced;
         SoundFx.Enabled = _prefs.Sounds;
         SoundFx.Configure(_prefs.SoundVolume);
@@ -83,17 +80,11 @@ public sealed partial class WallStage
         }
     }
 
-    /// <summary>游戏库载入后：集合的顺序和显示隐藏、默认集合。</summary>
-    private void ApplyTabPrefs(bool keepCurrent = false)
+    /// <summary>游戏库载入后：集合用默认顺序、全部显示、从第一个开始（11-26 jinyu：设置里不再提供集合位置 / 可见性 / 默认集合，以前存的也不再生效）。</summary>
+    private void ApplyTabPrefs()
     {
-        string? current = keepCurrent && _tabIndex < _lib.HomeTabs.Count ? _lib.HomeTabs[_tabIndex].Id : null;
         _allTabs ??= _lib.HomeTabs.ToList();
-        var order = _prefs.TabOrder.ToList();
-        var tabs = _allTabs.OrderBy(t => order.IndexOf(t.Id) is int i && i >= 0 ? i : order.Count + _allTabs.IndexOf(t)).ToList();
-        var shown = tabs.Where(t => !_prefs.TabsHidden.Contains(t.Id)).ToList();
-        _lib.HomeTabs = shown.Count > 0 ? shown : tabs.Take(1).ToList();
-        int want = _lib.HomeTabs.FindIndex(t => t.Id == (current ?? _prefs.StartTab));
-        _tabIndex = want >= 0 ? want : 0;
+        _lib.HomeTabs = _allTabs.ToList();
     }
 
     private List<HomeTab>? _allTabs;
@@ -101,10 +92,9 @@ public sealed partial class WallStage
     private void SaveUi(UiPrefs next)
     {
         _prefs = next;
+        CocoonPalette.ApplyFromPrefs(_prefs);
         _prefs.Save();
     }
-
-    private Color? FixedAccent => _prefs.Accent >= 0 ? Gfx.Rgba((byte)(UiPrefs.Accents[_prefs.Accent].Rgb >> 16), (byte)(UiPrefs.Accents[_prefs.Accent].Rgb >> 8), (byte)UiPrefs.Accents[_prefs.Accent].Rgb) : null;
 
     [DllImport("user32.dll")] private static extern bool ShowWindow(nint hwnd, int cmd);
 
@@ -114,8 +104,15 @@ public sealed partial class WallStage
         HoldScreensaverForLaunch();
         Cue(Sfx.Launch);
         _homeMusic?.HoldForLaunch();
+        WatchLaunch(item, item.ExePath is { } exe ? (string.IsNullOrEmpty(item.ExeStartDir) ? Path.GetDirectoryName(exe) : item.ExeStartDir) : null);
+        var upRequest = UpRequest(item);
         // 游戏设置里开了 Magpie 自动铺满的游戏：后台等它的窗口到前台（最多 90 秒）就套上这款游戏的画面效果
         _ = Task.Run(async () => {
+            try {   // 这款游戏的 OptiScaler 在上次关游戏后自动换了新正式版：启动时说一次
+                _agent ??= new AgentClient();
+                if (await _agent.Call("upscale_notice", upRequest) is JsonValue v && v.TryGetValue(out string? notice) && !string.IsNullOrEmpty(notice))
+                    _dq.TryEnqueue(() => Toast(notice));
+            } catch (Exception ex) { Log.Warn($"upscale notice: {ex.Message}"); }
             try {
                 _agent ??= new AgentClient();
                 await _agent.Call("note_game_launch", new System.Text.Json.Nodes.JsonObject {
@@ -124,15 +121,10 @@ public sealed partial class WallStage
                 });
             } catch (Exception ex) { Log.Warn($"game session launch: {ex.Message}"); }
             try { _agent ??= new AgentClient(); await _agent.Call("magpie_auto_start"); }
-            catch (Exception ex) { Log.Warn($"magpie auto start: {ex.Message}"); }
+            catch (Exception ex) { Log.Warn($"magpie auto start: {ex.Message}"); _dq.TryEnqueue(() => Toast("Magpie 没能自动开启：工具箱后台没响应")); }
         });
-        StartLaunchMotion(item, _lmTile);
-        _lmTile = null;
-        // 「隐藏游戏库」：等启动画面交接给游戏再收（见 LaunchForegroundChanged）；画面没开起来才按老办法 1.5 秒后收
-        if (_prefs.AfterLaunch == AfterLaunch.Hide && _lm == null) After(1500, HideAfterLaunch);
+        // 「隐藏游戏库」：等游戏窗口到了前台再收（见 WallStage.LaunchWatch FinishLaunch）
     }
-
-    private Tile? _lmTile;
 
     private void HideAfterLaunch()
     {
@@ -152,39 +144,12 @@ public sealed partial class WallStage
         });
     }
 
-    internal void SetTitleStyle(TitleStyle style)
-    {
-        if (!Enum.IsDefined(style)) return;
-        Style = style;
-        foreach (var t in _tiles.Values) t.Show(t.Target);
-        SaveUi(_prefs with { TitleStyleKey = style.ToString(), StyleB = style == TitleStyle.B });
-    }
-
     // ---------------- 开 / 关 ----------------
 
     /// <summary>
     /// 设置页是从游戏库（竖条 ⚙）直接进来的：B 退到底就回游戏库，不经过控制中心主页。
     /// </summary>
     private bool _stFromLibrary;
-
-    /// <summary>
-    /// 游戏库 → 设置页：照 folia 设置面板的进场（SettingsModal 的 shell：240 ms ease-out，墙淡出、
-    /// 面板从下面 20 px、0.98 倍升起并淡入），不走游戏库卡飞进控制中心的形变。
-    /// </summary>
-    private void OpenSettingsFromLibrary()
-    {
-        if (_ccOpen) { OpenSettingsPage(); return; }
-        OpenControlCenter(quiet: true);
-        OpenSettingsPage();
-        _stFromLibrary = true;
-        if (_st == null || Reduced) return;
-        float k = _ccK;
-        _st.CenterPoint = new Vector3((float)View.Width / 2, (float)View.Height / 2, 0);
-        _st.Offset = new Vector3(0, 20 * k, 0);
-        _st.Scale = new Vector3(0.98f, 0.98f, 1);
-        _st.StartAnimation("Offset", ToV3(Vector3.Zero, 240, EaseOutCss, 40));
-        _st.StartAnimation("Scale", ToV3(Vector3.One, 240, EaseOutCss, 40));
-    }
 
     /// <summary>从游戏库进来的设置页按 B 回去：面板往下 16 px、0.985 倍淡出，墙淡入（folia 的 exit），控制中心收起。</summary>
     private void CloseSettingsToLibrary()
@@ -193,11 +158,7 @@ public sealed partial class WallStage
         if (_cc == null || _st == null || !_ccOpen) { CloseSettingsPage(); return; }
         var st = _st;
         float k = _ccK;
-        // 游戏设置的横幅留到墙淡进来盖住为止（墙下面就是同一张横幅）
-        _gsBannerHold = true;
         CloseSettingsPage();
-        _gsBannerHold = false;
-        foreach (var vis in CcPageParts()) { vis.StopAnimation("Opacity"); vis.Opacity = 0; }
         double ms = Reduced ? 1 : 240;
         if (!Reduced)
         {
@@ -216,13 +177,10 @@ public sealed partial class WallStage
         {
             if (v != _ccVersion) return;
             HideControlCenter();
-            GsBannerClose(instant: true);
             foreach (var p in new[] { "Offset", "Scale" }) st.StopAnimation(p);
             st.Offset = Vector3.Zero;
             st.Scale = Vector3.One;
-            foreach (var vis in CcPageParts()) { vis.StopAnimation("Opacity"); vis.Opacity = 1; }
         });
-        UpdateBackdropRunning();
         Log.Info("settings page close → library");
     }
 
@@ -240,26 +198,25 @@ public sealed partial class WallStage
         _stScroll = 0;
         _stScrollY = float.NaN;
         PaintSt();
-        foreach (var vis in CcPageParts()) vis.StartAnimation("Opacity", ToScalar(0, 160, EaseOutCss));
         _st!.IsVisible = true;
         _st.Opacity = 0;
         _st.StartAnimation("Opacity", ToScalar(1, 240, EaseOutCss, 80));
         _stTimer ??= MakeStTimer();
         _stTimer.Start();
-        _ = StRefresh();
+        if (!_stBrowseMusic) _ = StRefresh();
         Log.Info("settings page open");
     }
 
     private void CloseSettingsPage(bool instant = false)
     {
         if (!_stOpen || _st == null) return;
-        if (!instant) Cue(Sfx.ModalHide);
+        if (!instant) { Cue(Sfx.ModalHide); LsPageClosed(); }
+        if (_ctp != null) CtpDispose();
         if (_agOpen) { _agOpen = false; _agDraft = null; AgHideBox(); if (_ag != null) _ag.IsVisible = false; }
         _stOpen = false;
         GsArtReset();
         GsPadReset();
         if (_stOver != null) _stOver.IsVisible = false;
-        if (!_gsBannerHold) GsBannerClose();
         _gsItem = null;
         _gsState = null;
         _stBrowsePick = null;
@@ -277,11 +234,9 @@ public sealed partial class WallStage
         if (instant || Reduced)
         {
             _st.StopAnimation("Opacity"); _st.IsVisible = false; _st.Opacity = 1;
-            foreach (var vis in CcPageParts()) { vis.StopAnimation("Opacity"); vis.Opacity = 1; }
             return;
         }
         _st.StartAnimation("Opacity", ToScalar(0, 140, EaseOutCss));
-        foreach (var vis in CcPageParts()) vis.StartAnimation("Opacity", ToScalar(1, 220, EaseOutCss, 60));
         After(160, () => { if (v == _stVersion && !_stOpen && _st != null) { _st.IsVisible = false; _st.StopAnimation("Opacity"); _st.Opacity = 1; } });
         Log.Info("settings page close");
     }
@@ -310,7 +265,7 @@ public sealed partial class WallStage
         t.Tick += (_, _) =>
         {
             if (_stArmed != null && NowMs - _stArmedAt > 3000) { _stArmed = null; BuildStRows(); PaintSt(); }
-            if (_stOpen && !_settingsGesture.Active) _ = StRefresh();
+            if (_stOpen && !_stBrowseMusic && !_settingsGesture.Active) _ = StRefresh();
         };
         return t;
     }
@@ -333,13 +288,13 @@ public sealed partial class WallStage
             _stAgentDown = true;
         }
         finally { _stBusy = false; }
-        if (!_stOpen) return;
+        if (DsSoundVisible) DsRepaint();
+        if (!_stOpen || _stBrowseMusic) return;
         BuildStRows();
         PaintSt();
         if (_gsItem == null && _stCat == 1 && !_lgPolling) await LgRefresh();
         if (_gsItem == null && _stCat == 3 && _mgPrefs == null && !_mgLoading) await MgLoad();
         if (_gsItem == null && _stCat == 4 && !_lsBusy) await LsLoad();
-        if (_gsItem == null && _stCat == StOsdCat) await OsdLoad();
     }
 
     /// <summary>交给后台的动作：等它做完，按结果给提示，再读一次。</summary>
@@ -352,7 +307,7 @@ public sealed partial class WallStage
             if (done != null) Toast(done(r));
         }
         catch (Exception ex) { Toast(ex.Message.Contains("不支持的后台调用") ? "工具箱后台版本太旧，先更新后台" : $"没有做成：{ex.Message}"); }
-        if (_stOpen) await StRefresh();
+        if ((_stOpen && !_stBrowseMusic) || DsSoundVisible) await StRefresh();
     }
 
     private bool StConfirm(string key)
@@ -360,8 +315,7 @@ public sealed partial class WallStage
         if (_stArmed == key && NowMs - _stArmedAt <= 3000) { _stArmed = null; return true; }
         _stArmed = key;
         _stArmedAt = NowMs;
-        BuildStRows();
-        PaintSt();
+        if (_dsOpen) DsRepaint(); else Repaint();
         return false;
     }
 
@@ -388,9 +342,12 @@ public sealed partial class WallStage
             Step = d => { int ni = Math.Clamp(idx + d, 0, names.Length - 1); if (ni != idx) set(ni); },
         };
         if (names.Length <= 4) { row.Choices = names; row.Choice = idx; row.Press = () => set((idx + 1) % names.Length); row.Select = set; }
-        else { row.Value = names[idx]; row.Numeric = true; row.Press = () => set((idx + 1) % names.Length); }
+        else { row.Value = names[idx]; row.Numeric = true; row.Press = () => set((idx + 1) % names.Length); row.Options = names; row.Choice = idx; row.Select = set; }
         return row;
     }
+
+    /// <summary>这一行会打开子页面：行尾画 ▸（只有子页面才画；执行动作的行不画，11-26 jinyu）。</summary>
+    private static PerfRow StSub(PerfRow r) { r.Sub = true; return r; }
 
     private PerfRow StAction(string title, string key, string idle, Action run) =>
         new() { Title = title, Value = _stArmed == key ? "再按一次确认" : idle, Press = run };
@@ -408,18 +365,15 @@ public sealed partial class WallStage
         if (_gsItem != null) BuildGsRows();
         else switch (_stCat)
         {
-            case 0: BuildStGeneral(v, later); break;
+            case 0: BuildStGeneral(v, later); BuildStInterface(); break;
             case 1: BuildStLibrary(); break;
             case 2: BuildStLook(); break;
             case 3: BuildStMagpie(); break;
             case 4: BuildStLossless(); break;
-            case 5: BuildStSound(v, later); break;
-            case 6: BuildStServices(); break;
-            case 7: BuildStStartup(v, later); break;
-            case 8: BuildStVendors(v, later); break;
-            case 9: BuildStMaintenance(v, later); break;
-            case 10: BuildStSteam(v, later); break;
-            case StOsdCat: BuildStOsd(); break;
+            case StServicesCat: BuildStServices(); break;
+            case 6: BuildStStartup(v, later); break;
+            case 7: BuildStVendors(v, later); break;
+            case 8: BuildStMaintenance(v, later); break;
             default: BuildStAbout(v); break;
         }
         if (_stEditTitle != null)
@@ -463,6 +417,14 @@ public sealed partial class WallStage
 
     private void StBrowseTo(string? path)
     {
+        if (path == null && _stBrowseMusic)
+        {
+            CloseSettingsPage(instant: true);
+            OpenDisplay(DsSoundSection);
+            _cpZone = 1;
+            PaintDs();
+            return;
+        }
         _stBrowse = path;
         if (path == null) { _stBrowseExe = false; _stBrowseMusic = false; _stBrowsePick = null; _stBrowseLossless = false; }
         _stZone = 1;
@@ -478,7 +440,7 @@ public sealed partial class WallStage
         string path = _stBrowse!;
         string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
         if (_stBrowsePick != null && Directory.Exists(desktop) && !string.Equals(path, desktop, StringComparison.OrdinalIgnoreCase))
-            _stRows.Add(new PerfRow { Title = "桌面快捷方式", Value = "浏览  ›", Press = () => StBrowseTo(desktop) });
+            _stRows.Add(new PerfRow { Sub = true, Title = "桌面快捷方式", Value = "浏览  ›", Press = () => StBrowseTo(desktop) });
         _stRows.Add(new PerfRow { Section = true, Title = path.Length == 0 ? "选择磁盘" : path });
         if (path.Length == 0)
         {
@@ -486,7 +448,7 @@ public sealed partial class WallStage
             {
                 string root = d.Name;
                 string label = string.IsNullOrEmpty(d.VolumeLabel) ? (d.DriveType == DriveType.Removable ? "可移动磁盘" : "本地磁盘") : d.VolumeLabel;
-                _stRows.Add(new PerfRow { Title = root.TrimEnd('\\'), Value = $"{label} · 剩 {d.AvailableFreeSpace >> 30} GB", Press = () => StBrowseTo(root) });
+                _stRows.Add(new PerfRow { Sub = true, Title = root.TrimEnd('\\'), Value = $"{label} · 剩 {d.AvailableFreeSpace >> 30} GB", Press = () => StBrowseTo(root) });
             }
             return;
         }
@@ -497,7 +459,7 @@ public sealed partial class WallStage
             string[] subs;
             try { subs = Directory.GetDirectories(path).Where(d => (new DirectoryInfo(d).Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0).OrderBy(d => d, StringComparer.CurrentCulture).Take(400).ToArray(); }
             catch (Exception ex) { _stRows.Add(StInfo("打不开这个文件夹", ex.Message)); return; }
-            foreach (var d in subs) _stRows.Add(new PerfRow { Title = Path.GetFileName(d), Value = "›", Press = () => StBrowseTo(d) });
+            foreach (var d in subs) _stRows.Add(new PerfRow { Sub = true, Title = Path.GetFileName(d), Value = "›", Press = () => StBrowseTo(d) });
             int before = _stRows.Count;
             if (_stBrowseLossless) BuildLsBrowseExes(path); else BuildStBrowseExes(path);
             if (subs.Length == 0 && _stRows.Count == before) _stRows.Add(StInfo("（空）", ""));
@@ -523,34 +485,14 @@ public sealed partial class WallStage
         string[] dirs;
         try { dirs = Directory.GetDirectories(path).Where(d => (new DirectoryInfo(d).Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0).OrderBy(d => d, StringComparer.CurrentCulture).Take(400).ToArray(); }
         catch (Exception ex) { _stRows.Add(StInfo("打不开这个文件夹", ex.Message)); return; }
-        foreach (var d in dirs) _stRows.Add(new PerfRow { Title = Path.GetFileName(d), Value = "›", Press = () => StBrowseTo(d) });
+        foreach (var d in dirs) _stRows.Add(new PerfRow { Sub = true, Title = Path.GetFileName(d), Value = "›", Press = () => StBrowseTo(d) });
         if (dirs.Length == 0) _stRows.Add(StInfo("（没有子文件夹）", ""));
     }
-
-    /// <summary>强调色变了：开着的页重画。</summary>
-    private void CcRepaintPages() { if (_stOpen) PaintSt(); if (_shOpen) ShPaintAll(); }
 
     private void BuildStGeneral(JsonObject? v, string later)
     {
         _stRows.Add(new PerfRow { Section = true, Title = "开机" });
-        BuildStBootMode();
-        if (ShellMode.Available)
-            _stRows.Add(StToggle("游戏模式窗口管理（试验）", _prefs.WindowManager, on => { SaveUi(_prefs with { WindowManager = on }); Repaint(); }, false));
-        if (ShellMode.Available)
-            _stRows.Add(StToggle("游戏模式保留系统输入法（试验）", ShellMode.KeepExplorer, on =>
-            {
-                if (_shellBusy) return;
-                _shellBusy = true;
-                _ = ShellMode.Run("set-covered", on ? "on" : "off").ContinueWith(t => _dq.TryEnqueue(() =>
-                {
-                    _shellBusy = false;
-                    Toast(t.Result == 0 ? (on ? "下次进入游戏模式时保留输入法" : "下次进入游戏模式时关闭桌面") : ShellMode.Why());
-                    if (_stOpen) Repaint();
-                }));
-            }, false));
-        // 游戏模式不经过 explorer，全屏体验只在桌面模式下有意义
-        if (ShellMode.Available && ShellMode.DefaultGame) { }
-        else if (v?["home"] is JsonObject home && home["choices"] is JsonArray choices)
+        if (v?["home"] is JsonObject home && home["choices"] is JsonArray choices)
         {
             // 关 / Claw 游戏库 / Steam 大屏幕 / Xbox（/ 现在装着的其他主页应用，比如 AnyFSE）
             const string own = "ClawToolbox.Library_ba3r68zr466za!App";
@@ -570,7 +512,7 @@ public sealed partial class WallStage
                 ids.Add("unavailable"); names.Add("未生效"); sel = "unavailable";
             }
             int idx = Math.Max(0, ids.IndexOf(sel));
-            _stRows.Add(StPick("全屏体验", names.ToArray(), idx, i =>
+            _stRows.Add(StPick("Windows 全屏体验", names.ToArray(), idx, i =>
             {
                 string pick = ids[i];
                 if (pick == "unavailable") return;
@@ -582,10 +524,10 @@ public sealed partial class WallStage
                     return pick == "off" ? "开机不再进入全屏体验" : $"全屏体验主页：{names[i]}";
                 }, JsonValue.Create(aumid));
             }));
-            if (Str(home["error"]) is string error) _stRows.Add(StInfo("全屏体验状态", error));
+            if (Str(home["error"]) is string error) _stRows.Add(StInfo("Windows 全屏体验状态", error));
         }
-        else _stRows.Add(StInfo("全屏体验", later));
-        _stRows.Add(StPick("首页", BootNames, (int)_prefs.Boot, i => { SaveUi(_prefs with { Boot = (BootTarget)i }); Repaint(); }, 0));
+        else _stRows.Add(StInfo("Windows 全屏体验", later));
+        // 11-26 jinyu：不再设置「首页」（打开后先到哪），一律进游戏库
         if (v?["autostart"] is JsonValue)
         {
             bool on = Bool(v["autostart"]);
@@ -608,9 +550,8 @@ public sealed partial class WallStage
         _stRows.Add(new PerfRow { Section = true, Title = "后台运行" });
         _stRows.Add(StToggle("关闭窗口后留在托盘", _prefs.BackgroundRun,
             on => { SaveUi(_prefs with { BackgroundRun = on }); Repaint(); }, true));
-        _stRows.Add(StAction("转入后台", "background", "", () => (_window as MainWindow)?.RunInBackground()));
-        // 游戏模式下游戏库就是外壳：退出会被 ClawShell 立刻拉回来，不给这一项
-        if (!ShellMode.Available || !ShellMode.GameMode) _stRows.Add(StAction("退出游戏库", "exit-library", "", () => (_window as MainWindow)?.ExitLibrary()));
+        _stRows.Add(StAction("重启软件", "restart-app", "", RestartLibrary));
+        _stRows.Add(StAction("退出软件", "exit-library", "", () => (_window as MainWindow)?.ExitLibrary()));
         _stRows.Add(new PerfRow { Section = true, Title = "语言" });
         // 换语言要重排所有已经画好的文字：存下来以后整个游戏库重启一次
         _stRows.Add(StPick("界面语言", new[] { "简体中文", "English" }, I18n.En ? 1 : 0, i =>
@@ -622,62 +563,14 @@ public sealed partial class WallStage
 
     private void BuildStLibrary()
     {
+        // 11-26 jinyu：第一张卡 = 是否显示未安装的 Steam 游戏 + 原来「账户与服务」里的 Steam / Xbox（并成一张）；
+        // 默认集合、集合位置 / 可见性不再提供（集合一律默认顺序，见 ApplyTabPrefs）
         _stRows.Add(new PerfRow { Section = true, Title = "显示" });
-        _stRows.Add(StPick("首页样式", CsStyleOrder.Select(CsStyleName).ToArray(), Array.IndexOf(CsStyleOrder, _prefs.Home), i => { CsSetHomeStyle(CsStyleOrder[i]); Repaint(); }, 0));
-        _stRows.Add(StToggle("插卡音效", _prefs.InsertSound, on => { SaveUi(_prefs with { InsertSound = on }); Repaint(); }, true));
-        _stRows.Add(StToggle("竖条信息栏", _prefs.LibraryRail, on => { SetLibraryRail(on); Repaint(); }, true));
-        _stRows.Add(StPick("竖栏 Steam 按钮", new[] { "Steam 库", "Steam 大屏幕模式" }, (int)_prefs.SteamShortcut,
-            i => { SaveUi(_prefs with { SteamShortcut = (SteamShortcutTarget)i }); Repaint(); }, 0));
-        _stRows.Add(StPick("Steam 游戏显示范围", new[] { "所有游戏", "已安装游戏" }, _prefs.SteamInstalledOnly ? 1 : 0,
-            i => SetSteamInstalledOnly(i == 1), 0));
-        var tabs = _allTabs ?? _lib.HomeTabs;
-        var visible = _lib.HomeTabs;
-        int start = Math.Max(0, visible.FindIndex(t => t.Id == _prefs.StartTab));
-        _stRows.Add(StPick("默认集合", visible.Select(t => t.Label).ToArray(), start, i => { SaveUi(_prefs with { StartTab = visible[i].Id }); Repaint(); }, 0));
-
-        _stRows.Add(new PerfRow { Section = true, Title = "集合" });
-        var ordered = tabs.OrderBy(t => _prefs.TabOrder.ToList().IndexOf(t.Id) is int i && i >= 0 ? i : 99 + tabs.IndexOf(t)).ToList();
-        for (int k = 0; k < ordered.Count; k++)
-        {
-            var tab = ordered[k];
-            int pos = k;
-            bool hidden = _prefs.TabsHidden.Contains(tab.Id);
-            _stRows.Add(new PerfRow
-            {
-                Title = tab.Label + "位置", Numeric = true, EditId = "collection-order:" + tab.Id,
-                Value = $"第 {pos + 1} 个",
-                Changed = hidden || (_prefs.TabOrder.Length > 0 && !_prefs.TabOrder.Take(ordered.Count).SequenceEqual(tabs.Select(t => t.Id))),
-                Step = d =>
-                {
-                    int to = Math.Clamp(pos + d, 0, ordered.Count - 1);
-                    if (to == pos) return;
-                    var ids = ordered.Select(t => t.Id).ToList();
-                    ids.RemoveAt(pos); ids.Insert(to, tab.Id);
-                    SaveUi(_prefs with { TabOrder = ids.ToArray() });
-                    ApplyTabPrefs(keepCurrent: true); RepaintRail();
-                    _stFocus += (to - pos) * 2;
-                    Repaint();
-                },
-                Reset = () => { SaveUi(_prefs with { TabOrder = Array.Empty<string>(), TabsHidden = Array.Empty<string>() }); ApplyTabPrefs(keepCurrent: true); RepaintRail(); Repaint(); },
-            });
-            _stRows.Add(StPick(tab.Label + "可见性", new[] { "显示", "隐藏" }, hidden ? 1 : 0, choice =>
-            {
-                var hiddenNow = _prefs.TabsHidden.ToList();
-                if (choice == 0) hiddenNow.Remove(tab.Id);
-                else if (tabs.Count - hiddenNow.Count <= 1) { Toast("至少要留一个集合"); return; }
-                else if (!hiddenNow.Contains(tab.Id)) hiddenNow.Add(tab.Id);
-                SaveUi(_prefs with { TabsHidden = hiddenNow.ToArray() });
-                ApplyTabPrefs(keepCurrent: true); RepaintRail(); Repaint();
-            }, 0));
-        }
+        _stRows.Add(StToggle("显示未安装的 Steam 游戏", !_prefs.SteamInstalledOnly, on => SetSteamInstalledOnly(!on), true));
+        BuildStServices(oneCard: true);
 
         string reload = "";
         _stRows.Add(new PerfRow { Section = true, Title = "游戏来源 · 重新载入后生效" });
-        _stRows.Add(StAction("账户与服务", "services", "Steam · Xbox", () =>
-        {
-            _stCat = 6; _stFocus = 0; _stScroll = 0; _stScrollY = float.NaN;
-            BuildStRows(); _stFocus = FirstStRow(); PaintSt();
-        }));
         // 加进 Steam 的非 Steam 游戏就是本地游戏（和设置里添加的一样），一直显示，不再单独开关
         foreach (var folder in _prefs.Folders)
         {
@@ -693,43 +586,16 @@ public sealed partial class WallStage
             }));
             if (count < 0) _ = StCountFolder(folder);
         }
-        _stRows.Add(StAction("添加游戏文件夹", "addfolder", "", () => StBrowseTo("")));
+        _stRows.Add(StSub(StAction("添加游戏文件夹", "addfolder", "", () => StBrowseTo(""))));
         _stRows.Add(StToggle("显示 Steam 隐藏游戏", _prefs.ShowHiddenGames, on => { SaveUi(_prefs with { ShowHiddenGames = on }); _stNeedsReload = true; Repaint(); }, false, reload));
         _stRows.Add(StAction("重新载入游戏库", "reload", _stNeedsReload ? "待重新载入" : "", RestartLibrary));
 
         BuildLgEntryRows();
 
-        _stRows.Add(new PerfRow { Section = true, Title = "封面 · 将重新载入游戏库" });
-        long bytes = 0;
-        try { if (Directory.Exists(ArtRoot)) bytes = new DirectoryInfo(ArtRoot).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length); } catch { }
-        _stRows.Add(StAction("重新生成全部封面", "art", $"{bytes >> 20} MB", () =>
-        {
-            if (!StConfirm("art")) return;
-            try { Directory.CreateDirectory(App.CacheDir); File.WriteAllText(Path.Combine(App.CacheDir, "art.reset"), "1"); } catch { }
-            RestartLibrary();
-        }));
-
-        _stRows.Add(new PerfRow { Section = true, Title = "启动游戏后" });
-        _stRows.Add(StPick("游戏库", new[] { "保持", "转入后台并暂停" }, (int)_prefs.AfterLaunch, i => { SaveUi(_prefs with { AfterLaunch = (AfterLaunch)i }); Repaint(); }, 0));
-        _stRows.Add(StPick("游戏中回到游戏库", new[] { "正在游戏面板", "墙面 + 顶部提示" }, (int)_prefs.NowPlaying, i => { SaveUi(_prefs with { NowPlaying = (NowPlayingStyle)i }); Repaint(); }, 0));
+        // 11-26 jinyu：「重新生成全部封面」和「启动游戏后」（游戏库 / 游戏中回到游戏库）删了；IGDB 刮削密钥在本地游戏卡里（BuildLgEntryRows）
     }
 
-    /// <summary>
-    /// 莫奈 / 漫游的图：跟着游戏封面换，或者固定用一张本地壁纸。选壁纸用 Windows 自己的选文件窗口（手柄、触屏、鼠标都能用）；
-    /// 第一次切到「本地壁纸」还没选过图就直接打开它。
-    /// </summary>
-    private void AddWallpaperRows(BackgroundSettings b, Action<BackgroundSettings> setBg)
-    {
-        _stRows.Add(StPick("背景图片", new[] { "游戏封面", "本地壁纸" }, b.UseWallpaper ? 1 : 0, i =>
-        {
-            if (i == 1 && (b.Wallpaper.Length == 0 || !File.Exists(b.Wallpaper))) _ = PickWallpaper(setBg);
-            else setBg(b with { UseWallpaper = i == 1 });
-        }, 0));
-        if (b.UseWallpaper)
-            _stRows.Add(new PerfRow { Title = "选择壁纸…", Value = b.Wallpaper.Length > 0 ? Path.GetFileName(b.Wallpaper) : "", Press = () => _ = PickWallpaper(setBg) });
-    }
-
-    private async Task PickWallpaper(Action<BackgroundSettings> setBg)
+    private async Task PickCocoonBg()
     {
         try
         {
@@ -738,70 +604,71 @@ public sealed partial class WallStage
                 ViewMode = Windows.Storage.Pickers.PickerViewMode.Thumbnail,
                 SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.PicturesLibrary,
             };
-            foreach (var ext in new[] { ".jpg", ".jpeg", ".png", ".webp", ".bmp" }) picker.FileTypeFilter.Add(ext);
+            foreach (var ext in new[] { ".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".mp4", ".webm", ".mkv", ".mov" }) picker.FileTypeFilter.Add(ext);
             WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(_window));
             var file = await picker.PickSingleFileAsync();
             if (file == null) return;
-            setBg(_backgroundSettings with { UseWallpaper = true, Wallpaper = file.Path });
-            Toast("已换成本地壁纸");
+            SaveUi(_prefs with { CocoonBg = 2, CocoonBgPath = file.Path });
+            RwBgChanged();
+            Repaint();
         }
-        catch (Exception ex) { Log.Warn($"pick wallpaper: {ex.Message}"); Toast("没能打开选文件窗口"); }
+        catch (Exception ex) { Log.Warn($"pick cocoon bg: {ex.Message}"); }
     }
 
+    /// <summary>
+    /// 外观与主题（12-16 jinyu：只有 Cocoon 一套界面，这里只放它自己的可改项：暗色、面板、背景、首页游戏数、主题色）。
+    /// </summary>
     private void BuildStLook()
     {
-        _stRows.Add(new PerfRow { Section = true, Title = "标题" });
-        _stRows.Add(StPick("标题样式", TitleStyles.Names, Array.IndexOf(TitleStyles.Values, Style),
-            i => { SetTitleStyle(TitleStyles.Values[i]); Repaint(); }, 0));
-        var b = _backgroundSettings;
-        void SetBg(BackgroundSettings next) { _backgroundSettings = next; ApplyBackgroundSettings(); Repaint(); }
-        _stRows.Add(new PerfRow { Section = true, Title = "背景" });
-        var kinds = new[] { BackgroundKind.Latent, BackgroundKind.Monet, BackgroundKind.Nomand, BackgroundKind.Filmstrip };
-        _stRows.Add(StPick("背景样式", new[] { "隐现", "莫奈", "漫游", "胶片封面墙" }, Array.IndexOf(kinds, b.Kind), i => SetBg(b with { Kind = kinds[i] }), 0));
-        switch (b.Kind)
+        _stRows.Add(StToggle("暗色模式", _prefs.CocoonDark, SetCocoonDark, false));
+        // 12-02 jinyu：首页面板材质，液态玻璃照 AndroidLiquidGlass 控制中心款（WallStage.LiquidGlass.cs）
+        _stRows.Add(StPick("面板", new[] { "磨砂", "液态玻璃" }, _prefs.CocoonGlass, i => { SaveUi(_prefs with { CocoonGlass = i }); RefreshCocoonThemeVisuals(); Repaint(); }, 1));
+        // 11-28 jinyu：首页背景三选一；桌面壁纸兼容 Wallpaper Engine（视频壁纸直接播），自定义可以是图片或视频
+        // 12-18 jinyu：Wallpaper Engine 单独一项（实时画面，只在首页亮着时让 WE 播）；存的值 3，显示在桌面壁纸后面
+        int[] bgOrder = { 0, 1, 3, 2 };
+        _stRows.Add(StPick("背景", new[] { "游戏封面", "桌面壁纸", "Wallpaper Engine", "自定义" }, Math.Max(0, Array.IndexOf(bgOrder, _prefs.CocoonBg)), j =>
         {
-            case BackgroundKind.Latent:
-                _stRows.Add(StPick("显示模式", new[] { "混合", "像素", "流体" }, (int)b.Latent, i => SetBg(b with { Latent = (LatentLayers)i }), 0));
-                break;
-            case BackgroundKind.Nomand:
-                _stRows.Add(StPick("背景效果", new[] { "镜头畸变", "纸张纹理" }, (int)b.Nomand, i => SetBg(b with { Nomand = (NomandEffect)i }), 0));
-                AddWallpaperRows(b, SetBg);
-                break;
-            case BackgroundKind.Monet:
-                _stRows.Add(StToggle("色块漂移", b.MonetDrift, on => SetBg(b with { MonetDrift = on }), true));
-                _stRows.Add(StToggle("光带", b.MonetStreaks, on => SetBg(b with { MonetStreaks = on }), true));
-                AddWallpaperRows(b, SetBg);
-                break;
-            case BackgroundKind.Filmstrip:
-                _stRows.Add(StPick("封面排列", new[] { "横向条带", "竖向条带" }, (int)b.FilmLayout, i => SetBg(b with { FilmLayout = (FilmLayout)i }), 0));
-                _stRows.Add(StNumber("条带数量", b.FilmStripCount, 0, 16, 1, n => n == 0 ? "自动" : $"{n} 条", n => SetBg(b with { FilmStripCount = n == 0 ? 0 : Math.Max(3, n) }), 0));
-                _stRows.Add(StNumber("滚动速度", b.FilmSpeed, 25, 200, 25, n => $"{n} %", n => SetBg(b with { FilmSpeed = n }), 100));
-                _stRows.Add(StNumber("倾斜角度", b.FilmAngle, 0, 45, 5, n => $"{n}°", n => SetBg(b with { FilmAngle = n }), 15));
-                _stRows.Add(StNumber("压暗", b.FilmDarkness, 0, 90, 10, n => $"{n} %", n => SetBg(b with { FilmDarkness = n }), 70));
-                break;
-        }
-        _stRows.Add(StToggle("动态背景", _backdropOn, on => { _backdropOn = on; UpdateBackdropRunning(); SaveUi(_prefs with { Backdrop = on }); Repaint(); }, true));
-        // 卡盒版首页、分类页、游戏设置、屏保用当前游戏的横幅；关掉后它们也用上面的样式
-        if (_cs != null) _stRows.Add(StToggle("游戏页面用横幅", _backgroundSettings.GameBanner, on => { SetGameBanner(on); Repaint(); }, true));
-
-        // 墙面（folia 的海报灯光、海报叠色）
-        void SetLook(UiPrefs next) { SaveUi(next); ApplyWallLook(); Repaint(); }
-        _stRows.Add(new PerfRow { Section = true, Title = "墙面" });
-        _stRows.Add(StToggle("竖条信息栏", _prefs.LibraryRail, on => { SetLibraryRail(on); Repaint(); }, true));
-        _stRows.Add(StPick("海报灯光", new[] { "开灯", "关灯" }, _prefs.LightsOn ? 0 : 1, i => SetLook(_prefs with { LightsOn = i == 0 }), 0));
-        _stRows.Add(StToggle("海报叠色", _prefs.PosterTint, on => SetLook(_prefs with { PosterTint = on }), true));
-        if (_prefs.PosterTint)
+            int i = bgOrder[j];
+            if (i == 2 && !File.Exists(_prefs.CocoonBgPath)) { _ = PickCocoonBg(); return; }
+            SaveUi(_prefs with { CocoonBg = i }); RwBgChanged(); Repaint();
+        }, 1));
+        if (_prefs.CocoonBg == 2)
+            _stRows.Add(new PerfRow { Title = "选择图片或视频", Value = Path.GetFileName(_prefs.CocoonBgPath), Sub = true, Press = () => _ = PickCocoonBg() });
+        // 12-18 jinyu：背景压暗（100% 原样，最低 20%）；只压背景，卡片和字不动
+        _stRows.Add(StNumber("背景亮度", _prefs.BgBright, 20, 100, 10, n => $"{n}%", n => { SaveUi(_prefs with { BgBright = n }); RwBgBrightApply(); Repaint(); }, 100));
+        // 11-30 jinyu：首页最多放几款（按最近游玩排）
+        int[] homeMaxes = { 8, 12, 16, 24, 0 };
+        _stRows.Add(StPick("首页游戏数", homeMaxes.Select(n => n == 0 ? "不限" : $"{n} 款").ToArray(), Math.Max(0, Array.IndexOf(homeMaxes, _prefs.HomeMax)), i =>
         {
-            _stRows.Add(StToggle("自定义叠色", _prefs.PosterTintCustom, on => SetLook(_prefs with { PosterTintCustom = on }), false));
-            if (_prefs.PosterTintCustom)
-            {
-                int sw = Math.Max(0, Array.FindIndex(TintSwatches, s => s.Hex == _prefs.PosterTintColor));
-                _stRows.Add(StPick("叠色颜色", TintSwatches.Select(s => s.Name).ToArray(), sw, i => SetLook(_prefs with { PosterTintColor = TintSwatches[i].Hex }), 0));
-            }
-            _stRows.Add(StNumber("叠色强度", _prefs.PosterTintIntensity, 0, 100, 5, n => $"{n} %", n => SetLook(_prefs with { PosterTintIntensity = n }), 50));
-        }
+            SaveUi(_prefs with { HomeMax = homeMaxes[i] });
+            CsRebuild();
+        }, 1));
+        // 11-28 jinyu：一排颜色珠就是预设，「自定义」单独一个容器；不写说明文字
+        _stRows.Add(new PerfRow { Section = true, Title = "主题色" });
+        var swatchNames = CocoonPalette.Presets.Select(p => p.Name).ToArray();
+        int curIdx = _prefs.CocoonTheme >= 0 && _prefs.CocoonTheme < CocoonPalette.Presets.Length ? _prefs.CocoonTheme : -1;
+        _stRows.Add(new PerfRow
+        {
+            EditId = "cocoon-swatches",
+            Title = "主题色预设",
+            Value = CocoonPalette.ActiveName(_prefs),
+            Options = swatchNames,
+            Choice = curIdx,
+            Numeric = true,
+            Changed = _prefs.CocoonTheme != 0,
+            Reset = () => ApplyCocoonPreset(0),
+            Select = i => { if (i >= 0 && i < CocoonPalette.Presets.Length) ApplyCocoonPreset(i); },
+            Step = d => ApplyCocoonPreset(Math.Clamp(Math.Max(curIdx, 0) + d, 0, swatchNames.Length - 1)),
+        });
+        _stRows.Add(new PerfRow { Section = true, Title = "自定义" });
+        _stRows.Add(new PerfRow { EditId = "cocoon-picker", Sub = true, Title = "自定义", Press = CtpOpen });
+    }
 
-        _stRows.Add(new PerfRow { Section = true, Title = "屏幕保护" });
+    /// <summary>和主题无关的界面项（放在「通用」最后）：降低动态效果、封面灯光屏保。</summary>
+    private void BuildStInterface()
+    {
+        _stRows.Add(new PerfRow { Section = true, Title = "界面" });
+        _stRows.Add(StToggle("降低动态效果", _reducedLocal, on => { _reducedLocal = on; SaveUi(_prefs with { Reduced = on }); Repaint(); }, false));
         _stRows.Add(StToggle("封面灯光屏保", _prefs.Screensaver, on =>
         {
             SaveUi(_prefs with { Screensaver = on }); MarkInput(); Repaint();
@@ -818,21 +685,6 @@ public sealed partial class WallStage
                 CloseControlCenter(); After(1400, () => EnterScreensaver());
             }));
         }
-
-        _stRows.Add(new PerfRow { Section = true, Title = "界面" });
-        _stRows.Add(StPick("控制中心卡片", new[] { "拍立得", "卡片" }, _ccCards ? 1 : 0, i => { SetCcCardStyle(i == 1); Repaint(); }, 0));
-        _stRows.Add(StPick("截图页排版", ShStyleNames, _prefs.ShotsStyle, i => { ShSetStyle((ShStyle)i); Repaint(); }, 0));
-        _stRows.Add(StToggle("游戏库显示封面", _prefs.LibraryCover, on =>
-        {
-            SaveUi(_prefs with { LibraryCover = on });
-            CcReadData();
-            foreach (var blk in _ccBlocks) CcPaintCard(blk);
-            CcSetCover(_ccBlocks[0]);
-            Repaint();
-        }, false));
-        var accentNames = new[] { "跟随封面" }.Concat(UiPrefs.Accents.Select(a => a.Name)).ToArray();
-        _stRows.Add(StPick("强调色", accentNames, _prefs.Accent + 1, i => { SaveUi(_prefs with { Accent = i - 1 }); Repaint(); CcRepaintPages(); }, 0));
-        _stRows.Add(StToggle("降低动态效果", _reducedLocal, on => { _reducedLocal = on; SaveUi(_prefs with { Reduced = on }); Repaint(); }, false));
     }
 
     private PerfRow StNumber(string title, int value, int min, int max, int step, Func<int, string> fmt, Action<int> set, int def) => new()
@@ -843,74 +695,6 @@ public sealed partial class WallStage
         Step = d => { int nv = Math.Clamp(value + d * step, min, max); if (nv != value) set(nv); },
     };
 
-    private void BuildStSound(JsonObject? v, string later)
-    {
-        BuildAudioRows();
-        _stRows.Add(new PerfRow { Section = true, Title = "震动" });
-        _stRows.Add(StToggle("导航震动", _prefs.NavHaptics, on => { SaveUi(_prefs with { NavHaptics = on }); if (on) NavHaptic("confirm"); Repaint(); }, true));
-        _stRows.Add(new PerfRow { Section = true, Title = "全局提示" });
-        if (v?["notifications"] is JsonObject notices)
-        {
-            foreach (var (key, title) in new[] { ("power", "充电与电池供电提示"), ("mode", "手柄与桌面模式切换提示") })
-                _stRows.Add(StToggle(title, Bool(notices[key]), on =>
-                {
-                    notices[key] = on; Repaint();
-                    _ = StRun("set_notification", null, JsonValue.Create(key), JsonValue.Create(on));
-                }, true));
-        }
-        else _stRows.Add(StInfo("全局提示", later));
-    }
-
-    /// <summary>Steam 插件（Decky 里的工具箱）管的事：大屏幕里快设键、Claw 键接管成左右侧栏，Steam 以管理员身份启动，大屏幕导航震动。</summary>
-    private void BuildStSteam(JsonObject? v, string later)
-    {
-        _stRows.Add(new PerfRow { Section = true, Title = "大屏幕按键" });
-        if (v?["steamKeys"] is JsonObject keys)
-        {
-            bool on = Bool(keys["enabled"]);
-            string qam = Str(keys["qamAction"]) ?? "MainMenu", msi = Str(keys["msiAction"]) ?? "QuickAccess";
-            void Save(bool en, string q, string m)
-            {
-                keys["enabled"] = en; keys["qamAction"] = q; keys["msiAction"] = m;
-                Repaint();
-                _ = StRun("set_steam_keys", null, JsonValue.Create(en), JsonValue.Create(q), JsonValue.Create(m));
-            }
-            string[] sides = { "MainMenu", "QuickAccess" }, sideNames = { "左侧栏", "右侧栏" };
-            _stRows.Add(StToggle("接管快设键和 Claw 键", on, to => Save(to, qam, msi), true));
-            var q = StPick("快设键", sideNames, Math.Max(0, Array.IndexOf(sides, qam)), i => Save(on, sides[i], msi), 0);
-            var m = StPick("Claw 键", sideNames, Math.Max(0, Array.IndexOf(sides, msi)), i => Save(on, qam, sides[i]), 1);
-            q.Disabled = m.Disabled = !on;
-            _stRows.Add(q);
-            _stRows.Add(m);
-        }
-        else _stRows.Add(StInfo("接管快设键和 Claw 键", later));
-
-        _stRows.Add(new PerfRow { Section = true, Title = "Steam" });
-        if (v?["compatibility"] is JsonObject c && c["enabled"] is JsonObject en)
-        {
-            bool busy = Bool(c["busy"]);
-            bool on = Bool(en["steam"]);
-            string status = Str((c["items"] as JsonObject)?["steam"]) ?? "";
-            string note = busy ? "处理中" : status.StartsWith("需要处理") ? "没生效" : "";
-            var row = StToggle("以管理员身份启动", on, to =>
-            {
-                en["steam"] = to;
-                Repaint();
-                _ = StRun("manage_compatibility", null, JsonValue.Create("set"), JsonValue.Create("steam"), JsonValue.Create(to));
-            }, false, note.Length > 0 ? note : "重启 Steam 后生效");
-            row.Disabled = busy;
-            _stRows.Add(row);
-            if (status.StartsWith("需要处理")) _stRows.Add(StInfo("没生效的原因", status.Replace("需要处理：", "")));
-        }
-        else _stRows.Add(StInfo("以管理员身份启动", later));
-        if (v?["haptics"] is JsonValue)
-        {
-            bool on = Bool(v["haptics"]);
-            _stRows.Add(StToggle("大屏幕导航震动", on, to => { v["haptics"] = to; Repaint(); _ = StRun("set_haptics_enabled", null, JsonValue.Create(to)); }, true));
-        }
-        else _stRows.Add(StInfo("大屏幕导航震动", later));
-    }
-
     private void BuildStStartup(JsonObject? v, string later)
     {
         _stRows.Add(new PerfRow { Section = true, Title = "开机自启" });
@@ -919,7 +703,8 @@ public sealed partial class WallStage
         {
             string id = Str(it["id"]) ?? "", name = Str(it["name"]) ?? id;
             bool on = Bool(it["enabled"]);
-            if (Str(it["protected"]) is string why) { _stRows.Add(StValue(name, "开")); continue; }
+            // 系统需要、不能关的项：也画成开关（开着），拨它只提示原因（11-26 jinyu：不要出现老的「开」字样）
+            if (Str(it["protected"]) is string why) { _stRows.Add(StToggle(name, true, _ => Toast(why))); continue; }
             _stRows.Add(StToggle(name, on, to =>
             {
                 it["enabled"] = to;
@@ -937,20 +722,98 @@ public sealed partial class WallStage
         {
             string id = Str(app["id"]) ?? "", name = Str(app["name"]) ?? id;
             if (!Bool(app["installed"])) { _stRows.Add(StValue(name, "没有安装")); continue; }
-            bool off = Bool(app["disabled"]);
-            int running = Int(app["running"]);
-            string state = off ? "已禁用" : running > 0 ? "运行中" : "未禁用";
-            _stRows.Add(new PerfRow
+            // 12-15 jinyu：打开禁用 → 处理中（转圈）→ 完成（勾，停 2.5 秒）→ 回到开关。禁用一家要几秒（停服务、藏起应用包和 Game Bar 小组件）
+            // 12-15 jinyu 选 A：开关不换掉（照常走液态玻璃），圆球里转圈 → 打勾。状态字：拨之前有第二行就写在第二行，没有就写在开关左边，行高不变
+            if (_vendorBusy.Contains(id) || _vendorWant.ContainsKey(id))
             {
-                Title = name, Value = state, Changed = off,
-                Press = () =>
-                {
-                    app["disabled"] = !off;
-                    Repaint();
-                    _ = StRun("set_vendor_app", _ => off ? $"{name} 已恢复（服务和计划任务打开）" : $"{name} 已禁用，没有卸载", JsonValue.Create(id), JsonValue.Create(!off));
-                },
-            });
+                bool to = _vendorWant.TryGetValue(id, out var w) ? w : true;
+                string st = to ? "正在禁用…" : "正在恢复…";
+                var row = StToggle(name, to, _ => Toast(to ? $"正在禁用 {name}，稍等几秒" : $"正在恢复 {name}，稍等几秒"));
+                row.Spin = true;
+                if (_vendorTall.Contains(id)) row.Value = st; else row.Side = st;
+                _stRows.Add(row);
+                continue;
+            }
+            if (_vendorDone.TryGetValue(id, out var done))
+            {
+                string st = done ? "已禁用" : "已恢复";
+                var row = StToggle(name, done, to => { _vendorDone.Remove(id); _vendorWant[id] = to; Repaint(); _ = VendorPump(id, name); });
+                row.Check = true;
+                if (_vendorTall.Contains(id)) row.Value = st; else row.Side = st;
+                _stRows.Add(row);
+                continue;
+            }
+            // 11-25 jinyu：做成开关，开 = 禁用；拨了立刻生效（界面先变），后台在后面按顺序追上最后一次的状态，连拨不报错
+            bool off = _vendorWant.TryGetValue(id, out var want) ? want : Bool(app["disabled"]);
+            int running = Int(app["running"]);
+            string vnote = Str(app["error"]) != null && !_vendorWant.ContainsKey(id) ? "没切换成功" : !off && running > 0 ? "运行中" : "";
+            _stRows.Add(StToggle(name, off, to =>
+            {
+                if (vnote.Length > 0) _vendorTall.Add(id); else _vendorTall.Remove(id);
+                _vendorWant[id] = to;
+                Repaint();
+                _ = VendorPump(id, name);
+            }, null, vnote));
         }
+    }
+
+    /// <summary>第三方软件开关想要的状态（还没被后台确认的）；在跑的那几个。</summary>
+    private readonly Dictionary<string, bool> _vendorWant = new();
+    private readonly HashSet<string> _vendorBusy = new();
+    /// <summary>刚做完的（true = 禁用完成），显示一个勾，2.5 秒后回到开关。</summary>
+    private readonly Dictionary<string, bool> _vendorDone = new();
+    /// <summary>拨之前这一行有第二行字（运行中 / 没切换成功）：状态字就写在第二行，行高不变。</summary>
+    private readonly HashSet<string> _vendorTall = new();
+
+    /// <summary>
+    /// 把「想要的状态」交给后台：一次只跑一个；跑完发现又被拨过，就按最新的再跑一次，直到一致。
+    /// 中间不提示、不刷新（不会把开关弹回去）；全部跑完再读一次真实状态。出错时提示一次并以后台为准。
+    /// </summary>
+    private async Task VendorPump(string id, string name)
+    {
+        if (!_vendorBusy.Add(id)) return;
+        bool? applied = null;
+        string? failed = null;
+        _vendorDone.Remove(id);
+        try
+        {
+            while (_vendorWant.TryGetValue(id, out var target) && target != applied)
+            {
+                _agent ??= new AgentClient();
+                await _agent.Call("set_vendor_app", JsonValue.Create(id), JsonValue.Create(target));
+                // 后台收下就返回，真正的活在后台慢慢做：等它报告做完（不再 pending、状态对上或者报错），最多 90 秒
+                long until = NowMs + 90_000;
+                while (NowMs < until)
+                {
+                    await Task.Delay(700);
+                    var st = await _agent.Call("get_settings_state");
+                    if ((st?["vendors"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(o => Str(o["id"]) == id) is not { } now) continue;
+                    if (Bool(now["pending"])) continue;
+                    if (Str(now["error"]) is string err) { failed = err; break; }
+                    if (Bool(now["disabled"]) == target) { if (_stView != null) _stView["vendors"] = st!["vendors"]!.DeepClone(); break; }
+                }
+                applied = target;
+                if (failed != null) break;
+            }
+        }
+        catch (Exception ex)
+        {
+            failed = ex.Message.Contains("不支持的后台调用") ? "工具箱后台版本太旧，先更新后台" : ex.Message;
+            Log.Warn($"vendor {id}: {ex.Message}");
+        }
+        finally
+        {
+            _vendorBusy.Remove(id);
+            if (_stView?["vendors"] is JsonArray list && list.OfType<JsonObject>().FirstOrDefault(o => Str(o["id"]) == id) is { } o && applied is bool done) o["disabled"] = done;
+            _vendorWant.Remove(id);
+        }
+        if (failed != null) Toast($"{name} 没有全部切换成功：{failed}");
+        else if (applied is bool ok)
+        {
+            _vendorDone[id] = ok;
+            After(2500, () => { if (_vendorDone.Remove(id) && _stOpen) Repaint(); });
+        }
+        if (_stOpen) { await StRefresh(); if (_stOpen && !_vendorBusy.Contains(id)) Repaint(); }
     }
 
     private bool _backendSetupRunning;
@@ -1000,8 +863,8 @@ public sealed partial class WallStage
         _stRows.Add(StAction("重启工具箱后台", "restart", _stAgentDown ? "未连接" : "", () =>
         {
             if (!StConfirm("restart")) return;
-            Toast("工具箱后台正在重启，几秒后自动连回");
-            _ = StRun("restart_agent", null);
+            // 12-15 巡检：先发出去，后台答应了才说「正在重启」（以前先说正在重启、紧接着又报失败）
+            _ = StRun("restart_agent", _ => "工具箱后台正在重启，几秒后自动连回");
         }));
 
         _stRows.Add(new PerfRow { Section = true, Title = "设置" });
@@ -1121,7 +984,11 @@ public sealed partial class WallStage
     {
         if (GsPadPicking && GpGroupY()) return;   // 游戏设置 › 手柄的分组页：Y 进这个键的触发设置
         if (_stZone != 1 || _stFocus < 0 || _stFocus >= _stRows.Count || GsOverlay) return;
-        var r = _stRows[_stFocus];
+        ResetSettingRow(_stRows[_stFocus]);
+    }
+
+    private void ResetSettingRow(PerfRow r)
+    {
         if (r.Reset == null || r.Disabled) { Toast("这一项没有默认值"); return; }
         r.Reset();
         Toast($"「{r.Title}」已恢复默认");
@@ -1130,6 +997,7 @@ public sealed partial class WallStage
     /// <summary>点左栏的分类。</summary>
     private bool StCategoryClick(double sx, double sy)
     {
+        if (_stBrowseMusic) return false;
         double x = sx / _ccK - PerfLeftX + StGutter, y = sy / _ccK - PerfTop;
         if (x < 0 || x > StLeftW + StGutter || y < PerfSecH) return false;
         int i = (int)Math.Floor((y - PerfSecH) / StCatH);
@@ -1151,10 +1019,11 @@ public sealed partial class WallStage
     private void PaintSt()
     {
         if (_st == null) return;
+        if (CpPaint()) return;   // 从左侧栏进来：Cocoon 样式（WallStage.CocoonPages.cs）
         var stSw = System.Diagnostics.Stopwatch.StartNew();
         float k = _ccK, raster = k * Chrome.Dpi;
         float h = RowsHeight(_stRows), vh = PerfViewH;
-        using (var tl = TextKit.Layout(G.Device, _gsItem?.Title ?? (_stBrowseFromLibrary ? "添加游戏" : "设置"), TextKit.Ui(700), 24, 900, CanvasHorizontalAlignment.Left))
+        using (var tl = TextKit.Layout(G.Device, _gsItem?.Title ?? (_stBrowseMusic ? "导入本地音乐" : _stBrowseFromLibrary ? "添加游戏" : "设置"), TextKit.Ui(700), 24, 900, CanvasHorizontalAlignment.Left))
         {
             var bb = tl.LayoutBounds;
             float w = (float)bb.Width + 4, th = (float)bb.Height + 4;
@@ -1165,6 +1034,7 @@ public sealed partial class WallStage
         _settingsTargets.Clear();
         float rw = StRightW;
         CcSet(_stRight, CcDraw(rw, h, raster, ds => PaintRowList(ds, _stRows, _stZone == 1 && _gsMapFocus < 0 ? _stFocus : -1, _settingsTargets, false, rw)));
+        RowFocusFx(_stRight, _stRows, _stZone == 1 && _gsMapFocus < 0 ? _stFocus : -1, rw, raster);
         _stRight.Size = new Vector2(rw * k, h * k);
         _stRightView.Size = new Vector2(rw * k, vh * k);
         _stRightView.Offset = new Vector3(StRightX * k, PerfTop * k, 0);
@@ -1174,6 +1044,13 @@ public sealed partial class WallStage
         CcSet(_stLeft, CcDraw(lw + StGutter, vh, raster, ds => PaintStNav(ds, vh)));
         _stLeft.Size = new Vector2((lw + StGutter) * k, vh * k);
         _stLeft.Offset = new Vector3((PerfLeftX - StGutter) * k, PerfTop * k, 0);
+        var navFx = FxFor(_stLeft);
+        if (_stZone == 0)
+        {
+            float top = PerfSecH + _stCat * StCatH;
+            navFx.To(StGutter - 18, top + 2, lw - 10 + 18, StCatH - 4, 12, k, false);
+        }
+        else navFx.Hide();
         PaintGsOverlay(k, raster);
         if (stSw.ElapsedMilliseconds > 40) Log.Info($"settings paint {stSw.ElapsedMilliseconds}ms (cat {_stCat}, {_stRows.Count} rows, {h:F0}px)");
     }

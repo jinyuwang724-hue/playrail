@@ -19,11 +19,33 @@ public sealed class FrameRecorder
     public long StartQpc;
     /// <summary>原分辨率（看清晰度用）；默认半分辨率。</summary>
     public bool Full;
+    /// <summary>只留这块（窗口像素），录长一点的演示用；MinGapMs 跳过太密的帧。</summary>
+    public Windows.Foundation.Rect? Crop;
+    public double MinGapMs;
+    private long _keptQpc;
 
     public static double QpcMs(long qpc) => qpc * 1000.0 / Stopwatch.Frequency;
 
-    /// <summary>录 window 所在的整块显示器（快捷面板在自己的窗口里，只录游戏库窗口录不到它）。</summary>
+    /// <summary>录 window 所在的整块显示器。</summary>
     public bool Display;
+    /// <summary>只数帧（量帧率用），不拷贝。</summary>
+    public bool CountOnly;
+    private int _count;
+    private long _lastQpc;
+    /// <summary>只数帧时顺带记下最长的帧间隔和超过 25 ms 的次数（量卡顿）。</summary>
+    public double MaxGapMs, MaxGapAtMs;
+    public int LongGaps;
+    public readonly List<string> Gaps = new();
+    /// <summary>只数帧时每一帧的时间（QPC），一段录像里切几段分别量（不用每段重开录像：开录像本身会让窗口顿一下）。</summary>
+    public readonly List<long> Times = new();
+    public (double Fps, string Gaps, int Long) Slice(long q0, long q1)
+    {
+        List<long> t; lock (Times) t = Times.Where(x => x >= q0 && x <= q1).ToList();
+        var gs = new List<string>(); int n = 0;
+        for (int i = 1; i < t.Count; i++) { double g = QpcMs(t[i] - t[i - 1]); if (g > 25) { n++; gs.Add($"{g:0}@{QpcMs(t[i] - q0):0}"); } }
+        return (t.Count / (QpcMs(q1 - q0) / 1000), "[" + string.Join(" ", gs) + "]", n);
+    }
+    public int StopCount() { _on = false; _session?.Dispose(); _pool?.Dispose(); return _count; }
 
     public bool Start(Window window)
     {
@@ -51,11 +73,29 @@ public sealed class FrameRecorder
     {
         using var frame = pool.TryGetNextFrame();
         if (frame == null || !_on) return;
+        if (CountOnly)
+        {
+            long q = (long)(frame.SystemRelativeTime.TotalSeconds * Stopwatch.Frequency);
+            if (_lastQpc != 0) { double g = QpcMs(q - _lastQpc); if (g > MaxGapMs) { MaxGapMs = g; MaxGapAtMs = QpcMs(q - StartQpc); } if (g > 25) { LongGaps++; lock (Gaps) Gaps.Add($"{g:0}@{QpcMs(q - StartQpc):0}"); } }
+            _lastQpc = q;
+            lock (Times) Times.Add(q);
+            Interlocked.Increment(ref _count); return;
+        }
         try
         {
             long qpc = (long)(frame.SystemRelativeTime.TotalSeconds * Stopwatch.Frequency);
+            if (MinGapMs > 0 && _keptQpc != 0 && QpcMs(qpc - _keptQpc) < MinGapMs) return;
+            _keptQpc = qpc;
             using var bmp = CanvasBitmap.CreateFromDirect3D11Surface(_dev, frame.Surface);
             var sz = bmp.SizeInPixels;
+            if (Crop is { } c)
+            {
+                var cr = new CanvasRenderTarget(_dev, (float)c.Width, (float)c.Height, 96);
+                using (var ds = cr.CreateDrawingSession())
+                    ds.DrawImage(bmp, new Windows.Foundation.Rect(0, 0, c.Width, c.Height), c);
+                lock (_gate) _frames.Add((cr, qpc));
+                return;
+            }
             uint div = Full ? 1u : 2u;
             var rt = new CanvasRenderTarget(_dev, sz.Width / div, sz.Height / div, 96);
             using (var ds = rt.CreateDrawingSession())

@@ -294,7 +294,7 @@ class Service:
         try:
             await self._send({"command": "allow_gamebar", "id": ident})
             if not await asyncio.wait_for(future, 2):
-                raise ValueError("游戏模式使用快捷栏")
+                raise ValueError("Game Bar 暂不可用")
         finally:
             self._permission_waiters.pop(ident, None)
 
@@ -657,6 +657,14 @@ class Service:
 
     async def check_driver_updates(self):
         return self._system.vendor.check()
+
+    async def download_updates(self, ids):
+        if self._stopping:
+            raise RuntimeError("工具箱后台正在退出，请稍候")
+        return await self._system.vendor.download(ids)
+
+    async def cancel_update_download(self, id):
+        return await self._system.vendor.cancel_download(id)
 
     async def install_updates(self, ids, dry_run=False):
         if self._stopping:

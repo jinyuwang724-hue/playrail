@@ -93,15 +93,17 @@ public sealed partial class WallStage
 
         // 预设：存下来的配置档，选一个就整份换进这款游戏
         string cur = Str(pad?["preset"]) ?? "";
-        var names = new List<string> { "无" };
+        // 12-14 巡检：已经套着预设时不再列「无」——选它什么都不会发生（后台没有「解除预设」这回事）
+        var names = new List<string>();
+        if (!presets.Contains(cur)) names.Add("无");
         names.AddRange(presets);
         int at = Math.Max(0, names.IndexOf(cur));
         _stRows.Add(new PerfRow { Section = true, Title = "预设" });
         if (presets.Count > 0)
             _stRows.Add(StPick("预设", names.ToArray(), at, i =>
             {
-                if (i == 0) return;
                 string name = names[i];
+                if (name == "无" || name == cur) return;
                 GsLocal("pad", "preset", JsonValue.Create(name));
                 _ = GsSet("padPreset", JsonValue.Create(name), $"已换成预设「{name}」");
             }));
@@ -118,7 +120,7 @@ public sealed partial class WallStage
                 _ = GsSet("padSavePreset", JsonValue.Create(name), $"已存成预设「{name}」");
             }),
         });
-        if (at > 0)
+        if (presets.Contains(cur))
             _stRows.Add(StAction("删除这个预设", "gspresetdel", "", () =>
             {
                 if (!StConfirm("gspresetdel")) return;
@@ -308,15 +310,6 @@ public sealed partial class WallStage
             AgPaintOverview(ds, d);
         }
         finally { _agZone = zone; }
-    }
-
-    /// <summary>测试用（Bench --state=gs0..gs4 --game=…）：直接打开这款游戏的设置，停在某个分类。</summary>
-    internal void GameSettingsTestState(string id, int cat)
-    {
-        if (Lookup(id) is not { } item) { Log.Warn($"gs test: no game {id}"); return; }
-        OpenGameSettings(item);
-        _stCat = cat;
-        Repaint();
     }
 
     // ---------------- 画 ----------------

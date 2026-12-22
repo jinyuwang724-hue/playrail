@@ -39,7 +39,7 @@ public sealed partial class WallStage
             bool wasBusy = Bool(_lgState?["busy"]);
             if (await _agent.Call("local_games_state") is JsonObject o) _lgState = (JsonObject)o.DeepClone();
             if (_servicesDisposed) return;
-            string stamp = $"{_lgState?["games"]?.ToJsonString()}|{_lgState?["collections"]?.ToJsonString()}|{_lgState?["lastSync"]?.ToJsonString()}";
+            string stamp = LgStamp();
             if (_lgState != null && (_localLibraryStamp != stamp || wasBusy && !Bool(_lgState["busy"])))
             {
                 _localLibraryStamp = stamp;
@@ -54,6 +54,8 @@ public sealed partial class WallStage
         if (_stOpen && !_agOpen && _stCat == 1 && _stBrowse == null) Repaint();
         if (Bool(_lgState?["busy"]) && !_lgPolling) _ = LgPoll();
     }
+
+    private string LgStamp() => $"{_lgState?["games"]?.ToJsonString()}|{_lgState?["collections"]?.ToJsonString()}|{_lgState?["lastSync"]?.ToJsonString()}";
 
     /// <summary>后台在补封面 / 写 Steam 的时候，一秒读一次进度。</summary>
     private async Task LgPoll()
@@ -95,40 +97,26 @@ public sealed partial class WallStage
         bool busy = Bool(s?["busy"]);
         var games = LgGames().ToList();
         _stRows.Add(new PerfRow { Section = true, Title = "本地游戏" });
-        _stRows.Add(StAction("添加游戏", "lgadd", "", () => { _stBrowseExe = true; StBrowseTo(""); }));
-        _stRows.Add(new PerfRow { Title = "本地游戏", Value = s == null ? "" : $"{games.Count} 款", Disabled = s != null && games.Count == 0, Press = () => LgOpenList() });
+        _stRows.Add(StSub(StAction("添加游戏", "lgadd", "", () => { if (CaOpenAdd()) return; _stBrowseExe = true; StBrowseTo(""); })));
+        _stRows.Add(new PerfRow { Sub = true, Title = "本地游戏", Value = s == null ? "" : $"{games.Count} 款", Disabled = s != null && games.Count == 0, Press = () => LgOpenList() });
         int folder = _lgFolderTaken ? 0 : Library.FolderGames.Count;
         if (folder > 0)
             _stRows.Add(StAction("收进文件夹里的游戏", "lgfolder", $"{folder} 款", () =>
             {
+                if (CaOpenFolders()) return;   // Cocoon：逐款识别，结果页里确认
                 if (!StConfirm("lgfolder")) return;
                 var items = new JsonArray(Library.FolderGames.Select(g => (JsonNode)new JsonObject { ["name"] = g.Title, ["exe"] = g.Exe }).ToArray());
                 _lgFolderTaken = true;
                 _ = LgJob("local_games_add_many", items);
             }));
-        int missing = games.Count(g => !LgHasArt(g, "p"));
-        string artValue = busy && phase == "补封面" ? $"{Int(job?["done"])}/{Int(job?["total"])}" : missing > 0 ? $"{missing} 款" : "完整";
-        _stRows.Add(new PerfRow { Title = "补全封面", Value = artValue, Disabled = s == null || (missing == 0 && !busy), Press = () => { if (!busy) _ = LgJob("local_games_fill_art"); } });
-        int pending = Int(s?["pending"]);
-        string syncValue = busy && phase is "关闭 Steam" or "写入 Steam" or "启动 Steam" ? phase
-            : _stArmed == "lgsync" ? "再按一次确认"
-            : pending > 0 ? $"{pending} 款" : "已同步";
+        // 11-26 jinyu：「补全封面」「同步到 Steam」删了；SteamGridDB 密钥和 IGDB 一样，一行 ▸ 弹「填密钥」小窗
+        bool sgdbSet = s != null && Bool(s["key"]);
         _stRows.Add(new PerfRow
         {
-            Title = "同步到 Steam（将重启 Steam）", Value = syncValue, Disabled = s == null || (pending == 0 && !busy),
-            Press = () => { if (!busy && StConfirm("lgsync")) _ = LgJob("local_games_sync"); },
+            Sub = true, Title = "SteamGridDB 密钥", Value = s == null ? "" : sgdbSet ? "已配置" : "未配置",
+            Press = () => { if (!AkShowSgdb(sgdbSet)) Toast("在 Cocoon 主题的设置页里配置"); },
         });
-        _stRows.Add(new PerfRow
-        {
-            Title = "SteamGridDB 密钥", Value = s == null ? "" : Bool(s["key"]) ? "已填" : "不填也能用",
-            // 空着确认 = 不改（清掉密钥要输入「清除」）
-            Press = () => StEditText("", key =>
-            {
-                key = key.Trim();
-                if (key.Length == 0) return;
-                _ = LgJob("set_steamgriddb_key", JsonValue.Create(key == "清除" ? "" : key));
-            }),
-        });
+        BuildStScrapeKeys();
     }
 
     // ---------------- 本地游戏清单 ----------------
@@ -280,7 +268,7 @@ public sealed partial class WallStage
         _stSecretBox ??= CreateSecretBox();
         _stSecretBox.Password = "";
         PositionInlineInput(_stSecretBox, done);
-        _dq.TryEnqueue(() => { if (_stSecretBox.Visibility == Visibility.Visible) { (_window as MainWindow)?.RequestTextInputFocus(); _stSecretBox.Focus(FocusState.Programmatic); } });
+        _dq.TryEnqueue(() => { if (_stSecretBox.Visibility == Visibility.Visible) { _stSecretBox.Focus(FocusState.Programmatic); } });
     }
 
     // All settings inputs share the existing inline editor's type, colours and placement.
@@ -337,24 +325,6 @@ public sealed partial class WallStage
     /// <summary>选 exe 的那一页是从游戏库竖条的 ＋ 进来的：在最上一层按 B 直接回游戏库，选好 exe 后添加完也回游戏库。</summary>
     private bool _stBrowseFromLibrary;
 
-    /// <summary>
-    /// 竖条 ＋：照 folia 的进场跳到我们自己的选 exe 页（设置 › 游戏库 › 添加游戏… 那一页，磁盘 → 文件夹 → exe），
-    /// 选好直接进添加游戏页；已经加过的进编辑。
-    /// </summary>
-    private async Task AddGameFromLibrary()
-    {
-        _ = LgRefresh();
-        _backgroundSettingsOpen = false;
-        if (!_ccOpen) OpenSettingsFromLibrary();
-        else if (!_stOpen) OpenSettingsPage();
-        _stCat = 1;
-        _stZone = 1;
-        _stBrowseFromLibrary = true;
-        _stBrowseExe = true;
-        StBrowseTo("");
-        await Task.CompletedTask;
-    }
-
     // ---------------- 屏幕键盘 ----------------
 
     private bool _kbPending;
@@ -372,16 +342,10 @@ public sealed partial class WallStage
         After(600, () =>
         {
             _kbPending = false;
-            if (!TextInputFocused() || TouchKeyboard.Visible(hwnd)) return;
-            // 游戏模式没有 explorer，系统触摸键盘（TextInputHost）不在：用经典屏幕键盘 osk
-            if (ShellMode.Available && !ShellMode.ExplorerRunning())
-            {
-                if (System.Diagnostics.Process.GetProcessesByName("osk").Length == 0) SystemInfo.Open("osk.exe");
-                Log.Info("touch keyboard: game mode, opening osk");
-                return;
-            }
+            // TabTip 是开关：上次是我们打开的、还没收（InputPane 坏了时看不出它在不在），再按一次反而把它关了
+            if (!TextInputFocused() || TouchKeyboard.Visible(hwnd) || TouchKeyboard.OpenedByUs) return;
             Log.Info($"touch keyboard: system pane {(asked ? "did not show" : "refused")}, opening TabTip");
-            TouchKeyboard.Toggle();
+            if (TouchKeyboard.Toggle()) TouchKeyboard.OpenedByUs = true;
         });
     }
 
@@ -407,7 +371,7 @@ public sealed partial class WallStage
         _dq.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             if (!stillWanted() || box.Visibility != Visibility.Visible) return;
-            (_window as MainWindow)?.RequestTextInputFocus();
+
             box.Focus(FocusState.Programmatic);
             box.SelectAll();
         });

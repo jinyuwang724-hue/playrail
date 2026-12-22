@@ -10,7 +10,6 @@
 using System.Text.Json.Nodes;
 using ClawLibrary.Data;
 using ClawLibrary.Engine;
-using static ClawLibrary.Engine.Geometry;
 
 namespace ClawLibrary.Stage;
 
@@ -22,32 +21,6 @@ public sealed partial class WallStage
     private LibraryItem? _gsItem;
     private JsonObject? _gsState;
     private bool _gsLoading;
-
-    /// <summary>Y：只有已展开并保持焦点的游戏卡才能打开设置。</summary>
-    private void OpenGameSettingsForFocus()
-    {
-        if (_expandedKey is not { } key || FocusKey != key || _railFocused) return;
-        var slot = SlotByKey(key);
-        var id = slot != null ? ItemFor(slot) : null;
-        var item = id != null ? Lookup(id) : null;
-        if (item == null || item.Kind != ItemKind.Game) { Toast("先选一款游戏"); return; }
-        if (item.Platform == "folder") { Toast("文件夹里的游戏先在设置里添加成本地游戏"); return; }
-        OpenGameSettings(item);
-    }
-
-    private void OpenGameSettings(LibraryItem item)
-    {
-        if (!item.Installed) return;
-        _gsItem = item;
-        _gsState = null;
-        _gsLosslessError = null;
-        _stCat = 0;
-        bool fromLibrary = !_ccOpen;
-        OpenSettingsFromLibrary();
-        GsBannerOpen(item, fromLibrary);
-        _ = GsLoad();
-        Log.Info($"game settings open {item.Id} {item.Title}");
-    }
 
     private JsonObject GsRequest(bool withKeys = false)
     {
@@ -77,6 +50,7 @@ public sealed partial class WallStage
         catch (Exception ex) { Log.Warn($"game settings: {ex.Message}"); if (_gsItem == item) Toast(ex.Message.Contains("不支持的后台调用") ? "工具箱后台版本太旧" : "没读到游戏设置"); }
         finally { _gsLoading = false; }
         if (_stOpen && _gsItem == item) Repaint();
+        if (_rs != null && _gsItem == item) RsRefresh();   // 「单行」的游戏配置页
     }
 
     /// <summary>改一项：先在界面上改过来，后台做完再读一次真实状态。</summary>
@@ -103,6 +77,7 @@ public sealed partial class WallStage
         if (_gsState?[path] is JsonObject o) o[key] = value?.DeepClone();
         else if (path.Length == 0 && _gsState != null) _gsState[key] = value?.DeepClone();
         Repaint();
+        RsRefresh();
     }
 
     /// <summary>通用 › 启动：在右栏选择程序或 Windows 快捷方式。</summary>
@@ -201,6 +176,7 @@ public sealed partial class WallStage
             {
                 var mg = s?["magpie"] as JsonObject;
                 var ls = s?["lossless"] as JsonObject;
+                BuildGsUpscale(wait);
                 // Magpie：工具箱自带（我们编译、随工具箱装的那份），这里是这款游戏的开关和它自己的超分预设；
                 // 详细的画面设置（铺满、锐化、捕获方式、帧率……）在 设置 › Magpie。
                 _stRows.Add(new PerfRow { Section = true, Title = "Magpie" });

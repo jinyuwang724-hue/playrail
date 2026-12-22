@@ -33,7 +33,7 @@ public sealed partial class WallStage
 
     private void UpdateScreensaverPower()
     {
-        bool active = _screensaverActive && !_screensaverProbe && !_appearanceProbeRunning;
+        bool active = _screensaverActive;
         if (active != _screensaverKeepAwake)
         {
             _screensaverKeepAwake = active;
@@ -50,7 +50,7 @@ public sealed partial class WallStage
         }
         bool changed = wanted != _screensaverPowerWanted;
         _screensaverPowerWanted = wanted;
-        if (active && changed) CsSaverPowerChanged();
+        if (active && changed) CcSaverPowerChanged();
         if (!_screensaverTdpUpdating && (changed || (wanted && NowMs >= _screensaverTdpRefreshAt)))
             _ = UpdateScreensaverTdp();
         bool restorePending = !wanted && NowMs >= _screensaverPowerRetryAt

@@ -188,6 +188,18 @@ public static class Steam
         return set;
     }
 
+    /// <summary>装好的游戏占多少空间（appmanifest 的 SizeOnDisk）；读不到 = 0。</summary>
+    public static long InstallSize(string root, string id)
+    {
+        try
+        {
+            foreach (var (i, st, _) in Manifests(root))
+                if (i == id && long.TryParse(st.Value("SizeOnDisk"), out var b)) return b;
+        }
+        catch (Exception ex) { Log.Warn($"steam size {id}: {ex.Message}"); }
+        return 0;
+    }
+
     /// <summary>appid → 安装目录（库目录\steamapps\common\installdir），截图按进程路径归游戏用。</summary>
     public static Dictionary<string, string> InstallDirs(string root)
     {
@@ -244,19 +256,29 @@ public static class Steam
         ulong.TryParse(folder, out var v) && v > uint.MaxValue ? (v >> 32).ToString() : folder;
 
     /// <summary>各个库目录（libraryfolders.vdf）里的 appmanifest：(appid, AppState 节点)。</summary>
+    /// <summary>各个库目录的 steamapps 文件夹（主目录 + libraryfolders.vdf 里登记的）。</summary>
+    public static List<string> LibraryDirs(string root)
+    {
+        var dirs = new List<string> { Path.Combine(root, "steamapps") };
+        var lf = Path.Combine(root, "steamapps", "libraryfolders.vdf");
+        try
+        {
+            if (File.Exists(lf))
+            {
+                var folders = TextVdf.Parse(File.ReadAllText(lf, Encoding.UTF8)).Path("libraryfolders");
+                if (folders != null)
+                    foreach (var (_, node) in folders.Children)
+                        if (node.Value("path") is { } p) dirs.Add(Path.Combine(p, "steamapps"));
+            }
+        }
+        catch (Exception ex) { Log.Warn($"libraryfolders: {ex.Message}"); }
+        return dirs.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
     private static List<(string Id, TextVdf State, string File)> Manifests(string root)
     {
         var list = new List<(string, TextVdf, string)>();
-        var dirs = new List<string> { Path.Combine(root, "steamapps") };
-        var lf = Path.Combine(root, "steamapps", "libraryfolders.vdf");
-        if (File.Exists(lf))
-        {
-            var folders = TextVdf.Parse(File.ReadAllText(lf, Encoding.UTF8)).Path("libraryfolders");
-            if (folders != null)
-                foreach (var (_, node) in folders.Children)
-                    if (node.Value("path") is { } p) dirs.Add(Path.Combine(p, "steamapps"));
-        }
-        foreach (var d in dirs.Distinct(StringComparer.OrdinalIgnoreCase))
+        foreach (var d in LibraryDirs(root))
         {
             if (!Directory.Exists(d)) continue;
             foreach (var acf in Directory.GetFiles(d, "appmanifest_*.acf"))
@@ -593,6 +615,25 @@ public static class Steam
         }
         catch (Exception ex) { Log.Warn($"art sources {id}: {ex.Message}"); }
         return (portrait, hero);
+    }
+
+    /// <summary>
+    /// 横版封面（11-18「大图」首页的焦点大卡）：Steam 里自己设的横版网格图（grid/&lt;id&gt;.png|jpg）优先，
+    /// 其次「添加游戏」选的横图，再其次 librarycache 的 header.jpg（商店横版封面，带游戏 logo）。
+    /// </summary>
+    public static string? WideArt(string? root, string? userDir, string id)
+    {
+        try
+        {
+            if (userDir != null && FirstExisting(Path.Combine(userDir, "config", "grid"), id) is { } g) return g;
+            if (LocalGames.ArtFile(id, "") is { } l) return l;
+            if (root == null) return null;
+            var cache = Path.Combine(root, "appcache", "librarycache", id);
+            if (Directory.Exists(cache))
+                return Directory.GetFiles(cache, "header*.jpg", SearchOption.AllDirectories).OrderByDescending(f => new FileInfo(f).Length).FirstOrDefault();
+            return ExistingOrNull(Path.Combine(root, "appcache", "librarycache", $"{id}_header.jpg"));
+        }
+        catch { return null; }
     }
 
     private static string? Pick(string[] files, string prefix) => files

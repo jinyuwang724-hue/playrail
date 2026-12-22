@@ -28,6 +28,34 @@ public sealed class AgentClient : IDisposable
     /// <summary>要等后台下载 / 搜索的调用（添加游戏的封面）：等 seconds 秒。</summary>
     public async Task<JsonNode?> CallLong(string method, int seconds, params JsonNode?[] args)
     {
+        // 12-14：出错一律记一笔日志（同一个方法同一个错 30 秒内只记一次）——以前很多调用方 catch 掉什么都不留，按钮没反应也查不到原因
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        try
+        {
+            var result = await CallCore(method, seconds, args);
+            Traced?.Invoke(method, (long)System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds, null);
+            return result;
+        }
+        catch (Exception ex)
+        {
+            long ms = (long)System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+            string why = ex is TimeoutException ? $"超时（{seconds} 秒）" : ex.Message;
+            Traced?.Invoke(method, ms, why);
+            string key = method + "|" + why;
+            long now = Environment.TickCount64;
+            bool log;
+            lock (WarnedAt) { log = !WarnedAt.TryGetValue(key, out long at) || now - at > 30_000; if (log) WarnedAt[key] = now; }
+            if (log) Log.Warn($"agent {method} failed after {ms} ms: {why}");
+            throw;
+        }
+    }
+
+    /// <summary>12-14 全按钮巡检：每次调用的结果（方法、毫秒、错误或 null）。</summary>
+    public static event Action<string, long, string?>? Traced;
+    private static readonly Dictionary<string, long> WarnedAt = new();
+
+    private async Task<JsonNode?> CallCore(string method, int seconds, JsonNode?[] args)
+    {
         await Connect();
         var tcs = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously);
         int id;

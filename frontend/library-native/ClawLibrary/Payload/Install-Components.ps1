@@ -18,7 +18,7 @@ $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $bios = Get-ItemProperty 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS'
 $isClaw = $bios.SystemManufacturer -match 'Micro-Star|^MSI' -and $bios.SystemProductName -match 'Claw'
 $fullInstall = -not $Steps
-$order = @('fonts', 'pawnio', 'agent', 'sleep', 'fan', 'widget', 'edge-swipe', 'shell')
+$order = @('fonts', 'pawnio', 'agent', 'sleep', 'fan', 'widget')
 if ($fullInstall) {
     $requested = @($order | Where-Object { $isClaw -or $_ -notin 'pawnio', 'fan' })
 } else {
@@ -39,8 +39,6 @@ function Assert-Payload {
         sleep = @('sleep\Install-SleepAnimation.ps1', 'sleep\app\ClawSleepAnimation.exe', 'sleep\app\enhanced-bundle.json')
         fan = @('fan\ClawFanService.exe', 'fan\IntelMSR.bin')
         pawnio = @('pawnio\PawnIO_setup.exe')
-        'edge-swipe' = @('shell\ClawShell.exe')
-        shell = @('shell\ClawShell.exe')
     }
     foreach ($step in $selected) {
         foreach ($file in $files[$step]) {
@@ -65,6 +63,8 @@ function Assert-Payload {
         $source = Join-Path $payload 'sleep\app'
         $bundle = Get-Content -Raw -LiteralPath (Join-Path $source 'enhanced-bundle.json') | ConvertFrom-Json
         foreach ($file in $bundle.files.PSObject.Properties) {
+            # 12-16 实测：打包成 MSIX 时 .pdb（调试符号）不会带进去，装好的游戏库里没有它；它也用不上，不核对
+            if ($file.Name -like '*.pdb') { continue }
             $path = Join-Path $source $file.Name
             if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or (Get-FileHash -LiteralPath $path).Hash -ne $file.Value) {
                 throw "Power animation bundle failed verification: $($file.Name)"
@@ -234,8 +234,10 @@ function Install-AgentStep {
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Agent release file is missing: $file" }
     }
     $oldTask = if ($task) { Export-ScheduledTask -TaskPath $taskPath -TaskName Agent }
-    Stop-Agent
     try {
+        # 12-16 实测：先停旧后台再改任务的话，Decky 插件发现后台断了会马上 schtasks /run，
+        # 那时任务还指着旧后台，旧的又起来了，新的撞单实例锁退出 →「New agent did not start」。
+        # 所以先把任务改成新后台，再停旧的；停完要是有人抢先拉起了旧的，再停一次。
         $action = New-ScheduledTaskAction -Execute $next.python -Argument ('"' + $next.agent + '"') -WorkingDirectory (Split-Path -Parent $next.agent)
         $trigger = New-ScheduledTaskTrigger -AtLogOn -User $User
         $principal = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Limited
@@ -244,13 +246,19 @@ function Install-AgentStep {
             -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
         Register-ScheduledTask -TaskPath $taskPath -TaskName Agent -Action $action -Trigger $trigger -Principal $principal `
             -Settings $settings -Description 'Claw handheld toolbox agent: power, fan, OSD, rumble and buttons without Steam.' -Force | Out-Null
+        Stop-Agent
         Start-Agent
-        if (-not (Wait-Agent 40 $next.agent)) { throw 'New agent did not start.' }
+        if (-not (Wait-Agent 40 $next.agent)) {
+            Stop-Agent
+            Start-Agent
+            if (-not (Wait-Agent 40 $next.agent)) { throw 'New agent did not start.' }
+        }
         Write-Json $currentPath $next
     } catch {
         $failure = $_
         try {
             Stop-ScheduledTask -TaskPath $taskPath -TaskName Agent -ErrorAction SilentlyContinue
+            try { Stop-Agent } catch { }
             Restore-Task Agent $oldTask
             if ($oldTask) {
                 Start-Agent
@@ -459,66 +467,7 @@ function Install-SleepStep {
     return 'installed'
 }
 
-function Install-EdgeSwipeStep {
-    $taskName = 'GameModeEdgeSwipe'
-    $folder = Join-Path $env:ProgramFiles 'ClawToolbox\GameModeEdgeSwipe'
-    $source = Join-Path $payload 'shell\ClawShell.exe'
-    $version = (Get-Item -LiteralPath $source).VersionInfo.FileVersion
-    $hash = (Get-FileHash -LiteralPath $source).Hash
-    $binary = Join-Path $folder "ClawShell-$version-$($hash.Substring(0, 12)).exe"
-    $task = Get-ScheduledTask -TaskPath $taskPath -TaskName $taskName -ErrorAction SilentlyContinue
-    if ($task -and $task.Actions.Execute -eq $binary -and (Test-Path -LiteralPath $binary) -and
-        (Get-FileHash -LiteralPath $binary).Hash -eq $hash -and
-        (Get-ScheduledTaskInfo -TaskPath $taskPath -TaskName $taskName).LastTaskResult -eq 0) { return 'kept' }
-    Protect-Folder $folder
-    Copy-Item -LiteralPath $source -Destination $binary -Force
-    $action = New-ScheduledTaskAction -Execute $binary -Argument 'edge-apply $(Arg0)'
-    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $UserSid
-    $principal = New-ScheduledTaskPrincipal -UserId $UserSid -LogonType Interactive -RunLevel Highest
-    $settings = New-ScheduledTaskSettingsSet -MultipleInstances Queue -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 1)
-    $oldTask = if ($task) { Export-ScheduledTask -TaskPath $taskPath -TaskName $taskName }
-    try {
-        Register-ScheduledTask -TaskPath $taskPath -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
-        $started = (Get-Date).AddSeconds(-1)
-        Start-ScheduledTask -TaskPath $taskPath -TaskName $taskName
-        $until = (Get-Date).AddSeconds(30)
-        do {
-            Start-Sleep -Milliseconds 250
-            $info = Get-ScheduledTaskInfo -TaskPath $taskPath -TaskName $taskName
-            if ($info.LastRunTime -ge $started -and (Get-ScheduledTask -TaskPath $taskPath -TaskName $taskName).State -eq 'Ready') {
-                if ($info.LastTaskResult -ne 0) { throw "Edge swipe task exited with $($info.LastTaskResult)." }
-                return 'installed'
-            }
-        } while ((Get-Date) -lt $until)
-        throw 'Edge swipe task did not complete.'
-    } catch {
-        $failure = $_
-        try {
-            Stop-ScheduledTask -TaskPath $taskPath -TaskName $taskName -ErrorAction SilentlyContinue
-            Restore-Task $taskName $oldTask
-        } catch { throw "Edge swipe update failed: $failure. Task rollback failed: $_" }
-        throw $failure
-    }
-}
 
-function Install-ShellStep {
-    $stable = Join-Path $AgentHome 'shell\ClawShell.exe'
-    # Game mode installs its shell on first use. For existing users, stage the new
-    # shell at the path Winlogon already uses and let the current session exit normally.
-    if (-not (Test-Path -LiteralPath $stable -PathType Leaf)) { return 'available on first use' }
-    Assert-LocalPath $stable
-    $source = Join-Path $payload 'shell\ClawShell.exe'
-    if ((Get-FileHash -LiteralPath $stable).Hash -eq (Get-FileHash -LiteralPath $source).Hash) { return 'kept' }
-    $staged = $stable + '.' + [guid]::NewGuid().ToString('N') + '.new'
-    $backup = Join-Path (Split-Path -Parent $stable) "ClawShell.old-$([DateTime]::UtcNow.Ticks)"
-    try {
-        Copy-Item -LiteralPath $source -Destination $staged
-        [IO.File]::Replace($staged, $stable, $backup)
-    } finally {
-        if ([IO.File]::Exists($staged)) { [IO.File]::Delete($staged) }
-    }
-    return 'updated for the next shell start'
-}
 
 $lock = [Threading.Mutex]::new($false, 'Global\ClawToolbox.BackendSetup')
 $locked = $false
@@ -547,8 +496,6 @@ try {
                 'fonts' { Install-FontsStep }
                 'agent' { Install-AgentStep }
                 'sleep' { Install-SleepStep }
-                'edge-swipe' { Install-EdgeSwipeStep }
-                'shell' { Install-ShellStep }
                 'pawnio' { Install-PawnIOStep }
                 'fan' {
                     if ($status.agent.state -eq 'failed' -or $status.pawnio.state -eq 'failed') {

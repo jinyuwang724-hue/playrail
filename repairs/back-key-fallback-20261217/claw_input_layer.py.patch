@@ -1,0 +1,43 @@
+--- a/app/claw_input_layer.py
++++ b/app/claw_input_layer.py
+@@ -968,7 +968,23 @@
+                 "notGames": self._not_games,
+                 "overlayHold": bool(self._hold),
+                 "whitelist": ([self._python] if self._python else []) + list(self._extra_apps() if self._extra_apps else []),
+-                "pollHz": self._settings["pollHz"]}
++                "pollHz": self._settings["pollHz"], "backFallback": self._back_fallback()}
++
++    def _back_fallback(self):
++        """M1 / M2 taken for some game profile (F22 / F23 in the firmware) keep doing what the firmware did
++        wherever no layout binds them: other games, the desktop, the library (engine: Configure / BackOnly)."""
++        buttons = {}
++        for back, source in (("m1", "M1"), ("m2", "M2")):
++            item = self._firmware_record()["items"].get(back)
++            if set((item or {}).get("codes") or []) & set(BACK_KEY_CODES.values()):
++                continue
++            try:
++                commands = desktop_commands((item or {}).get("codes") or [])
++            except ValueError:
++                continue
++            if commands:
++                buttons[source] = [{"type": "regular", "command": c} for c in commands]
++        return {"name": "fallback", "buttons": buttons}
+ 
+     # ---- firmware: every key belongs to one layer -------------------------------------------------
+ 
+@@ -1019,11 +1035,15 @@
+                 self._write_firmware_record(record)
+                 await self._gamepad.set_stick_swap(False)
+         own = {"m1": [BACK_KEY_CODES["m1"]], "m2": [BACK_KEY_CODES["m2"]]}
++        taken = False
+         for back, source in (("m1", "M1"), ("m2", "M2")):
+             if source in used and back not in items:
+                 items[back] = {"codes": state["backKeys"][back]["codes"], "managed": back in managed}
+                 self._write_firmware_record(record)
+                 await self._gamepad.set_back_key(back, own[back])
++                taken = True
++        if taken and self._process:
++            await self._call("configure", **self._configure_args())   # the engine learns the back keys' fallback
+         own_codes = {"Up": 0x01, "Down": 0x02, "Left": 0x03, "Right": 0x04, "LB": 0x05, "RB": 0x06, "LS": 0x07,
+                      "RS": 0x08, "A": 0x09, "B": 0x0A, "X": 0x0B, "Y": 0x0C, "LT": 0x13, "RT": 0x14}
+         for source in FIRMWARE_KEYS:

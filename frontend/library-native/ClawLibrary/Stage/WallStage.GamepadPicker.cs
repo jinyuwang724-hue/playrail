@@ -263,14 +263,6 @@ public sealed partial class WallStage
 
     // ---------------- 开 / 关 ----------------
 
-    private void GpOpenPicker(string source, bool desktop)
-    {
-        SettingsResetPointer();
-        _gpPickScroll = 0;
-        _gpPicker = new GpPickerState { Source = source, Desktop = desktop, Tab = GpIsSpecial(source) ? 4 : 0 };
-        PaintGpBody();
-    }
-
     private void GpPickerBack()
     {
         if (SettingsFinishEdit()) return;
@@ -289,6 +281,7 @@ public sealed partial class WallStage
     /// <summary>LB / RB：选择指令里换页签。</summary>
     private void GpSwitchTab(int delta)
     {
+        if (CgpSwitchTab(delta)) return;
         var p = _gpPicker;
         if (p?.Level == GpSubLevel.Group) { GpGroupSwitch(p, delta); return; }
         if (p?.Level != GpSubLevel.Chooser) return;

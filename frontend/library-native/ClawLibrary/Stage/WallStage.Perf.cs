@@ -25,8 +25,12 @@ public sealed partial class WallStage
         public float Indent; // Optional child-row indentation; used by the system-page pilot.
         public string? EditId;
         public string[]? Choices;
+        /// <summary>选项多（> 4）的「几选一」：旧页面用 ‹ › 翻，Cocoon 样式页面画成下拉（Choice / Select 同 Choices）。</summary>
+        public string[]? Options;
         public int Choice = -1;
         public bool Section, Disabled, Numeric;
+        /// <summary>按下去打开子页面（Cocoon 页面行尾画 ▸ 的只有这种）。</summary>
+        public bool Sub;
         public bool BrightValue;
         /// <summary>这个模式下用不上的行：照样占位（高度不变），焦点跳过。</summary>
         public bool Skip;
@@ -40,6 +44,22 @@ public sealed partial class WallStage
         public bool Changed;
         public Action? Reset;
         public Action? Secondary;
+        /// <summary>状态卡（12-13 系统页更新）：右边一排胶囊按钮，最后一个是主按钮；Choice = 选中哪个，←→ 走 Step，点按走 Select。</summary>
+        public string[]? Buttons;
+        /// <summary>标题下面第二行（Cocoon 页面画成两行的行）。</summary>
+        public string? Note;
+        /// <summary>0–1：行底一条细进度条；负数不画。</summary>
+        public double Progress = -1;
+        /// <summary>12-14 更新项：行尾的胶囊按钮（下载 / 安装 / 重试…），Primary = 主题色。</summary>
+        public string? Pill;
+        public bool PillPrimary;
+        /// <summary>行尾的状态环（单独一层，见 CpPaintIndicators）：Ring 0–1 下载进度环（中间一个 ■ 可取消），Spin 转圈，Check 装好了的勾。</summary>
+        public double Ring = -1;
+        public bool Spin, Check;
+        /// <summary>开关行：开关左边一行小字（状态，不占第二行，行高不变）。</summary>
+        public string? Side;
+        /// <summary>第二行写的是出错原因：画成红字。</summary>
+        public bool NoteBad;
     }
 
     // 设计 px（× _ccK），1280×800 舞台：左栏 348、右栏 812、中间 40
@@ -52,7 +72,7 @@ public sealed partial class WallStage
     private static readonly string[] PowerModes = { "autotdp", "auto", "manual" };
     private static readonly string[] PowerModeNames = { "Auto", "按电源", "手动" };
     /// <summary>强调色跟着背景的主题色走（当前游戏封面的代表色），背景还没取到色时用 folia 的橙。</summary>
-    private Color PerfAccent => FixedAccent ?? _ccBack?.Accent ?? Gfx.Rgba(0xfd, 0x8a, 0x5a);
+    private Color PerfAccent => LtAccent;
 
     private AgentClient? _agentClient;
     private AgentClient? _agent
@@ -85,7 +105,9 @@ public sealed partial class WallStage
     private JsonNode? _perfView;
     private JsonObject? _perfS;
     private readonly List<PerfRow> _perfRows = new();
-    private readonly Queue<double> _perfPower = new();
+    private readonly Queue<(long T, double W)> _perfPower = new();
+    private int _perfPowerSeq;
+    private const long PerfPowerAvgWindowMs = 5_000;
     private DispatcherQueueTimer? _perfTimer;
 
     // ---------------- 开 / 关 ----------------
@@ -107,20 +129,19 @@ public sealed partial class WallStage
         _perfTicks = 1;
         PaintPerf();
         // 控制中心的滑条、标题、说明、左下图标淡出；右上状态留着
-        foreach (var vis in CcPageParts()) vis.StartAnimation("Opacity", ToScalar(0, 160, EaseOutCss));
         _perf!.IsVisible = true;
         _perf.Opacity = 0;
         _perf.StartAnimation("Opacity", ToScalar(1, 240, EaseOutCss, 80));
         _perfTimer ??= MakePerfTimer();
         _perfTimer.Start();
         _ = PerfRefresh(true);
-        Log.Info($"perf page open (cover {_ccBack?.CoverColorsText()} → accent #{PerfAccent.R:x2}{PerfAccent.G:x2}{PerfAccent.B:x2})");
+        Log.Info($"perf page open (accent #{PerfAccent.R:x2}{PerfAccent.G:x2}{PerfAccent.B:x2})");
     }
 
     private void ClosePerf(bool instant = false)
     {
         if (!_perfOpen || _perf == null) return;
-        if (!instant) Cue(Sfx.ModalHide);
+        if (!instant) { Cue(Sfx.ModalHide); LsPageClosed(); }
         _perfOpen = false;
         SettingsResetPointer();
         _perfCurveEdit = false;
@@ -130,23 +151,11 @@ public sealed partial class WallStage
         if (instant || Reduced)
         {
             _perf.StopAnimation("Opacity"); _perf.IsVisible = false; _perf.Opacity = 1;
-            foreach (var vis in CcPageParts()) { vis.StopAnimation("Opacity"); vis.Opacity = 1; }
             return;
         }
         _perf.StartAnimation("Opacity", ToScalar(0, 140, EaseOutCss));
-        foreach (var vis in CcPageParts()) vis.StartAnimation("Opacity", ToScalar(1, 220, EaseOutCss, 60));
         After(160, () => { if (v == _perfVersion && !_perfOpen && _perf != null) { _perf.IsVisible = false; _perf.StopAnimation("Opacity"); _perf.Opacity = 1; } });
         Log.Info("perf page close");
-    }
-
-    /// <summary>进性能页时让位的控制中心部件（右上状态不在里面）。</summary>
-    private IEnumerable<Visual> CcPageParts()
-    {
-        if (_ccRow != null) yield return _ccRow;
-        if (_ccTitle != null) yield return _ccTitle;
-        if (_ccLabel != null) yield return _ccLabel;
-        foreach (var b in _ccDock) yield return b.El;
-        if (_ccChrome != null) yield return _ccPowerLayer;
     }
 
     private void EnsurePerfVisuals()
@@ -167,13 +176,13 @@ public sealed partial class WallStage
     private DispatcherQueueTimer MakePerfTimer()
     {
         var t = _dq.CreateTimer();
-        t.Interval = TimeSpan.FromMilliseconds(500);
+        t.Interval = TimeSpan.FromSeconds(1);
         t.IsRepeating = true;
         t.Tick += (_, _) =>
         {
             if (!_perfOpen) return;
             // 实时 CPU 频率两秒采一次（左栏「CPU 频率」）；功耗、风扇每秒从 agent 取，取回来顺手重画
-            if (_perfTicks++ % 4 == 0) (_cpuFreq ??= new CpuFreq()).Sample();
+            if (_perfTicks++ % 2 == 0) (_cpuFreq ??= new CpuFreq()).Sample();
             _ = PerfRefresh(true);
         };
         return t;
@@ -209,12 +218,28 @@ public sealed partial class WallStage
         if (!_settingsGesture.Active && _perfEdits == _perfSavedEdits && view["settings"] is JsonObject s) _perfS = (JsonObject)s.DeepClone();
         if (!fromSave && view["actual"]?["package"] is JsonValue pv && pv.TryGetValue(out double pkg))
         {
-            _perfPower.Enqueue(pkg);
-            while (_perfPower.Count > 120) _perfPower.Dequeue();
+            _perfPower.Enqueue((Environment.TickCount64, pkg));
+            _perfPowerSeq++;
+            while (_perfPower.Count > 60) _perfPower.Dequeue();
         }
         if (!_perfOpen) return;
         BuildPerfRows();
         PaintPerf();
+    }
+
+    /// <summary>性能页显示的平滑功耗：最近 5 秒采样均值，避免瞬时功耗跳变；没有窗口内采样时退回最新读数。</summary>
+    private double? PerfDisplayPower()
+    {
+        if (_perfPower.Count > 0)
+        {
+            long now = Environment.TickCount64;
+            double sum = 0;
+            int cnt = 0;
+            foreach (var s in _perfPower)
+                if (now - s.T <= PerfPowerAvgWindowMs) { sum += s.W; cnt++; }
+            if (cnt > 0) return sum / cnt;
+        }
+        return Num(_perfView?["actual"]?["package"]);
     }
 
     /// <summary>改了设置：350 ms 内的连续改动合成一次保存。</summary>
@@ -500,6 +525,7 @@ public sealed partial class WallStage
     private void PaintPerf()
     {
         if (_perf == null) return;
+        if (CpPaint()) return;   // 从左侧栏进来：Cocoon 样式（WallStage.CocoonPages.cs）
         float k = _ccK, raster = k * Chrome.Dpi;
         float h = PerfListHeight(), vh = PerfViewH;
         // 标题：和控制中心的「控制中心」同一个位置、同一个字
@@ -514,6 +540,7 @@ public sealed partial class WallStage
         // 右栏：整张列表画在一张面上，放进固定高度的裁剪框里，按焦点滚动
         _settingsTargets.Clear();
         CcSet(_perfRight, CcDraw(PerfRightW, h, raster, ds => PaintRowList(ds, _perfRows, _perfFocus, _settingsTargets)));
+        RowFocusFx(_perfRight, _perfRows, _perfFocus, PerfRightW, raster);
         _perfRight.Size = new Vector2(PerfRightW * k, h * k);
         _perfRightView.Size = new Vector2(PerfRightW * k, vh * k);
         _perfRightView.Offset = new Vector3(PerfRightX * k, PerfTop * k, 0);
@@ -563,12 +590,15 @@ public sealed partial class WallStage
     }
 
     /// <summary>控制中心子页右栏的设置列表（性能、手柄共用）：分组标题、行号、焦点 ▸、几选一下划线、焦点数值 ‹ ›。</summary>
-    private void PaintRowList(CanvasDrawingSession ds, List<PerfRow> rows, int focus, List<SettingsPointerTarget>? targets = null, bool numbers = false, float listWidth = PerfRightW, bool leadingNotes = true)
+    private void PaintRowList(CanvasDrawingSession ds, List<PerfRow> rows, int focus, List<SettingsPointerTarget>? targets = null, bool numbers = false, float listWidth = PerfRightW, bool leadingNotes = true, bool ink = false)
     {
+        // ink：只画焦点那一行，黑色粗体，叠在焦点白底上（FocusFx）；平时整张表一律细体白字，焦点不再画 ▸
+        if (ink) targets = null;
         if (targets != null)
             _settingsEdit.Observe(focus >= 0 && focus < rows.Count && rows[focus] is { Numeric: true, Disabled: false, Skip: false } focused
                 ? SettingsEditKey(focused, focus) : null);
-        var ui = TextKit.Ui(400);
+        var ui = TextKit.Ui(ink ? (ushort)600 : (ushort)300);
+        var fg = ink ? FocusInk : CcText;
         var mono = TextKit.Num(400);
         float y = 0, W = listWidth;
         int n = 0;
@@ -577,42 +607,38 @@ public sealed partial class WallStage
             var r = rows[i];
             if (r.Section)
             {
-                PText(ds, r.Title, TextKit.Ui(500), 13, Gfx.WithAlpha(CcText, 0.42), 0, y + PerfSecH - 10, 400);
+                if (!ink) PText(ds, r.Title, TextKit.Ui(500), 13, Gfx.WithAlpha(fg, 0.42), 0, y + PerfSecH - 10, 400);
                 y += PerfSecH;
                 continue;
             }
             n++;
             if (!r.Skip) targets?.Add(new(i, SettingsTargetKind.Row, 0, y, W, PerfRowH));
             bool f = i == focus;
+            // 选中行粗体、其余细体（设置行没有图标，不铺白，只有焦点框）
+            var fui = f && !ink ? TextKit.Ui(600) : ui;
             float cy = y + PerfRowH / 2;
             float a = r.Disabled ? 0.32f : 1;
-            if (f)
-            {
-                using var pb = new CanvasPathBuilder(ds);
-                pb.BeginFigure(1, cy - 6); pb.AddLine(9, cy); pb.AddLine(1, cy + 6); pb.EndFigure(CanvasFigureLoop.Closed);
-                using var g = CanvasGeometry.CreatePath(pb);
-                ds.FillGeometry(g, Gfx.WithAlpha(CcText, a));
-            }
-            else if (numbers && r.Glyph == null) PText(ds, n.ToString("00"), mono, 13, Gfx.WithAlpha(CcText, 0.32f * a), 0, cy, 40);
-            if (r.Glyph is { Length: > 0 }) GpPaintGlyph(ds, r.Glyph, 14, cy, 26, Gfx.WithAlpha(CcText, (f ? 1f : 0.85f) * a), false);
+            if (ink && !f) { y += PerfRowH; continue; }
+            if (!f && numbers && r.Glyph == null) PText(ds, n.ToString("00"), mono, 13, Gfx.WithAlpha(fg, 0.32f * a), 0, cy, 40);
+            if (r.Glyph is { Length: > 0 }) GpPaintGlyph(ds, r.Glyph, 14, cy, 26, Gfx.WithAlpha(fg, (f ? 1f : 0.85f) * a), false);
             if (r.Changed) ds.FillCircle(27, cy, 3, PerfAccent);
-            PText(ds, r.Title, ui, 17, Gfx.WithAlpha(CcText, (f ? 1f : 0.88f) * a), (r.Glyph != null ? 50 : 36) + r.Indent, cy, 400);
+            PText(ds, r.Title, fui, 17, Gfx.WithAlpha(fg, (f ? 1f : 0.88f) * a), (r.Glyph != null ? 50 : 36) + r.Indent, cy, 400);
             bool editing = f && SettingsRowEditing(r, i);
-            if (targets != null && r.SetNumber != null && editing)
+            if ((targets != null || ink) && r.SetNumber != null && editing)
             {
                 const float sliderWidth = 200;
-                float vw = PWidth(ds, r.Value, ui, 17);
+                float vw = PWidth(ds, r.Value, fui, 17);
                 float left = Math.Min(W - 300, W - vw - 76 - sliderWidth);
                 float fraction = Math.Clamp((r.Number - r.Minimum) / (float)Math.Max(1, r.Maximum - r.Minimum), 0, 1);
-                ds.FillRoundedRectangle(left, cy - 2, sliderWidth, 4, 2, 2, Gfx.WithAlpha(CcText, .18f));
-                if (fraction > 0) ds.FillRoundedRectangle(left, cy - 2, sliderWidth * fraction, 4, 2, 2, PerfAccent);
-                ds.FillCircle(left + sliderWidth * fraction, cy, f ? 6 : 5, CcText);
-                PText(ds, r.Value, ui, 17, CcText, W - 22 - vw, cy, vw + 4);
-                DrawChevron(ds, W - 34 - vw, cy, true, CcText);
-                DrawChevron(ds, W - 6, cy, false, CcText);
-                targets.Add(new(i, SettingsTargetKind.Decrease, W - 56 - vw, y, 44, PerfRowH));
-                targets.Add(new(i, SettingsTargetKind.Increase, W - 44, y, 44, PerfRowH));
-                targets.Add(new(i, SettingsTargetKind.Slider, left, y, sliderWidth, PerfRowH));
+                ds.FillRoundedRectangle(left, cy - 2, sliderWidth, 4, 2, 2, Gfx.WithAlpha(fg, .18f));
+                if (fraction > 0) ds.FillRoundedRectangle(left, cy - 2, sliderWidth * fraction, 4, 2, 2, ink ? fg : PerfAccent);
+                ds.FillCircle(left + sliderWidth * fraction, cy, f ? 6 : 5, fg);
+                PText(ds, r.Value, fui, 17, fg, W - 22 - vw, cy, vw + 4);
+                DrawChevron(ds, W - 34 - vw, cy, true, fg);
+                DrawChevron(ds, W - 6, cy, false, fg);
+                targets?.Add(new(i, SettingsTargetKind.Decrease, W - 56 - vw, y, 44, PerfRowH));
+                targets?.Add(new(i, SettingsTargetKind.Increase, W - 44, y, 44, PerfRowH));
+                targets?.Add(new(i, SettingsTargetKind.Slider, left, y, sliderWidth, PerfRowH));
             }
             else if (r.Choices != null)
             {
@@ -620,24 +646,24 @@ public sealed partial class WallStage
                 float x = W;
                 if (!leadingNotes && r.Value.Length > 0)
                 {
-                    float vw = PWidth(ds, r.Value, ui, 14);
+                    float vw = PWidth(ds, r.Value, fui, 14);
                     x -= vw;
-                    PText(ds, r.Value, ui, 14, Gfx.WithAlpha(CcText, 0.45f), x, cy, vw + 4);
+                    PText(ds, r.Value, fui, 14, Gfx.WithAlpha(fg, 0.45f), x, cy, vw + 4);
                     x -= 24;
                 }
-                var widths = r.Choices.Select(c => PWidth(ds, c, ui, 17)).ToArray();
+                var widths = r.Choices.Select(c => PWidth(ds, c, fui, 17)).ToArray();
                 if (leadingNotes && r.Value.Length > 0)
                 {
                     // Keep controls on one axis; fit essential status into the space before them.
                     float choicesW = widths.Sum(w => targets != null ? Math.Max(44, w + 20) : w + 20);
                     float right = W - choicesW - 24;
-                    float left = 36 + r.Indent + PWidth(ds, r.Title, ui, 17) + 24;
+                    float left = 36 + r.Indent + PWidth(ds, r.Title, fui, 17) + 24;
                     float available = Math.Max(0, right - left);
                     if (available > 0)
                     {
-                        string note = GpFit(ds, r.Value, ui, 14, available);
-                        float noteW = PWidth(ds, note, ui, 14);
-                        PText(ds, note, ui, 14, Gfx.WithAlpha(CcText, 0.65f), right - noteW, cy, noteW + 4);
+                        string note = GpFit(ds, r.Value, fui, 14, available);
+                        float noteW = PWidth(ds, note, fui, 14);
+                        PText(ds, note, fui, 14, Gfx.WithAlpha(fg, 0.65f), right - noteW, cy, noteW + 4);
                     }
                 }
                 for (int j = r.Choices.Length - 1; j >= 0; j--)
@@ -646,8 +672,8 @@ public sealed partial class WallStage
                     x -= width;
                     float textX = x + (width - widths[j]) / 2;
                     bool on = j == r.Choice;
-                    var col = on ? (f ? CcText : Gfx.WithAlpha(CcText, 0.92)) : Gfx.WithAlpha(CcText, 0.38);
-                    PText(ds, r.Choices[j], ui, 17, Gfx.WithAlpha(col, a), textX, cy, widths[j] + 4);
+                    var col = on ? (!ink ? PerfAccent : f ? fg : Gfx.WithAlpha(fg, 0.92)) : Gfx.WithAlpha(fg, 0.38);
+                    PText(ds, r.Choices[j], fui, 17, Gfx.WithAlpha(col, a), textX, cy, widths[j] + 4);
                     if (on) ds.FillRectangle(textX, cy + 13, widths[j], 2, Gfx.WithAlpha(col, a));
                     targets?.Add(new(i, SettingsTargetKind.Choice, x, y, width, PerfRowH, j));
                     if (targets == null) x -= 20;
@@ -656,11 +682,11 @@ public sealed partial class WallStage
             else
             {
                 string v = r.Value;
-                float vw = PWidth(ds, v, ui, 17);
-                var col = Gfx.WithAlpha(CcText, leadingNotes && r.Disabled ? 0.65f : (f || r.BrightValue ? 1f : 0.6f) * a);
+                float vw = PWidth(ds, v, fui, 17);
+                var col = Gfx.WithAlpha(fg, leadingNotes && r.Disabled ? 0.65f : (f || r.BrightValue ? 1f : 0.6f) * a);
                 if (r.Secondary != null)
                 {
-                    PText(ds, v, ui, 17, col, W - 56 - vw, cy, vw + 4);
+                    PText(ds, v, fui, 17, col, W - 56 - vw, cy, vw + 4);
                     LineIcons.Draw(ds, "", W - 22, cy, 18, col);
                     targets?.Add(new(i, SettingsTargetKind.Secondary, W - 44, y, 44, PerfRowH));
                 }
@@ -669,12 +695,12 @@ public sealed partial class WallStage
                     // 确认进入调整后才显示 ‹ 值 › 并开放箭头命中。
                     float right = W;
                     DrawChevron(ds, right - 6, cy, false, col);
-                    PText(ds, v, ui, 17, col, right - 22 - vw, cy, vw + 4);
+                    PText(ds, v, fui, 17, col, right - 22 - vw, cy, vw + 4);
                     DrawChevron(ds, right - 34 - vw, cy, true, col);
                     targets?.Add(new(i, SettingsTargetKind.Decrease, right - 56 - vw, y, 44, PerfRowH));
                     targets?.Add(new(i, SettingsTargetKind.Increase, right - 44, y, 44, PerfRowH));
                 }
-                else PText(ds, v, ui, 17, col, W - (r.Numeric ? 22 : 0) - vw, cy, vw + 4);
+                else PText(ds, v, fui, 17, col, W - (r.Numeric ? 22 : 0) - vw, cy, vw + 4);
             }
             y += PerfRowH;
         }
@@ -719,10 +745,10 @@ public sealed partial class WallStage
         }
 
         // ---- 功耗 ----
-        double? pkg = Num(v?["actual"]?["package"]);
+        double? pkg = PerfDisplayPower();
         Header(0, "芯片功耗 · 最近 60 秒", pkg is double p ? $"{p:0.0} W" : "—", accent);
         float cTop = header, cH = powerH;
-        var hist = _perfPower.ToArray();
+        var hist = _perfPower.Select(x => x.W).ToArray();
         bool autoMode = Str(s?["mode"]) == "autotdp";
         int capW = Int(v?["target"]?["pl1"], 0);
         int floorW = autoMode ? Int(s?["autotdp"]?["floor"], 12) : 0;
@@ -743,7 +769,7 @@ public sealed partial class WallStage
         }
         if (hist.Length >= 2)
         {
-            float dx = W / 119f, x0 = W - (hist.Length - 1) * dx;
+            float dx = W / 59f, x0 = W - (hist.Length - 1) * dx;
             using var line = new CanvasPathBuilder(ds);
             using var area = new CanvasPathBuilder(ds);
             line.BeginFigure(x0, Y(hist[0]));
@@ -815,7 +841,7 @@ public sealed partial class WallStage
             }
             else
             {
-                ds.FillCircle(px, py, 4, Theme.Bg);
+                ds.FillCircle(px, py, 4, Microsoft.UI.Colors.White);
                 ds.DrawCircle(px, py, 4, Gfx.WithAlpha(CcText, alphaCurve), 1.6f);
             }
         }

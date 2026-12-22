@@ -12,7 +12,6 @@ using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.Graphics.Canvas.Text;
 using Microsoft.UI.Composition;
 using Windows.UI;
-using static ClawLibrary.Engine.Geometry;
 
 namespace ClawLibrary.Stage;
 
@@ -49,13 +48,14 @@ public sealed partial class WallStage
     /// </summary>
     private bool LaunchMotionIntercept(bool back, Direction? dir = null, bool activate = false)
     {
+        if (LaunchCurtainIntercept(back)) return true;
         if (_lm == null || _lm.Leaving) return false;
         if (_lm.Mode == LmMode.Playing)
         {
             if (back) { BrowseFromNowPlaying(); return true; }
             if (dir is Direction.Left or Direction.Right)
             {
-                int next = Math.Clamp(_lm.Btn + (dir == Direction.Left ? -1 : 1), 0, 3);
+                int next = Math.Clamp(_lm.Btn + (dir == Direction.Left ? -1 : 1), 0, 2);
                 if (next != _lm.Btn) { _lm.Btn = next; PaintLaunchCopy(_lm); } else Cue(Sfx.Bump);
             }
             if (activate) NowPlayingPress(_lm.Btn);
@@ -65,12 +65,12 @@ public sealed partial class WallStage
         return true;
     }
 
-    private void StartLaunchMotion(LibraryItem item, Tile? tile, LmMode mode = LmMode.Launching)
+    private void StartLaunchMotion(LibraryItem item, LmMode mode = LmMode.Launching)
     {
         if (_lm != null) EndLaunchMotion("replaced", animate: false);
         bool fly = mode == LmMode.Launching;
         double W = View.Width, H = View.Height, d = Chrome.Dpi;
-        var cell = tile != null ? ScreensaverScreenRect(tile) : _lmFromRect is { } fr ? new Rect(fr.X, fr.Y, fr.Width, fr.Height) : new Rect(W / 2 - 150, H / 2 - 225, 300, 450);
+        var cell = new Rect(W / 2 - 150, H / 2 - 225, 300, 450);
         // 竖封面按卡片高度、2:3 放在卡片正中起飞：等比缩放，不压扁（展开的卡多是方的）
         double fh = Math.Min(cell.Height, cell.Width * 1.5), fw = fh * 2 / 3;
         var from = new Rect(cell.X + (cell.Width - fw) / 2, cell.Y + (cell.Height - fh) / 2, fw, fh);
@@ -288,7 +288,7 @@ public sealed partial class WallStage
             float y = buttons ? ch - 110 : ch - 64;   // 状态行基线之上是标题区
             if (buttons)
             {
-                string[] labels = { "继续游戏", "", "游戏库", "窗口" };
+                string[] labels = { "继续游戏", "", "游戏库" };
                 float bx = 0; lm.Buttons.Clear();
                 for (int i = 0; i < labels.Length; i++)
                 {
@@ -352,7 +352,6 @@ public sealed partial class WallStage
         if (lm == null || lm.Leaving) return;
         lm.Leaving = true;
         Log.Info($"launch motion end {lm.Item.Id} reason={reason} after={NowMs - lm.Started}ms");
-        CsLaunchEnded(reason);
         void Drop()
         {
             if (_lm == lm) _lm = null;
@@ -409,7 +408,7 @@ public sealed partial class WallStage
         {
             if (e.WindowActivationState != Microsoft.UI.Xaml.WindowActivationState.Deactivated) { MaybeShowNowPlaying(); return; }
             // Restoring the library can briefly dispatch deactivation before it takes foreground.
-            if ((_window as MainWindow)?.WindowSwitchInFlight != true) _nowPlayingDismissed = false;
+            _nowPlayingDismissed = false;
             HideNowPlayingBar();
             // 前台可能还在切换途中：稍等再看是谁
             After(120, LaunchForegroundChanged);
@@ -457,23 +456,6 @@ public sealed partial class WallStage
     };
 
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
-}
-
-public sealed partial class WallStage
-{
-    /// <summary>录屏用：展开聚焦的卡后，只放启动画面，不真的启动游戏。</summary>
-    internal bool DemoLaunchStart()
-    {
-        if (FocusKey is not { } key || SlotByKey(key) is not { } slot || ItemFor(slot) is not { } id || Lookup(id) is not { } item) return false;
-        if (_expandedKey != key) Expand(slot);
-        Cue(Sfx.Launch);
-        StartLaunchMotion(item, _tiles.GetValueOrDefault(key));
-        return true;
-    }
-
-    internal void DemoLaunchSlow() { if (_lm is { } lm) { lm.Slow = true; PaintLaunchCopy(lm); } }
-    internal void DemoLaunchHandoff() => EndLaunchMotion("handoff");
-    internal string? DemoLaunchTitle => FocusKey is { } k && SlotByKey(k) is { } s && ItemFor(s) is { } id ? Lookup(id)?.Title : null;
 }
 
 public sealed partial class WallStage

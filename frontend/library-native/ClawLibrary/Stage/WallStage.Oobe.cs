@@ -102,15 +102,12 @@ public sealed partial class WallStage
         _ = ObConnectAgentAsync();
         _top.Children.InsertAtTop(_ob);
         _obBack = new Backdrop(G) { Dpi = Chrome.Dpi };
-        _obBack.Configure(_backgroundSettings with { Kind = BackgroundKind.Filmstrip });
         _obBack.SetFilmCovers(ObGenericCovers(), a => _dq.TryEnqueue(() => { a(); ObBackLoop(); }));
         _obShade = G.Sprite(G.LinearGradient(90, View.Width, View.Height,
             (0, Gfx.Rgba(0, 0, 0, 0.88)), (0.55, Gfx.Rgba(0, 0, 0, 0.55)), (1, Gfx.Rgba(0, 0, 0, 0.2))));
         _ob.Children.InsertAtTop(_obBack.Root);
         _ob.Children.InsertAtTop(_obShade);
         ObMeasure();
-        _obBack.InstantColors = true;
-        _obBack.SetCover(null, a => _dq.TryEnqueue(() => { a(); ObBackLoop(); }));
         ObBackRun();
         ObShowPage(ObStep.Welcome, 0);
     }
@@ -160,9 +157,7 @@ public sealed partial class WallStage
         _obW = vw / _obK;
         _obH = vh / _obK;
         _obBack!.Dpi = Chrome.Dpi;
-        _obBack.BlurDip = 0;
         _obBack.Build(vw, vh);
-        _obBack.SetStrip(0, vw);
     }
 
     private void ObResize()
@@ -178,11 +173,6 @@ public sealed partial class WallStage
         _obClosing = true;
         Log.Info($"oobe: done (home {_obHome}, lang {ObLangs[_obLang].Code})");
         SaveUi(_prefs with { Oobe = OobeVersion, Lang = ObLangs[_obLang].Code });
-        if (UiPrefs.FreshInstall && _backgroundSettings.Kind != BackgroundKind.Filmstrip && !File.Exists(Path.Combine(App.CacheDir, "background.ini")))
-        {
-            _backgroundSettings = _backgroundSettings with { Kind = BackgroundKind.Filmstrip };
-            ApplyBackgroundSettings();
-        }
         Cue(Sfx.Launch);
         // 引导里换了语言：游戏库已按启动时的语言画好，重启一次换成新语言
         if ((ObLangs[_obLang].Code == "en-US") != I18n.BootEn)
@@ -211,7 +201,6 @@ public sealed partial class WallStage
             _ob = null; _obPage = null; _obShade = null;
             _obLive.Clear(); _obCards.Clear(); _obHits.Clear(); _obHovers.Clear(); _obSpinners.Clear();
             _obAvatar?.Dispose(); _obAvatar = null;
-            UpdateBackdropRunning();
         });
     }
 
@@ -220,7 +209,7 @@ public sealed partial class WallStage
     private void ObBackRun()
     {
         if (_obBack == null) return;
-        _obBack.Run(_backdropOn && !Reduced && _windowActive);
+        _obBack.Run(!Reduced && _windowActive);
         ObBackLoop();
     }
 
@@ -354,18 +343,9 @@ public sealed partial class WallStage
         return (float)l.LayoutBounds.Width;
     }
 
-    /// <summary>名字：显示名的第一段（「张三 (zhangsan@…)」只留「张三」）。</summary>
-    private static string ObName()
-    {
-        string n = SystemInfo.UserName().Trim();
-        int cut = n.IndexOfAny(new[] { '(', '（', '@' });
-        if (cut > 0) n = n[..cut].Trim();
-        return n.Length > 18 ? n[..18] : n;
-    }
-
     // ---------------- 按钮 ----------------
 
-    private const float ObBtnH = 76, ObBtnR = 8, ObBtnGap = 16, ObBtnMinW = 280;
+    private const float ObBtnH = 76, ObBtnGap = 16, ObBtnMinW = 280;
 
     // 主操作：白色实心胶囊 + A 键帽；次操作：只有字，聚焦 / 悬停时才铺一层浅色胶囊；轻量入口（语言）：小号图标 + 字，同次操作
     // 主操作有最小宽度：两个字的「开始」也是一条横向的胶囊，不会被键帽撑成一团
@@ -392,13 +372,6 @@ public sealed partial class WallStage
                 if (f != _obFocus) { _obFocus = f; ObRepaint(); }
                 return;
             }
-    }
-
-    /// <summary>SteamOS 式的焦点：控件外面一圈柔和的白光（两层渐淡），不画硬边框。</summary>
-    private static void ObGlow(CanvasDrawingSession ds, float x, float y, float w, float h, float r)
-    {
-        ds.DrawRoundedRectangle(x - 8, y - 8, w + 16, h + 16, r + 8, r + 8, Gfx.WithAlpha(CcText, 0.07), 10);
-        ds.DrawRoundedRectangle(x - 3.5f, y - 3.5f, w + 7, h + 7, r + 3.5f, r + 3.5f, Gfx.WithAlpha(CcText, 0.22), 4);
     }
 
     /// <summary>
@@ -618,14 +591,14 @@ public sealed partial class WallStage
     /// <summary>全屏体验主页：0 Claw 游戏库、1 Steam 大屏幕（主页还是游戏库，被当主页打开时转去 Steam）、2 Xbox 应用、3 桌面（不进全屏体验）。</summary>
     private string[] ObHomeNames => new[] { L("游戏库", "Library"), L("Steam 大屏幕", "Steam Big Picture"), "Xbox", L("桌面", "Desktop") };
 
-    /// <summary>主页页的焦点：0 = 主页选项，1..4 = 设置行，5 = 继续。</summary>
+    /// <summary>主页页的焦点：0 = 主页选项，1..ObRows.Length = 设置行，ObGo = 继续。</summary>
+    private const int ObGo = 4;
     private (string Name, string[] Values, Func<int> Get, Action<int> Set)[] ObRows => new (string, string[], Func<int>, Action<int>)[]
     {
         (L("界面音效", "UI sounds"), new[] { L("开", "On"), L("关", "Off") }, () => _prefs.Sounds ? 0 : 1, v => { SaveUi(_prefs with { Sounds = v == 0 }); ApplyHomeAudio(); }),
         (L("背景音乐", "Music"), new[] { L("开", "On"), L("关", "Off") }, () => _prefs.MusicEnabled ? 0 : 1, v => { SaveUi(_prefs with { MusicEnabled = v == 0 }); ApplyHomeAudio(); }),
         (L("手柄震动", "Haptics"), new[] { L("开", "On"), L("关", "Off") }, () => _prefs.NavHaptics ? 0 : 1, v => SaveUi(_prefs with { NavHaptics = v == 0 })),
-        (L("开机先显示", "Open to"), new[] { L("游戏库", "Library"), L("控制中心", "Control center") }, () => _prefs.Boot == BootTarget.ControlCenter ? 1 : 0,
-            v => SaveUi(_prefs with { Boot = v == 1 ? BootTarget.ControlCenter : BootTarget.Library })),
+        // 「开机先显示」去掉了（11-26 jinyu：打开后一律进游戏库）
     };
 
     private void ObBuildHome()
@@ -660,7 +633,7 @@ public sealed partial class WallStage
             _obHovers.Add((new Windows.Foundation.Rect((ObMargin - 24) * _obK, y * _obK, ObRowW * _obK, ObRowH * _obK), idx + 1));
         }
         float by = ry + rows.Length * ObRowH + 48;
-        ObButton(ObMargin, by, ObKind.Primary, () => L("继续", "Continue"), () => _obFocus == 5, () => true, () => { _obFocus = 5; ObActivate(); }, 5);
+        ObButton(ObMargin, by, ObKind.Primary, () => L("继续", "Continue"), () => _obFocus == ObGo, () => true, () => { _obFocus = ObGo; ObActivate(); }, ObGo);
     }
 
     /// <summary>主页选项：选中且聚焦 = 白色实心圆；选中没聚焦 = 浅色玻璃圆；没选中 = 深色圆、图标变淡。图标用各自平台的标志。</summary>
@@ -921,7 +894,7 @@ public sealed partial class WallStage
                 if (!h)
                 {
                     int f = _obFocus + d;
-                    if (f is < 0 or > 5) { Cue(Sfx.Bump); return; }
+                    if (f < 0 || f > ObGo) { Cue(Sfx.Bump); return; }
                     _obFocus = f; ObRepaint(); return;
                 }
                 if (_obFocus == 0)
@@ -930,7 +903,7 @@ public sealed partial class WallStage
                     if (next < 0 || next >= ObHomeCount) { Cue(Sfx.Bump); return; }
                     ObSetHome(next); return;
                 }
-                if (_obFocus is >= 1 and <= 4)
+                if (_obFocus >= 1 && _obFocus < ObGo)
                 {
                     var r = ObRows[_obFocus - 1];
                     int v = r.Get() + d;
@@ -978,7 +951,7 @@ public sealed partial class WallStage
                 }
                 Cue(Sfx.Bump); return;
             case ObStep.Home:
-                if (_obFocus < 5) { _obFocus++; ObRepaint(); return; }
+                if (_obFocus < ObGo) { _obFocus++; ObRepaint(); return; }
                 Cue(Sfx.DetailIn); ObShowPage(ObStep.Prepare, 1); return;
             case ObStep.Prepare:
                 Cue(Sfx.Bump); return;
@@ -1073,7 +1046,8 @@ public sealed partial class WallStage
     {
         bool installed = await ObInstallStepAsync("agent");
         if (!installed) return false;
-        if (!await ObInstallStepAsync("sleep") || !await ObInstallStepAsync("edge-swipe") || !await ObInstallStepAsync("shell")) return false;
+        // 12-16 按键测试：11-25 去掉游戏模式时安装脚本已经没有 edge-swipe / shell 两步了，这里还在等 → 首次设置的「后台」一步永远失败
+        if (!await ObInstallStepAsync("sleep")) return false;
         if (_obAgentReady != null && _obAgentReady.Task.IsCompleted && _obAgentReady.Task.Result) return true;
         long until = NowMs + 30000;
         while (NowMs < until && _ob != null)
@@ -1128,19 +1102,4 @@ public sealed partial class WallStage
         catch (Exception ex) { Log.Warn($"oobe: set home: {ex.Message}"); }
     }
 
-    private static bool ServiceInstalled(string name)
-    {
-        try { using var k = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{name}"); return k != null; }
-        catch { return false; }
-    }
-
-    private static bool PackageRegistered(string familyPrefix)
-    {
-        try
-        {
-            using var k = Registry.CurrentUser.OpenSubKey(@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages");
-            return k?.GetSubKeyNames().Any(n => n.StartsWith(familyPrefix, StringComparison.OrdinalIgnoreCase)) == true;
-        }
-        catch { return false; }
-    }
 }
