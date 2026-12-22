@@ -47,4 +47,48 @@ public sealed partial class WallStage
         catch (Exception ex) { Log.Error("recach", ex); }
         Log.Info("recach done");
     }
+
+    /// <summary>
+    /// 切游戏时成就面板常驻自测（--state=recachsw，只读）：慢切（每次等内容换完）、快切（150 ms 一下）各录一段，
+    /// 同时每 15 ms 记一次面板不透明度和里面两张内容的不透明度，最后焦点回到第一张。
+    /// </summary>
+    internal async Task RecAchSwitchAsync()
+    {
+        await Task.Delay(4500);
+        string dir = Path.Combine(App.CacheDir, "rec");
+        try
+        {
+            if (_cs?.Page is not { Rw: not null } p || !_ri.TryGetValue(p, out var ri)) throw new InvalidOperationException("not row home");
+            Log.Info($"recachsw start: {p.Items.Count} games, up={ri.AchRect != null} opacity={ri.Ach.Opacity:0.00} glass={RwGlass}");
+            async Task Run(string name, Direction d, int count, int gap, int tail)
+            {
+                // 只录面板这一块（四周多留 40），整屏原图存不下这么多帧
+                double k = HostWindow.AppWindow.Size.Width / (double)CsW;
+                var r = new FrameRecorder { Full = true, Crop = new Windows.Foundation.Rect(Math.Floor((RiAchP.X - 40) * k), Math.Floor((RiAchP.Y - 40) * k), Math.Ceiling((RiAchP.W + 78) * k), Math.Ceiling((RiAchP.H + 80) * k)) };
+                if (!r.Start(HostWindow)) { Log.Warn("recachsw: recorder"); return; }
+                long m = System.Diagnostics.Stopwatch.GetTimestamp();
+                float min = 1; int gone = 0, swaps = 0; int cur = ri.AchCur; bool stop = false;
+                async Task Watch()
+                {
+                    while (!stop)
+                    {
+                        min = MathF.Min(min, ri.Ach.Opacity);
+                        if (ri.AchRect == null) gone++;
+                        if (ri.AchCur != cur) { cur = ri.AchCur; swaps++; }
+                        await Task.Delay(15);
+                    }
+                }
+                var w = Watch();
+                for (int i = 0; i < count; i++) { Move(d); await Task.Delay(gap); }
+                await Task.Delay(tail);
+                stop = true; await w;
+                Log.Info($"recachsw {name}: sel={p.Sel} title={ri.AchItem?.Title} body={ri.AchBodyKey} swaps={swaps} minPanel={min:0.00} gone={gone} frames={await r.StopAndSaveAsync(Path.Combine(dir, "achsw-" + name), m)}");
+            }
+            await Run("slow", Direction.Right, 4, 900, 300);
+            await Run("fast", Direction.Right, 8, 150, 1200);
+            await Run("back", Direction.Left, 12, 220, 1200);
+        }
+        catch (Exception ex) { Log.Error("recachsw", ex); }
+        Log.Info("recachsw done");
+    }
 }

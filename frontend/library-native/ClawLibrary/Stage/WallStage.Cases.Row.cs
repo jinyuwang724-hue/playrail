@@ -531,18 +531,13 @@ public sealed partial class WallStage
     /// 按覆盖率抗锯齿的边；再把图标和文字画上去。坐标都是设计单位，像素 = 设计单位 × R。
     /// </summary>
     private void RwPanel(RwChrome rw, ref CompositionDrawingSurface? surf, SpriteVisual sprite,
-        (float X, float Y, float W, float H, float R, int Kind) p, float R, Action<CanvasDrawingSession> content, Vector2 at = default)
+        (float X, float Y, float W, float H, float R, int Kind) p, float R, Action<CanvasDrawingSession>? content, Vector2 at = default)
     {
         // at：面板所在容器到屏幕的位移（静止时）。首页顶栏、成就面板的容器就是整屏，at = 0；
         // 往下滑的那部分页面（WallStage.HomeDown.cs）里的卡片挂在各自的排里，取背后亮度时要加上它。
         var dev = G.Device;
-        float pad = RwPanelPad;
         bool glass = RwGlass;   // 液态玻璃（WallStage.LiquidGlass.cs）：这里只画高光，玻璃本体垫在下面
-        int x0 = (int)Math.Floor((p.X - pad) * R), y0 = (int)Math.Floor((p.Y - pad) * R);
-        int x1 = (int)Math.Ceiling((p.X + p.W + pad) * R), y1 = (int)Math.Ceiling((p.Y + p.H + pad) * R);
-        // 磨砂要从壁纸像素里取，只能画在壁纸范围内；玻璃只画高光，在哪儿都行
-        if (!glass) { x0 = Math.Max(0, x0); y0 = Math.Max(0, y0); x1 = Math.Min((int)rw.Sharp!.SizeInPixels.Width, x1); y1 = Math.Min((int)rw.Sharp.SizeInPixels.Height, y1); }
-        int w = x1 - x0, h = y1 - y0;
+        var (x0, y0, w, h) = RwPanelPx(rw, p, R);
         if (w <= 0 || h <= 0) return;
         byte[] soft = glass ? Array.Empty<byte>() : rw.Soft!.GetPixelBytes(x0, y0, w, h);
         var outPx = new byte[w * h * 4];
@@ -638,29 +633,47 @@ public sealed partial class WallStage
         {
             ds.Clear(Colors.Transparent);
             ds.DrawImage(bmp);
-            ds.Transform = Matrix3x2.CreateTranslation(-x0 / R, -y0 / R) * Matrix3x2.CreateScale(R);
-            ds.Antialiasing = CanvasAntialiasing.Antialiased;
-            if (lgB > 0.02f)
-            {
-                // 亮底上的白字 / 图标垫一层淡阴影（苹果在亮内容上的做法），先画进一张离屏图再取影子。
-                // 12-05：原来画进命令列表、再画两遍（影子效果 + 原样）——内容里有 CreateLayer（速览卡的新闻题图、好友头像、成就图标的圆角裁剪）时，
-                // D2D 报「层资源在任何时间点仅可以使用一次」（0x88990013），没有托管栈、直接闪退（jinyu 屏保醒来后往下滑两次）。离屏图里的层画完就结束了。
-                using var cl = new CanvasRenderTarget(dev, w, h, 96);
-                var t = ds.Transform;   // 内容里有按 ds.Transform 取缩放的（RwFocusCircle 等），离屏图沿用同一个变换，画回来时用单位变换
-                using (var cds = cl.CreateDrawingSession()) { cds.Clear(Colors.Transparent); cds.Transform = t; cds.Antialiasing = CanvasAntialiasing.Antialiased; content(cds); }
-                ds.Transform = Matrix3x2.Identity;
-                using var shadow = new ShadowEffect { Source = cl, BlurAmount = 3f * R, ShadowColor = Color.FromArgb((byte)(170 * lgB), 0, 0, 0) };
-                ds.DrawImage(shadow, 0, R);
-                ds.DrawImage(cl);
-                ds.Transform = t;
-            }
-            else content(ds);
+            if (content != null) RwPanelContent(ds, x0, y0, w, h, R, lgB, content);
         }
         ((CompositionSurfaceBrush)sprite.Brush).Surface = surf;
         sprite.Size = new Vector2(w / R, h / R);
         sprite.Offset = new Vector3(x0 / R, y0 / R, 0);
         LiveFrostSync(sprite, live, p, R, rw);
         GlassSync(sprite, p, R, rw, at, src: RwBigCap && sprite == rw.PanelR ? RwBigCapSrc : null);
+    }
+
+    /// <summary>一块面板的画布（像素）：四周多留 RwPanelPad。</summary>
+    private (int X0, int Y0, int W, int H) RwPanelPx(RwChrome rw, (float X, float Y, float W, float H, float R, int Kind) p, float R)
+    {
+        float pad = RwPanelPad;
+        int x0 = (int)Math.Floor((p.X - pad) * R), y0 = (int)Math.Floor((p.Y - pad) * R);
+        int x1 = (int)Math.Ceiling((p.X + p.W + pad) * R), y1 = (int)Math.Ceiling((p.Y + p.H + pad) * R);
+        // 磨砂要从壁纸像素里取，只能画在壁纸范围内；玻璃只画高光，在哪儿都行
+        if (!RwGlass) { x0 = Math.Max(0, x0); y0 = Math.Max(0, y0); x1 = Math.Min((int)rw.Sharp!.SizeInPixels.Width, x1); y1 = Math.Min((int)rw.Sharp.SizeInPixels.Height, y1); }
+        int w = x1 - x0, h = y1 - y0;
+        return (x0, y0, w, h);
+    }
+
+    /// <summary>面板里的字和图标（坐标是设计单位）。lgB = 背后有多亮：亮底上垫一层淡阴影。</summary>
+    private static void RwPanelContent(CanvasDrawingSession ds, int x0, int y0, int w, int h, float R, float lgB, Action<CanvasDrawingSession> content)
+    {
+        ds.Transform = Matrix3x2.CreateTranslation(-x0 / R, -y0 / R) * Matrix3x2.CreateScale(R);
+        ds.Antialiasing = CanvasAntialiasing.Antialiased;
+        if (lgB > 0.02f)
+        {
+            // 亮底上的白字 / 图标垫一层淡阴影（苹果在亮内容上的做法），先画进一张离屏图再取影子。
+            // 12-05：原来画进命令列表、再画两遍（影子效果 + 原样）——内容里有 CreateLayer（速览卡的新闻题图、好友头像、成就图标的圆角裁剪）时，
+            // D2D 报「层资源在任何时间点仅可以使用一次」（0x88990013），没有托管栈、直接闪退（jinyu 屏保醒来后往下滑两次）。离屏图里的层画完就结束了。
+            using var cl = new CanvasRenderTarget(ds.Device, w, h, 96);
+            var t = ds.Transform;   // 内容里有按 ds.Transform 取缩放的（RwFocusCircle 等），离屏图沿用同一个变换，画回来时用单位变换
+            using (var cds = cl.CreateDrawingSession()) { cds.Clear(Colors.Transparent); cds.Transform = t; cds.Antialiasing = CanvasAntialiasing.Antialiased; content(cds); }
+            ds.Transform = Matrix3x2.Identity;
+            using var shadow = new ShadowEffect { Source = cl, BlurAmount = 3f * R, ShadowColor = Color.FromArgb((byte)(170 * lgB), 0, 0, 0) };
+            ds.DrawImage(shadow, 0, R);
+            ds.DrawImage(cl);
+            ds.Transform = t;
+        }
+        else content(ds);
     }
 
     private static readonly Color RwWhite = Color.FromArgb(255, 0xfa, 0xfa, 0xfa);

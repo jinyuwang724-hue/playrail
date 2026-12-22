@@ -33,6 +33,11 @@ public sealed partial class WallStage
     private sealed class RiState
     {
         public SpriteVisual Ident = null!, Shade = null!, Pool = null!, Ach = null!, Top = null!, Floor = null!;
+        /// <summary>成就面板里的内容（字、图标、进度），挂在 Ach 里面：换游戏时两张交叉淡换，面板本身不动。AchCur = 正在显示哪张。</summary>
+        public readonly SpriteVisual[] AchBody = new SpriteVisual[2];
+        public readonly CompositionDrawingSurface?[] AchBodySurf = new CompositionDrawingSurface?[2];
+        public int AchCur;
+        public string AchBodyKey = "";
         public CompositionDrawingSurface? IdentSurf, ShadeSurf, PoolSurf, AchSurf, TopSurf;
         public string Key = "";
         public int Seq;
@@ -62,6 +67,12 @@ public sealed partial class WallStage
         page.Content.Children.InsertAtBottom(ri.Pool);
         page.Content.Children.InsertAtBottom(ri.Ach);
         ri.Ach.Opacity = 0;
+        for (int i = 0; i < 2; i++)
+        {
+            ri.AchBody[i] = Sp();
+            ri.AchBody[i].Opacity = i == ri.AchCur ? 1 : 0;
+            ri.Ach.Children.InsertAtTop(ri.AchBody[i]);
+        }
         RiPaintShade(ri);
         RiPaintPool(ri, null);
         ri.Ident.Opacity = 0;
@@ -72,7 +83,7 @@ public sealed partial class WallStage
     private void RiDispose(CsPage page)
     {
         if (!_ri.Remove(page, out var ri)) return;
-        foreach (var s in new[] { ri.IdentSurf, ri.ShadeSurf, ri.PoolSurf, ri.AchSurf, ri.TopSurf }) s?.Dispose();
+        foreach (var s in new[] { ri.IdentSurf, ri.ShadeSurf, ri.PoolSurf, ri.AchSurf, ri.TopSurf, ri.AchBodySurf[0], ri.AchBodySurf[1] }) s?.Dispose();
         foreach (var r in ri.AchRecent) r.Icon?.Dispose();
     }
 
@@ -287,10 +298,10 @@ public sealed partial class WallStage
         }
         if (ri.Seq != seq || page.Rw is not { Disposed: false }) { logo?.Dispose(); FreeIcons(); return; }
         ri.Key = key;
-        // 先淡出、换内容、再从下面 12 浮上来淡入
+        // 片名先淡出、换内容、再从下面 12 浮上来淡入；成就面板一直在，只有里面的内容交叉淡换（12-22 jinyu：切游戏时面板不要消失又出现）
         bool had = ri.Ident.Opacity > 0.01f;
         double outMs = had && !Reduced ? 120 : 0;
-        if (outMs > 0) { ri.Ident.StartAnimation("Opacity", CsS(0, outMs, CsQuart)); ri.Ach.StartAnimation("Opacity", CsS(0, outMs, CsQuart)); }
+        if (outMs > 0) ri.Ident.StartAnimation("Opacity", CsS(0, outMs, CsQuart));
         After(outMs, () =>
         {
             if (ri.Seq != seq) { logo?.Dispose(); FreeIcons(); return; }
@@ -302,11 +313,20 @@ public sealed partial class WallStage
             ri.AchSet = hasAch ? ach : null;
             ri.AchItem = g;
             ri.AchRecent = recent;
-            ri.Ach.StopAnimation("Offset");
-            // 已经淡出了：先把不透明度落成 0，重画时玻璃底图直接换成新背景（不用跟着背景淡换，见 GlassSync）
-            if (!Reduced) { ri.Ach.StopAnimation("Opacity"); ri.Ach.Opacity = 0; }
+            bool achUp = g != null && ri.AchRect != null;   // 面板已经在屏幕上：只换内容
             bool painted = false;
-            try { painted = RiPaintAch(page, ri); } catch (Exception ex) { Log.Warn($"ach panel: {ex.Message}"); }
+            try
+            {
+                if (achUp) painted = RiPaintAchBody(page, ri, swap: true);
+                else
+                {
+                    // 第一次出来：先把不透明度落成 0 再画，玻璃底图直接用新背景（见 GlassSync）
+                    ri.Ach.StopAnimation("Offset");
+                    if (!Reduced) { ri.Ach.StopAnimation("Opacity"); ri.Ach.Opacity = 0; }
+                    painted = RiPaintAch(page, ri);
+                }
+            }
+            catch (Exception ex) { Log.Warn($"ach panel: {ex.Message}"); }
             // 光台换成这款封面的颜色：先压暗再亮回来，颜色不会硬切
             if (RwCardFocus(page) && !Reduced)
             {
@@ -315,14 +335,15 @@ public sealed partial class WallStage
                 ri.Pool.StartAnimation("Opacity", CsS(0.95f, 420, CsQuart));
             }
             else RiPaintPool(ri, colors);
-            if (g == null) { ri.Ach.Opacity = 0; return; }
+            if (g == null) { ri.Ach.StopAnimation("Opacity"); ri.Ach.Opacity = 0; ri.AchRect = null; return; }   // 一款游戏都没有
             var at = new Vector3(RiX - RiPad, RiY - RiPad, 0);
             var achAt = ri.Ach.Offset;
             bool achShow = painted;
-            if (Reduced) { ri.Ident.Offset = at; ri.Ident.Opacity = 1; ri.Ach.Offset = achAt; ri.Ach.Opacity = achShow ? 1 : 0; return; }
+            if (Reduced) { ri.Ident.Offset = at; ri.Ident.Opacity = 1; if (!achUp) { ri.Ach.Offset = achAt; ri.Ach.Opacity = achShow ? 1 : 0; } return; }
             ri.Ident.Offset = at + new Vector3(0, 12, 0);
             ri.Ident.StartAnimation("Offset", CsV3(at, 380, CsQuart));
             ri.Ident.StartAnimation("Opacity", CsS(1, 260, CsQuart));
+            if (achUp) return;
             ri.Ach.StopAnimation("Opacity");
             ri.Ach.Opacity = 0;
             if (achShow)
@@ -358,15 +379,58 @@ public sealed partial class WallStage
     {
         ri.AchRect = null;
         if (ri.AchItem == null || page.Rw is not { Disposed: false, Sharp: not null, Soft: not null } rw) return false;
+        LgOn = RwGlass;
+        RwPanel(rw, ref ri.AchSurf, ri.Ach, RiAchP, rw.Raster > 0 ? rw.Raster : CsRaster, null);
+        RiPaintAchBody(page, ri, swap: false);
+        ri.AchRect = new Windows.Foundation.Rect(RiAchP.X, RiAchP.Y, RiAchP.W, RiAchP.H);
+        return true;
+    }
+
+    /// <summary>成就面板的位置：大小固定成三行的高度，换游戏时面板不跳。</summary>
+    private static readonly (float X, float Y, float W, float H, float R, int Kind) RiAchP =
+        (RiAchR - RiAchW, RiBottom - RiAchPanelH(RiAchRows), RiAchW, RiAchPanelH(RiAchRows), 36f, 0);
+
+    /// <summary>
+    /// 只画成就面板里面的内容。swap = 换了游戏：画到另一张上，和旧的交叉淡换；否则（背景换了、第一次出来）在原来那张上重画。
+    /// </summary>
+    private bool RiPaintAchBody(CsPage page, RiState ri, bool swap)
+    {
+        if (ri.AchItem is not { } item || page.Rw is not { Disposed: false, Sharp: not null, Soft: not null } rw) return false;
         var ach = ri.AchSet is { Total: > 0 } a0 ? a0 : null;
         var recent = ach == null ? new List<(Achievement A, CanvasBitmap? Icon)>() : ri.AchRecent;
-        // 大小固定成三行的高度：换游戏时面板不跳
-        float w = RiAchW, h = RiAchPanelH(RiAchRows), x = RiAchR - w, y = RiBottom - h;
+        var (x, y, w, h, _, _) = RiAchP;
         float R = rw.Raster > 0 ? rw.Raster : CsRaster;
         LgOn = RwGlass;
         var (ink, _) = CgPillInk(rw, x, y, w, h, R);
         var sub = Color.FromArgb(150, ink.R, ink.G, ink.B);
-        RwPanel(rw, ref ri.AchSurf, ri.Ach, (x, y, w, h, 36f, 0), R, ds =>
+        // 两款都没有成就（都是「无成就」）时内容一样，不用淡换
+        string bodyKey = ach == null ? "none" : $"{item.Id}|{ach.Unlocked}/{ach.Total}";
+        bool fade = swap && !Reduced && bodyKey != ri.AchBodyKey;
+        ri.AchBodyKey = bodyKey;
+        int cur = fade ? 1 - ri.AchCur : ri.AchCur;
+        var (px0, py0, pw, ph) = RwPanelPx(rw, RiAchP, R);
+        ref var surf = ref ri.AchBodySurf[cur];
+        if (surf == null || (int)surf.Size.Width != pw || (int)surf.Size.Height != ph) { surf?.Dispose(); surf = G.Surface(pw, ph); }
+        using (var ds0 = CanvasComposition.CreateDrawingSession(surf))
+        {
+            ds0.Clear(Colors.Transparent);
+            RwPanelContent(ds0, px0, py0, pw, ph, R, RwGlass ? LgBright(rw, x, y, w, h, R) : 0, Draw);
+        }
+        var body = ri.AchBody[cur];
+        ((CompositionSurfaceBrush)body.Brush).Surface = surf;
+        body.Size = new Vector2(pw / R, ph / R);
+        if (fade)
+        {
+            var old = ri.AchBody[ri.AchCur];
+            ri.AchCur = cur;
+            body.StopAnimation("Opacity");
+            body.Opacity = 0;
+            body.StartAnimation("Opacity", CsS(1, 220, CsQuart));
+            old.StartAnimation("Opacity", CsS(0, 220, CsQuart));
+        }
+        return true;
+
+        void Draw(CanvasDrawingSession ds)
         {
             var dev = ds.Device;
             float l = x + RiAchPad, r = x + w - RiAchPad;
@@ -432,9 +496,7 @@ public sealed partial class WallStage
                 }
                 ry += RiAchRowH;
             }
-        });
-        ri.AchRect = new Windows.Foundation.Rect(x, y, w, h);
-        return true;
+        }
     }
 
     /// <summary>点到首页的成就面板：打开这款游戏的成就页。</summary>
