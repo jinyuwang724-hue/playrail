@@ -79,6 +79,7 @@ public sealed partial class WallStage
         public readonly int[] Top = new int[5]; // 每张速览卡片列表的第一行
         /// <summary>这部分的顶在屏幕上的位置取负：-CsH = 整张页面在最顶（只看得到首页），0 = 这部分的顶贴着屏幕顶，最大 HdScrollEnd。</summary>
         public float ScrollY = -CsH, XCc, XQv, XMd;
+        public readonly Dictionary<List<HdCard>, (float Lo, float Hi, float X, long At)> Swept = new();
         public int ScrollGen;
         public bool Open = true;
         public int Gen;
@@ -259,6 +260,7 @@ public sealed partial class WallStage
             }
         }
         catch (ObjectDisposedException) { }
+        LgMoving(hd.Rw, ms);
         HdHomeGlassAt(hd, y, ms, from);
         if (cull)
         {
@@ -299,11 +301,11 @@ public sealed partial class WallStage
             for (Visual? v = panel; v != null && v != page.Content && v != hd.Rw.Ui && v != page.Root; v = v.Parent) top += v.Offset.Y;
             bool Shown(float sy) => top + h - (sy + CsH) > 0;   // 首页内容层整体上移 ScrollY + CsH
             bool now = Shown(y) || (from is { } f && Shown(f));
-            try { g.Live.Root.IsVisible = now; } catch (ObjectDisposedException) { }
+            try { g.Live.Visible = now; } catch (ObjectDisposedException) { }
             if (now && !Shown(y) && ms > 0)
             {
                 int gen = hd.ScrollGen;
-                After(ms + 30, () => { if (hd.ScrollGen != gen || _hd != hd || g.Live is not { } live) return; try { live.Root.IsVisible = false; } catch (ObjectDisposedException) { } });   // 玻璃这期间可能已经拆掉（12-09 日志里的空引用）
+                After(ms + 30, () => { if (hd.ScrollGen != gen || _hd != hd || g.Live is not { } live) return; try { live.Visible = false; } catch (ObjectDisposedException) { } });   // 玻璃这期间可能已经拆掉（12-09 日志里的空引用）
             }
         }
         static bool Under(Visual v, Visual r) { for (var p = v.Parent; p != null; p = p.Parent) if (p == r) return true; return false; }
@@ -316,9 +318,15 @@ public sealed partial class WallStage
     private void HdDisposeGradually(HdState hd)
     {
         var panels = _glass.Keys.Where(p => { for (var q = p.Parent; q != null; q = q.Parent) if (q == hd.Root) return true; return false; }).ToList();
+        // 12-22：图集里的玻璃只是一格，藏起来不再要放掉中间图，先全藏（不藏的话滑回首页后还要多算半秒）
+        foreach (var p in panels) if (_glass.TryGetValue(p, out var g) && g.Live is { } lv) lv.Visible = false;
         void Next(int i)
         {
-            if (i >= panels.Count) { HdDispose(hd); return; }
+            if (i >= panels.Count)
+            {
+                HdDispose(hd);
+                return;
+            }
             GlassDrop(panels[i]);
             After(24, () => Next(i + 1));
         }
@@ -382,13 +390,18 @@ public sealed partial class WallStage
             content(ds);
             return;
         }
-        RwPanel(hd.Rw, ref surf, v, (x, y, w, h, r, 0), hd.Rw.Raster, ds =>
+        _lgNewHidden = true;
+        try
         {
-            var t = ds.Transform;
-            ds.Transform = Matrix3x2.CreateTranslation(x, y) * t;
-            content(ds);
-            ds.Transform = t;
-        }, at);
+            RwPanel(hd.Rw, ref surf, v, (x, y, w, h, r, 0), hd.Rw.Raster, ds =>
+            {
+                var t = ds.Transform;
+                ds.Transform = Matrix3x2.CreateTranslation(x, y) * t;
+                content(ds);
+                ds.Transform = t;
+            }, at);
+        }
+        finally { _lgNewHidden = false; }
         HdCull(hd);
     }
 
@@ -884,9 +897,25 @@ public sealed partial class WallStage
 
     /// <summary>
     /// 屏幕外的卡片（一排里滚到右边外面的、没滚到的那一排）先把垫的实时玻璃藏起来：每块实时玻璃每帧都要对背景取三次画面，
-    /// 十几块一起取，滑动时只剩 24 帧。按滚动的目标位置判断，留一张卡宽的余量，滚过去之前就显出来。
+    /// 十几块一起取，滑动时只剩 24 帧。按滚动的目标位置判断；横向滚动时把滚动途中扫过的范围都算上（HdSwept），停稳了再收一次
+    /// （12-22：原来不管滚不滚都多留一张卡宽，屏幕外白算 2–3 块，往下滑因此到不了 120 帧）。
     /// </summary>
     internal static bool HdNoCull;   // 自测用：不藏屏幕外的玻璃
+
+    /// <summary>一排卡片最近 0.7 秒里横向滚动到过 / 要去的范围（弹簧还在走，途中经过的卡都得显着）。</summary>
+    private (float Lo, float Hi) HdSwept(HdState hd, List<HdCard> cards, float sx)
+    {
+        long now = Environment.TickCount64;
+        if (!hd.Swept.TryGetValue(cards, out var s)) { hd.Swept[cards] = (sx, sx, sx, 0); return (sx, sx); }
+        if (s.At != 0 && now - s.At > 700) s = (s.X, s.X, s.X, 0);
+        if (MathF.Abs(s.X - sx) > 0.5f)
+        {
+            s = (MathF.Min(s.Lo, sx), MathF.Max(s.Hi, sx), sx, now);
+            After(760, () => { if (_hd == hd) HdCull(hd); });
+        }
+        hd.Swept[cards] = s;
+        return (s.Lo, s.Hi);
+    }
 
     private void HdCull(HdState hd, float? alsoScrollY = null)
     {
@@ -894,12 +923,12 @@ public sealed partial class WallStage
         bool InY(float rowY, float h, float sy) => rowY - sy + h > 0 && rowY - sy < CsH;
         void Row(List<HdCard> cards, float rowY, float sx)
         {
+            var (lo, hi) = HdSwept(hd, cards, sx);
             foreach (var c in cards)
             {
                 if (!_glass.TryGetValue(c.V, out var g) || g.Live == null) continue;
-                float x = c.X - sx;
-                bool on = x + c.W > -c.W && x < CsW + c.W && (InY(rowY, c.H, hd.ScrollY) || (alsoScrollY is { } a && InY(rowY, c.H, a)));
-                try { g.Live.Root.IsVisible = on; } catch (ObjectDisposedException) { }
+                bool on = c.X + c.W - lo > -40 && c.X - hi < CsW + 40 && (InY(rowY, c.H, hd.ScrollY) || (alsoScrollY is { } a && InY(rowY, c.H, a)));
+                try { g.Live.Visible = on; } catch (ObjectDisposedException) { }
             }
         }
         Row(hd.Cc, HdCcY, hd.XCc);
@@ -1229,6 +1258,7 @@ public sealed partial class WallStage
             hd.RowQv.StartAnimation("Offset", RwSpring(new Vector3(-hd.XQv, HdQvY, 0), 300));
             hd.RowMd.StartAnimation("Offset", RwSpring(new Vector3(-hd.XMd, HdMdY, 0), 300));
             foreach (var r in hd.Rows) { r.X = Math.Clamp(r.X, 0, HdRowEnd(r)); r.Box.StartAnimation("Offset", RwSpring(new Vector3(-r.X, r.Y, 0), 300)); }
+            HdCull(hd);
             return true;
         }
         // 点按
@@ -1243,6 +1273,7 @@ public sealed partial class WallStage
         float from = hd.ScrollY;
         hd.ScrollY = y;
         try { hd.Sc.StopAnimation("y"); hd.Sc.InsertScalar("y", y); } catch (ObjectDisposedException) { }
+        LgMoving(hd.Rw, -1);
         HdHomeGlassAt(hd, y, 0, from);
         HdCull(hd, from);
     }
