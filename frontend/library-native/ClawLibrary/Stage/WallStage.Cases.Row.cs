@@ -46,7 +46,7 @@ public sealed partial class WallStage
 
     // 面板（设计单位，按截图实测）：x, y, w, h, 圆角, 种类（0 = 灰色磨砂状态面板，1 = 淡灰圆按钮）
     private static readonly (float X, float Y, float W, float H, float R, int Kind) RwPanelL = (38, 23, 264, 112, 36, 0);   // 不放 LB 提示（11-20 jinyu）：截图里的面板去掉肩键那一格，头像往左挪 64
-    private const float RwPanelRRight = 1882, RwClockW0 = 168;
+    private const float RwPanelRRight = 1882;
     private const float RwPanelPad = 20;   // 面板贴图四周留给投影的边
 
     private sealed class RwChrome
@@ -100,9 +100,6 @@ public sealed partial class WallStage
     private BatteryState _rwBat;
     private SystemInfo.NetState _rwNet;
     private BtIcon _rwBt;
-    /// <summary>蓝牙图标和 Wi-Fi 的间距；蓝牙开着时右面板往左多长「图标宽 + 间距」。</summary>
-    private const float RwBtGap = 26;
-    private float RwRightExtra(RwChrome? rw) => rw is { Bt: > BtIcon.Off } ? RwBtWidth(rw.Bt, _rwBtPhase >= 0) + RwBtGap : 0;
     /// <summary>从面板切页签：新页面一建好焦点就停在面板上（不跳回封面）。</summary>
     private bool _rwPanelNext;
 
@@ -452,7 +449,7 @@ public sealed partial class WallStage
     {
         var b = rw.Bat; var n = rw.Net;
         var now = DateTime.Now;
-        return $"{_cs?.Tab}|{now:hh:mm tt}|{b.Percent}|{b.Charging}|{n.Online}|{n.Wlan}|{rw.Bt}|{_rwBtPhase}|{_avatar != null}|{CsRaster}";
+        return $"{_cs?.Tab}|{now:hh:mm tt}|{b.Percent}|{b.Charging}|{b.OnAc}|{b.HasBattery}|{n.Online}|{n.Wlan}|{rw.Bt}|{_rwBtPhase}|{_avatar != null}|{CsRaster}";
     }
 
     private static string RwClock(DateTime t) => $"{(t.Hour % 12 == 0 ? 12 : t.Hour % 12)}:{t.Minute:00}";
@@ -468,9 +465,8 @@ public sealed partial class WallStage
         string clock = RwClock(now), ampm = now.Hour < 12 ? "上午" : "下午";
         // 时间变宽 / 变窄时右面板向左长（右边缘固定），里面的东西跟着整体平移
         float clockW = RwClockWidth(dev, clock, ampm);
-        float dx = MathF.Round(clockW - RwClockW0);
-        float bx = RwRightExtra(rw);   // 蓝牙开着：面板再往左长一格，Wi-Fi / 电量 / 时间不动
-        var panelR = (X: 1496 - dx - bx, Y: 23f, W: 386 + dx + bx, H: 112f, R: 36f, Kind: 0);
+        var lay = RwRightLayout(rw, clockW);   // 各项按看得见的边缘等距，见 WallStage.Cases.RowRight.cs
+        var panelR = (X: lay.Left, Y: 23f, W: RwPanelRRight - lay.Left, H: 112f, R: 36f, Kind: 0);
         if (RwBigCap) panelR = (X: SpL1, Y: SpT, W: SpR - SpL1, H: SpH1, R: SpRad, Kind: 0);   // 12-11 实验：胶囊本身拉到快捷面板大小
         LgOn = RwGlass;
         if (LgOn) LgDecidePage(rw, page);   // 12-03：整页玻璃统一浅字（LgInk 先看它）
@@ -479,9 +475,9 @@ public sealed partial class WallStage
         RwPanel(rw, ref rw.LSurf, rw.PanelL, RwPanelL, R, ds => RwDrawLeft(ds, rw));
         LgInkOverride = LgOn ? LgInk(rw, panelR.X, panelR.Y, panelR.W, panelR.H, R).Ink : null;
         // 只按时钟文字正后方的磨砂像素算对比度（整块面板求均值会在左亮右暗/中灰壁纸上误判成深字）
-        Color? ink = !CocoonPalette.Dark && RwClockNeedsLightInk(rw, 1680 - dx, 54, clockW + 12, 46, R) ? Color.FromArgb(255, 0xF6, 0xF7, 0xFA) : null;
+        Color? ink = !CocoonPalette.Dark && RwClockNeedsLightInk(rw, lay.TimeX - 4, 54, clockW + 12, 46, R) ? Color.FromArgb(255, 0xF6, 0xF7, 0xFA) : null;
         if (LgOn) ink = LgInkOverride;
-        RwPanel(rw, ref rw.RSurf, rw.PanelR, panelR, R, ds => { if (!(RwBigCap && RwBigCapBare)) RwDrawRight(ds, rw, -dx, clock, ampm, ink); });
+        RwPanel(rw, ref rw.RSurf, rw.PanelR, panelR, R, ds => { if (!(RwBigCap && RwBigCapBare)) RwDrawRight(ds, rw, clock, ampm, ink); });
         LgInkOverride = null;
         CgPaint(page);   // 排序 / 筛选胶囊是同一种磨砂，壁纸换了跟着重取
         RiRepaintAch(page);   // 右侧成就面板也是这种磨砂
@@ -759,15 +755,14 @@ public sealed partial class WallStage
 
     private Microsoft.Graphics.Canvas.Svg.CanvasSvgDocument? _rwSteamSvg;
 
-    private void RwDrawRight(CanvasDrawingSession ds, RwChrome rw, float shift, string clock, string ampm, Color? ink = null)
+    private void RwDrawRight(CanvasDrawingSession ds, RwChrome rw, string clock, string ampm, Color? ink = null)
     {
         var dev = ds.Device;
-        var t0 = ds.Transform;
-        ds.Transform = Matrix3x2.CreateTranslation(shift, 0) * t0;
+        var lay = RwRightLayout(rw, RwClockWidth(dev, clock, ampm));
         // Wi-Fi：右下一个点 + 三段四分之一圆弧（圆心 = 点，半径 11 / 20 / 29.5，线宽 5.2）
         var net = rw.Net;
         bool on = net.Online || net.Wlan || net.Wired;
-        var wc = new Vector2(1573.2f, 93.8f);
+        var wc = new Vector2(lay.WifiX + RwWifiDot, 93.8f);
         using (var pb = new CanvasPathBuilder(dev))
         {
             foreach (float r in new[] { 11f, 20f, 29.5f })
@@ -786,9 +781,9 @@ public sealed partial class WallStage
             ds.FillGeometry(all, wb);
         }
         // 蓝牙：Wi-Fi 左边，开着才画（全套图标见 WallStage.Cases.RowBt.cs）
-        RwDrawBt(ds, rw.Bt, _rwBtPhase, 1543.7f - RwBtGap);
+        RwDrawBt(ds, rw.Bt, _rwBtPhase, lay.BtX);
         // 电量（12-12 jinyu 选的 B 第二轮，见 WallStage.Cases.RowBattery.cs）：本体 48×30 设计单位 × 0.9，竖向中心 79
-        RwDrawBattery(ds, rw.Bat, 1605, 79 - RbH * 0.9f / 2, 0.9f);
+        RwDrawBattery(ds, rw.Bat, lay.BatX + RbEdge * RwBatK, 79 - RbH * RwBatK / 2, RwBatK);
         // 时间：Poppins SemiBold 39（数字顶 66、底 93），后面「上午 / 下午」PingFang 37.5，间距 11
         using var f1 = new CanvasTextFormat { FontFamily = RwPoppins, FontSize = 39, FontWeight = new Windows.UI.Text.FontWeight(600) };
         using var f2 = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 37.5f };
@@ -796,8 +791,8 @@ public sealed partial class WallStage
         using var l2 = new CanvasTextLayout(dev, ampm, f2, 1000, 100);
         // 按墨迹定位（截图实测：数字底 93，「上午」底 96）；LineMetrics 在裁剪发布里取不到
         var d1 = l1.DrawBounds; var d2 = l2.DrawBounds;
-        float tx1 = 1683.5f - (float)d1.X, ty1 = 93 - (float)(d1.Y + d1.Height);
-        float tx2 = 1683.5f + (float)d1.Width + 16.5f - (float)d2.X, ty2 = 96 - (float)(d2.Y + d2.Height);
+        float tx1 = lay.TimeX - (float)d1.X, ty1 = 93 - (float)(d1.Y + d1.Height);
+        float tx2 = lay.TimeX + (float)d1.Width + 16.5f - (float)d2.X, ty2 = 96 - (float)(d2.Y + d2.Height);
         if (ink != null)
         {
             // 亮色磨砂切白字时补一层极轻暗托底，遇高光斑点依然清晰
@@ -807,7 +802,6 @@ public sealed partial class WallStage
         }
         ds.DrawTextLayout(l1, tx1, ty1, ink ?? RwInk);
         ds.DrawTextLayout(l2, tx2, ty2, ink ?? RwInk);
-        ds.Transform = t0;
     }
 
     // ---------------- 焦点框：四角括号 ----------------
