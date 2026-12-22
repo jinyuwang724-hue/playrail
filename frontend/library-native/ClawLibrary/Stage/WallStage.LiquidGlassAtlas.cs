@@ -15,7 +15,7 @@ public sealed partial class WallStage
 {
     /// <summary>false = 每块玻璃各自一层（对比用）。</summary>
     internal static bool LgAtlasOn = true;
-    private static float LgAtlasSigma => LgBlurDp * 0.25f * RwDp + LgBlurPlusDp * RwDp;   // LgAdapt 能给出的最小半径
+    private static float LgAtlasSigma => (LgBlurDp * 0.25f * RwDp + LgBlurPlusDp * RwDp);   // LgAdapt 能给出的最小半径
     private static float LgAtlasPad => MathF.Ceiling(3 * LgAtlasSigma) + 2;
 
     private sealed class GlassAtlas
@@ -65,7 +65,7 @@ public sealed partial class WallStage
         catch (ObjectDisposedException) { }
     }
 
-    private const float LgAtlasW = 1700, LgAtlasStep = 512;
+    private const float LgAtlasW = 2200, LgAtlasStep = 256;
 
     /// <summary>
     /// 只给显示着的玻璃留格子：往下滑那部分连商店一共 46 块，都留着的话图集有 3000–5000 高，整张都要模糊（收回首页只有 75–83 帧）。
@@ -97,7 +97,7 @@ public sealed partial class WallStage
     }
 
     /// <summary>
-    /// 给一块玻璃找格子：先用空出来的同尺寸格子，没有就接着往后排（一行最宽 1700，隔开的距离够模糊互不串）。
+    /// 给一块玻璃找格子：先用空出来的同尺寸格子，没有就接着往后排（一行最宽 2200，隔开的距离够模糊互不串）。
     /// 已经排好的不动——往下滑时十几块卡片陆续加进来，每加一块全部重排的话图集要反复重新分配，滑到一半会顿。
     /// </summary>
     private void LgAtlasLayout(GlassAtlas a, GlassLive it)
@@ -121,7 +121,7 @@ public sealed partial class WallStage
         LgAtlasFit(a);
     }
 
-    /// <summary>图集的高度按最下面那块取整到 512 的倍数；下面的卡片拆掉以后收回去。</summary>
+    /// <summary>图集的宽高按里面的玻璃取整到 256 的倍数；下面的卡片拆掉以后收回去。</summary>
     private static void LgAtlasFit(GlassAtlas a, bool shrink = false)
     {
         float pad = LgAtlasPad, w = 0, h = 0, last = 0;
@@ -130,8 +130,9 @@ public sealed partial class WallStage
         // 最下面几行整行空了：那里的空格子作废，下次从新的一行开始排
         if (!shrink && a.Surf.SourceSize.Y > 0) { }
         else if (a.Free.RemoveAll(f => f.At.Y > last) > 0 || a.Y > last) { a.Y = h + pad; a.X = pad; a.Row = 0; }
-        var size = new Vector2(LgAtlasW, MathF.Ceiling((h + pad) / LgAtlasStep) * LgAtlasStep);
-        if (a.Surf.SourceSize == size || (!shrink && size.Y < a.Surf.SourceSize.Y)) return;
+        var size = new Vector2(MathF.Ceiling((w + pad) / LgAtlasStep) * LgAtlasStep, MathF.Ceiling((h + pad) / LgAtlasStep) * LgAtlasStep);
+        if (!shrink) size = Vector2.Max(size, a.Surf.SourceSize);
+        if (a.Surf.SourceSize == size) return;
         a.Root.Size = size; a.Layer.Size = size; a.Surf.SourceSize = size;
     }
 

@@ -27,6 +27,7 @@ public sealed partial class WallStage
     private static bool LgLiveOn = true;
     private const float LgRingStep = 1.25f;   // 三套环（色散）时 0.75 px 一圈帧数掉到约 30，1.25 px 看不出台阶
 
+    internal static bool LgDbgTrackAll;   // 自测：藏着的也跟（原来的做法），对比帧数用
     private sealed class GlassLive
     {
         public required ContainerVisual Root;
@@ -43,7 +44,23 @@ public sealed partial class WallStage
         public Vector2 AtlasAt, AtlasCell;
         public float AtlasScale = 1;
         /// <summary>显示 / 藏起来；图集里的那一格跟着，藏着的不画。</summary>
-        public bool Visible { get => Root.IsVisible; set { Root.IsVisible = value; if (Atlas != null) { Layer.IsVisible = value; Atlas.Owner.LgAtlasShow(this, value); } } }
+        public bool Visible { get => Root.IsVisible; set { Root.IsVisible = value; if (Atlas != null) { Layer.IsVisible = value; Atlas.Owner.LgAtlasShow(this, value); } Track(value); } }
+        /// <summary>
+        /// 跟着面板位置走的表达式（取画面位置、图集里裁不裁）：藏着的停掉。藏着的不画，但表达式照样每帧重算——
+        /// 往下滑那部分连商店四十多块，收回首页时白算三十多块。
+        /// </summary>
+        public Action? Bind;
+        private bool _tracking;
+        public void Track(bool on)
+        {
+            if (LgDbgTrackAll) on = true;
+            if (on == _tracking || Bind == null) return;
+            _tracking = on;
+            if (on) { Bind(); return; }
+            Surf.StopAnimation("SourceOffset"); Pos?.StopAnimation("o");
+            if (Atlas != null) Layer.StopAnimation("Opacity");
+        }
+        public void Rebind() { _tracking = false; Track(Root.IsVisible); }
         public required CompositionVisualSurface Surf;
         public required SpriteVisual Tint;
         public string RingKey = "", FxKey = "", SrcKey = "";
@@ -160,7 +177,7 @@ public sealed partial class WallStage
         clipGeo.CornerRadius = new Vector2(p.R);
         lv.Root.Clip = LgRectClipOn ? LgRoundClip(p, 0) : G.C.CreateGeometricClip(clipGeo);
 
-        string ringKey = $"{p.W:0.#}x{p.H:0.#}r{p.R:0.#}l{mn:0.#}m{m}{(LgRgbOn ? "rgb" + LgRgbMinSide : "")}{(shared ? "s" + lv.Shared!.GetHashCode() : "")}{(LgDbgNoRings ? "nr" : "")}{(LgRingNestedOn ? "n" : LgRingMaskOn ? "k" : "c")}{(LgRingFusedOn ? "f" : "")}{(LgRingT2DOn ? "t" : "")}{(LgSmallT2DOn ? "o" : "")}{(LgShareBrush ? "h" : "")}M{LgRingMax}/{(LgMoveLiteOn ? LgMoveRings : 0)}{(LgPairOn ? "2" : "")}{(LgCenterPlainOn ? "p" : "")}{(LgRingStripsOn ? "s" : "")}";
+        string ringKey = $"{p.W:0.#}x{p.H:0.#}r{p.R:0.#}l{mn:0.#}m{m}{(LgRgbOn ? "rgb" + LgRgbMinSide : "")}{(shared ? "s" + lv.Shared!.GetHashCode() : "")}{(LgDbgNoRings ? "nr" : "")}{(LgRingNestedOn ? "n" : LgRingMaskOn ? "k" : "c")}{(LgRingFusedOn ? "f" : "")}{(LgRingT2DOn ? "t" : "")}{(LgSmallT2DOn ? "o" : "")}{(LgShareBrush ? "h" : "")}M{LgRingMax}{(LgRingCutsOn ? "c" : "")}/{(LgMoveLiteOn ? LgMoveRings : 0)}{(LgPairOn ? "2" : "")}{(LgCenterPlainOn ? "p" : "")}{(LgRingStripsOn ? "s" : "")}";
         if (lv.RingKey != ringKey)
         {
             lv.RingKey = ringKey;
@@ -215,8 +232,8 @@ public sealed partial class WallStage
         var op = G.C.CreateExpressionAnimation("s.Opacity");
         op.SetReferenceParameter("s", panel);
         lv.Root.StartAnimation("Opacity", op);
-        LgBindSource(lv, panel, host, src, new Vector2(d.X, d.Y) - new Vector2(m));
-        LgAtlasCullBind(lv);
+        lv.Bind = () => { LgBindSource(lv, panel, host, src, new Vector2(d.X, d.Y) - new Vector2(m)); LgAtlasCullBind(lv); };
+        lv.Rebind();
         lv.Visible = !_lgNewHidden || lv.Root.IsVisible;
     }
     /// <summary>往下滑那部分画卡片时开着：新玻璃先藏着，由 HdCull 按在不在屏幕上决定显不显（不然屏幕外的几十块先都占上图集）。</summary>
@@ -354,7 +371,8 @@ public sealed partial class WallStage
     {
         var hs = new Vector2(p.W / 2, p.H / 2);
         float r = MathF.Min(p.R, MathF.Min(hs.X, hs.Y)), grR = LgGradRadius(p.R, hs);
-        int n = Math.Clamp((int)MathF.Ceiling(lensH / 3) + 4, lite ? Math.Min(5, LgMoveRings) : 5, lite ? LgMoveRings : LgRingMax);   // 环数（深度按平方分布）
+        var cuts = LgCuts(lensH, lite);
+        int n = cuts.Length;
         var size = new Vector2(p.W, p.H);
         // 等深线上的取样点（相对中心）
         Vector2[] Contour(float t, int perCorner, float edgeStep)
@@ -376,16 +394,14 @@ public sealed partial class WallStage
             return pts.ToArray();
         }
         // 环带的裁剪形状和每圈每通道拟合出的仿射只跟面板尺寸有关：同尺寸的面板（往下滑那部分的一排排卡片）共用一份，不再每块现算
-        string ck = $"{p.W:0.##}x{p.H:0.##}r{p.R:0.##}m{m:0.##}l{lensH:0.###}a{amount:0.###}n{n}R{R:0.###}";
+        string ck = $"{p.W:0.##}x{p.H:0.##}r{p.R:0.##}m{m:0.##}l{lensH:0.###}a{amount:0.###}n{n}{(LgRingCutsOn && !lite ? "c" : "")}R{R:0.###}";
         if (!_lgRingSets.TryGetValue(ck, out var set))
         {
             int mw = Math.Max(1, (int)MathF.Ceiling(p.W * R)), mh = Math.Max(1, (int)MathF.Ceiling(p.H * R));
             set = new LgRingSet { M = new Matrix3x2?[3, n], Path = new CompositionPath[n], Mask = new CompositionDrawingSurface[n], T0 = new float[n], TI = new float[n] };
             for (int i = 0; i < n; i++)
             {
-                // 深度按平方分布：边上偏移变化陡（√ 曲线），切得密；往里变化平缓，切得疏
-                float u0 = i / (float)n, u1 = (i + 1) / (float)n;
-                float t0 = lensH * u0 * u0, t1 = lensH * u1 * u1;
+                float t0 = i == 0 ? 0 : lensH * cuts[i - 1], t1 = lensH * cuts[i];
                 for (int ch = 0; ch < 3; ch++)
                 {
                     var vs = new List<Vector2>(); var us = new List<Vector2>();
@@ -590,6 +606,7 @@ public sealed partial class WallStage
     /// </summary>
     // 12-22：进图集以后反过来，精灵少的快（首页停着：四条 108、整块 120 帧，GPU 有余量）
     internal static bool LgRingStripsOn = false;
+    // 12-23 试过几圈合成一个效果：合成器一个效果最多 4 个输入，同一个输入也不能用两次（「参数错误」），红绿蓝 + 遮罩已经用满，一圈一个是下限。
     private void LgRingsT2D(GlassLive lv, LgRingSet set, int n, Vector2 size, float m, float pr, ContainerVisual box, bool center)
     {
         if (_lgRingT2DFx == null)
@@ -651,11 +668,39 @@ public sealed partial class WallStage
     private CompositionEffectFactory? _lgRingPairFx;
 
     /// <summary>
+    /// 12-23：每圈是一个固定偏移，圈怎么分决定折射画得准不准。原来按深度平方分 7–12 圈，最外几圈只有零点几像素宽，模糊以后不起作用，白算。
+    /// 这张表是按「模糊以后跟连续透镜的差」离线优化出来的（自然图像的相关性，模糊取最小的 4.6 px）：4–12 圈，平均和最大误差都比原来那种分法小。L = 透镜带高度（设计 px），取不小于它的那一档；数字是每圈内沿占 L 的比例。
+    /// false = 原来的分法（对比用）。
+    /// </summary>
+    internal static bool LgRingCutsOn = true;
+    private static readonly (float L, float[] Cuts)[] LgCutTable =
+    [
+        (7.4f, [0.050f, 0.343f, 0.745f, 1.000f]),
+        (9.5f, [0.040f, 0.395f, 0.679f, 1.000f]),
+        (11.2f, [0.031f, 0.332f, 0.630f, 1.000f]),
+        (14f, [0.024f, 0.222f, 0.607f, 1.000f]),
+        (17.5f, [0.019f, 0.180f, 0.441f, 0.685f, 1.000f]),
+        (21.3f, [0.016f, 0.113f, 0.226f, 0.415f, 0.573f, 0.739f, 1.000f]),
+        (27f, [0.012f, 0.045f, 0.104f, 0.225f, 0.371f, 0.475f, 0.562f, 0.736f, 1.000f]),
+        (33.8f, [0.012f, 0.075f, 0.140f, 0.243f, 0.373f, 0.455f, 0.523f, 0.613f, 0.696f, 0.820f, 1.000f]),
+        (42f, [0.007f, 0.059f, 0.110f, 0.194f, 0.301f, 0.412f, 0.477f, 0.538f, 0.608f, 0.698f, 0.831f, 1.000f]),
+        (52f, [0.007f, 0.047f, 0.105f, 0.169f, 0.263f, 0.383f, 0.461f, 0.511f, 0.558f, 0.617f, 0.749f, 1.000f]),
+    ];
+    private static float[] LgCuts(float lensH, bool lite)
+    {
+        if (!lite && LgRingMax <= 12 && LgRingCutsOn && lensH <= 54)
+            foreach (var (l, cuts) in LgCutTable) if (lensH <= l * 1.05f) return cuts;
+        int n = LgRingMax > 12 ? LgRingMax : Math.Clamp((int)MathF.Ceiling(lensH / 3) + 4, lite ? Math.Min(5, LgMoveRings) : 5, lite ? LgMoveRings : LgRingMax);
+        return Enumerable.Range(1, n).Select(i => i / (float)n * (i / (float)n)).ToArray();   // 深度按平方分布：边上偏移变化陡，切得密
+    }
+
+    /// <summary>
     /// 12-22：往下滑时 9–11 块大玻璃一起动，每块 12 圈，合成器一帧要 7–8 ms，只有 73–82 帧；6 圈时 113–118 帧。
     /// 停着的画面不能减，所以每块大玻璃备两套环：平时显完整的那套，整页在滑的那零点几秒换成 LgMoveRings 圈，一停就换回来（LgMoving）。
     /// </summary>
     internal static int LgRingMax = 12, LgMoveRings = 4;
-    internal static bool LgMoveLiteOn = true;
+    /// <summary>12-23 jinyu「不要降低一点效果」：默认关，滑动时也用完整的那套（留着给帧数对比）。</summary>
+    internal static bool LgMoveLiteOn = false;
 
     private readonly HashSet<RwChrome> _lgMoveNow = new();
     private int _lgMoveAll;
@@ -663,7 +708,7 @@ public sealed partial class WallStage
     /// <summary>整屏的过场（切页签、启动画面进出）：所有页的玻璃一起，包括这期间新建出来的。</summary>
     private void LgMovingAll(double ms)
     {
-        if (!LgMoveLiteOn || ms <= 0) return;
+        if (ms <= 0) return;
         int gen = ++_lgMoveAll;
         Set(true);
         After(ms + 20, () => { if (_lgMoveAll == gen) Set(false); });
@@ -679,7 +724,6 @@ public sealed partial class WallStage
     /// <summary>这一页的玻璃接下来 ms 毫秒在滑（负数 = 手指拖着，等下一次调用再收）。</summary>
     private void LgMoving(RwChrome rw, double ms)
     {
-        if (!LgMoveLiteOn) return;
         foreach (var k in _lgMoveGen.Keys.Where(k => k.Disposed).ToList()) { _lgMoveGen.Remove(k); _lgMoveNow.Remove(k); }
         int gen = _lgMoveGen[rw] = _lgMoveGen.GetValueOrDefault(rw) + 1;
         if (ms == 0) { if (_lgMoveNow.Contains(rw)) Set(false); return; }

@@ -191,15 +191,28 @@ public sealed partial class WallStage
                 await Tl(n + " close", async () => { HdClose(); await Task.Delay(700); });
                 HdNoCull = false; await Task.Delay(1500);
             }
-            await Keyed("k1", null); await Keyed("k2", null);
+            void Mode(bool cuts, bool lite, int max = 12)
+            {
+                LgRingCutsOn = cuts; LgMoveLiteOn = lite; LgRingMax = max;
+                foreach (var x in _glass.ToList()) if (x.Value.Live is { } l && x.Value.Rw is { } xr && x.Key.Parent is ContainerVisual host) { bool v = l.Visible; LgSyncLive(x.Value, x.Key, host, xr); x.Value.Live!.Visible = v; }
+            }
+            await Keyed("warm", null);
+            foreach (bool ta in new[] { false, true, false, true }) { LgDbgTrackAll = ta; Mode(true, false); await Task.Delay(400); await Keyed($"track all {ta}", null); }
+            LgDbgTrackAll = false;
+            Mode(true, false);
+            // 静止的壁纸上：40 圈（当标准答案）、原来的 12 圈、新的分法
             var ws = G.Surface((int)CsW, (int)CsH);
             using (var ds = Microsoft.Graphics.Canvas.UI.Composition.CanvasComposition.CreateDrawingSession(ws)) { ds.Clear(Microsoft.UI.Colors.Gray); ds.DrawImage(rw.Sharp!); }
             var still = G.Sprite(G.C.CreateSurfaceBrush(ws), relative: false); still.Size = new System.Numerics.Vector2(CsW, CsH); rw.Back.Children.InsertAtTop(still);
             await Task.Delay(600);
-            void Atlas(bool on) { LgAtlasOn = on; foreach (var x in _glass.ToList()) if (x.Value.Live is { } l && x.Value.Rw is { } xr && x.Key.Parent is ContainerVisual host) { bool v = l.Visible; LgSyncLive(x.Value, x.Key, host, xr); x.Value.Live!.Visible = v; } }
-            async Task Two(string n) { await Still(n + "atlas"); Atlas(false); await Task.Delay(300); await Still(n + "layers"); Atlas(true); await Task.Delay(300); }
-            await Two("h-"); HdOpen(p); await Task.Delay(800); for (int i = 0; i < 2; i++) { Move(Direction.Down); await Task.Delay(600); }
-            await Task.Delay(1500); await Two("d-");
+            async Task Three(string n)
+            {
+                Mode(false, false, 40); await Task.Delay(700); await Still(n + "true");
+                Mode(false, false); await Task.Delay(500); await Still(n + "old");
+                Mode(true, false); await Task.Delay(500); await Still(n + "new");
+            }
+            await Three("h-"); HdOpen(p); await Task.Delay(800); for (int i = 0; i < 2; i++) { Move(Direction.Down); await Task.Delay(600); }
+            await Task.Delay(1500); await Three("d-");
             rec.StopCount();
         }
         catch (Exception ex) { Log.Error("fpsab", ex); }
