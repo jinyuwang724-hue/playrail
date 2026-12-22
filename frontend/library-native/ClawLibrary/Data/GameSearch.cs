@@ -81,10 +81,33 @@ public sealed class GameSearch
             }
             if (s > 0) hits.Add((e, s));
         }
-        if (hits.Count == 0) return new();
+        if (hits.Count == 0) return Pieces(q);
         // 有对得很准的就不把「可能打错字」「开发商」那些凑进来
         double top = hits.Max(h => h.S), floor = top >= 700 ? 540 : top >= 540 ? 400 : top * 0.6;
         return hits.Where(h => h.S >= floor).OrderByDescending(h => h.S + h.E.Bonus * 30).ThenBy(h => h.E.Order).Select(h => (h.E.Id, h.S)).ToList();
+    }
+
+    /// <summary>整句对不上时，看搜的话有多大一部分是由某个名字里的几段拼出来的（联机饥荒、死亡搁浅导演剪辑版）：短的至少六成、四个字以上至少四成，盖得越多越靠前。</summary>
+    private List<(string Id, double Score)> Pieces(Name q)
+    {
+        string a = q.Text;
+        if (a.Length < 4) return new();
+        int Covered(string b)
+        {
+            int sum = 0;
+            for (int i = 0; i < a.Length;)
+            {
+                int len = 0;
+                while (i + len < a.Length && b.Contains(a.Substring(i, len + 1), StringComparison.Ordinal)) len++;
+                bool han = len > 0 && a[i] >= 0x2E80;
+                if (len >= (han ? 2 : 4) && (han || q.Starts.Contains(i))) { sum += len; i += len; } else i++;
+            }
+            return sum;
+        }
+        var hits = _all.Select(e => (E: e, C: e.Names.Count == 0 ? 0 : e.Names.Max(n => Covered(n.Text)))).Where(h => h.C >= 4 || h.C >= 3 && q.Cjk).Where(h => h.C * 10 >= a.Length * (h.C >= 4 ? 4 : 6)).ToList();
+        if (hits.Count == 0) return new();
+        int top = hits.Max(h => h.C);
+        return hits.Where(h => h.C == top).OrderByDescending(h => h.E.Bonus).ThenBy(h => h.E.Order).Select(h => (h.E.Id, 200 + 100.0 * h.C / a.Length)).ToList();
     }
 
     /// <summary>口语里的类型 → Steam 商店标签。</summary>
