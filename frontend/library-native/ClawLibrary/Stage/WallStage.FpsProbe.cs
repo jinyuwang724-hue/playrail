@@ -182,19 +182,24 @@ public sealed partial class WallStage
                 HdNoCull = false; await Task.Delay(1500); p.Content.Opacity = 1; rw.Ui.Opacity = 1;
                 foreach (var x in _glass) if (x.Value.Live is { } lv && x.Value.Rw == rw) lv.Visible = true;
             }
-            void Rings(int n) { LgMoveRings = n; foreach (var x in _glass.ToList()) if (x.Value.Live != null && x.Value.Rw is { } xr && x.Key.Parent is ContainerVisual host) LgSyncLive(x.Value, x.Key, host, xr); }
-            for (int k = 0; k < 2; k++)
+            async Task Keyed(string n, Action<HdState>? prep)
             {
-                Rings(4); await Task.Delay(300); await Round("4 rings", null); await Round("4 rings", null);
-                Rings(6); await Task.Delay(300); await Round("6 rings", null); await Round("6 rings", null);
+                MarkInput(); HdOpen(p); await Task.Delay(700); for (int i = 0; i < 3; i++) { Move(Direction.Down); await Task.Delay(350); } for (int i = 0; i < 3; i++) { Move(Direction.Up); await Task.Delay(350); }
+                if (_hd is not { } hd) return;
+                Log.Info($"fps atlas {string.Join(" | ", _lgAtlas.Values.Select(x => $"{x.Items.Count} items, on {x.Items.Count(i => i.Visible)}, {x.Root.Size.X:0}x{x.Root.Size.Y:0}"))} y {hd.ScrollY} rows {hd.Rows.Count(r => r.Shown)} x {hd.XCc} {hd.XQv}");
+                prep?.Invoke(hd); if (prep != null) await Task.Delay(250);
+                await Tl(n + " close", async () => { HdClose(); await Task.Delay(700); });
+                HdNoCull = false; await Task.Delay(1500);
             }
-            Rings(4);
+            await Keyed("k1", null); await Keyed("k2", null);
             var ws = G.Surface((int)CsW, (int)CsH);
             using (var ds = Microsoft.Graphics.Canvas.UI.Composition.CanvasComposition.CreateDrawingSession(ws)) { ds.Clear(Microsoft.UI.Colors.Gray); ds.DrawImage(rw.Sharp!); }
             var still = G.Sprite(G.C.CreateSurfaceBrush(ws), relative: false); still.Size = new System.Numerics.Vector2(CsW, CsH); rw.Back.Children.InsertAtTop(still);
-            await Task.Delay(500);
-            async Task Two(string n) { await Still(n + "full"); foreach (var x in _glass) if (x.Value.Live is { } l) LgUseLite(l, true); await Task.Delay(200); await Still(n + "lite"); foreach (var x in _glass) if (x.Value.Live is { } l) LgUseLite(l, false); }
-            await Two("h-"); HdOpen(p); await Task.Delay(2000); await Two("d-");
+            await Task.Delay(600);
+            void Atlas(bool on) { LgAtlasOn = on; foreach (var x in _glass.ToList()) if (x.Value.Live is { } l && x.Value.Rw is { } xr && x.Key.Parent is ContainerVisual host) { bool v = l.Visible; LgSyncLive(x.Value, x.Key, host, xr); x.Value.Live!.Visible = v; } }
+            async Task Two(string n) { await Still(n + "atlas"); Atlas(false); await Task.Delay(300); await Still(n + "layers"); Atlas(true); await Task.Delay(300); }
+            await Two("h-"); HdOpen(p); await Task.Delay(800); for (int i = 0; i < 2; i++) { Move(Direction.Down); await Task.Delay(600); }
+            await Task.Delay(1500); await Two("d-");
             rec.StopCount();
         }
         catch (Exception ex) { Log.Error("fpsab", ex); }

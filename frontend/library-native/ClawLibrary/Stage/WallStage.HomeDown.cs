@@ -320,13 +320,11 @@ public sealed partial class WallStage
         var panels = _glass.Keys.Where(p => { for (var q = p.Parent; q != null; q = q.Parent) if (q == hd.Root) return true; return false; }).ToList();
         // 12-22：图集里的玻璃只是一格，藏起来不再要放掉中间图，先全藏（不藏的话滑回首页后还要多算半秒）
         foreach (var p in panels) if (_glass.TryGetValue(p, out var g) && g.Live is { } lv) lv.Visible = false;
-        _lgAtlasHold++;
         void Next(int i)
         {
             if (i >= panels.Count)
             {
                 HdDispose(hd);
-                if (--_lgAtlasHold == 0) foreach (var a in _lgAtlas.Values) LgAtlasFit(a);
                 return;
             }
             GlassDrop(panels[i]);
@@ -392,13 +390,18 @@ public sealed partial class WallStage
             content(ds);
             return;
         }
-        RwPanel(hd.Rw, ref surf, v, (x, y, w, h, r, 0), hd.Rw.Raster, ds =>
+        _lgNewHidden = true;
+        try
         {
-            var t = ds.Transform;
-            ds.Transform = Matrix3x2.CreateTranslation(x, y) * t;
-            content(ds);
-            ds.Transform = t;
-        }, at);
+            RwPanel(hd.Rw, ref surf, v, (x, y, w, h, r, 0), hd.Rw.Raster, ds =>
+            {
+                var t = ds.Transform;
+                ds.Transform = Matrix3x2.CreateTranslation(x, y) * t;
+                content(ds);
+                ds.Transform = t;
+            }, at);
+        }
+        finally { _lgNewHidden = false; }
         HdCull(hd);
     }
 

@@ -20,7 +20,9 @@ public sealed partial class WallStage
 
     private sealed class GlassAtlas
     {
+        public required WallStage Owner;
         public required RwChrome Rw;
+        public int FitGen;
         public required ContainerVisual Root;
         public required LayerVisual Layer;
         public required CompositionVisualSurface Surf;
@@ -44,7 +46,7 @@ public sealed partial class WallStage
         root.Children.InsertAtTop(layer);
         var surf = G.C.CreateVisualSurface();
         surf.SourceVisual = root;
-        return _lgAtlas[host] = new GlassAtlas { Rw = host, Root = root, Layer = layer, Surf = surf };
+        return _lgAtlas[host] = new GlassAtlas { Owner = this, Rw = host, Root = root, Layer = layer, Surf = surf };
     }
 
     private void LgAtlasLeave(GlassLive lv)
@@ -55,19 +57,47 @@ public sealed partial class WallStage
         try
         {
             a.Layer.Children.Remove(lv.Layer);
-            if (a.Items.Count > 0) { if (lv.AtlasAt.X > 0) a.Free.Add((lv.AtlasAt, lv.AtlasCell)); LgAtlasFit(a); return; }
+            a.FitGen++;
+            if (a.Items.Count > 0) { LgAtlasRelease(a, lv); return; }
             _lgAtlas.Remove(a.Rw);
             a.Brush?.Dispose(); a.Surf.Dispose(); a.Layer.Effect?.Dispose(); a.Layer.Dispose(); a.Root.Dispose();
         }
         catch (ObjectDisposedException) { }
     }
 
-    private const float LgAtlasW = 1400, LgAtlasStep = 512;
-    /// <summary>大于 0：正在一块块拆，图集先不收小（每收一次都要重新分配，拆十几块就顿十几下），拆完再收。</summary>
-    private int _lgAtlasHold;
+    private const float LgAtlasW = 1700, LgAtlasStep = 512;
 
     /// <summary>
-    /// 给一块玻璃找格子：先用空出来的同尺寸格子，没有就接着往后排（一行最宽 1400，隔开的距离够模糊互不串）。
+    /// 只给显示着的玻璃留格子：往下滑那部分连商店一共 46 块，都留着的话图集有 3000–5000 高，整张都要模糊（收回首页只有 75–83 帧）。
+    /// </summary>
+    private void LgAtlasShow(GlassLive lv, bool on)
+    {
+        if (lv.Atlas is not { } a) return;
+        if (on) LgAtlasLayout(a, lv); else LgAtlasRelease(a, lv);
+    }
+
+    private void LgAtlasRelease(GlassAtlas a, GlassLive lv)
+    {
+        if (lv.AtlasAt.X <= 0) return;
+        a.Free.Add((lv.AtlasAt, lv.AtlasCell));
+        lv.AtlasAt = Vector2.Zero;
+        LgAtlasShrinkLater(a);
+    }
+
+    /// <summary>收小要重新分配图集：等 0.4 秒没有别的变化、页面也不在滑了再收，不在动画里收。</summary>
+    private void LgAtlasShrinkLater(GlassAtlas a)
+    {
+        int gen = ++a.FitGen;
+        After(400, () =>
+        {
+            if (a.FitGen != gen || !_lgAtlas.TryGetValue(a.Rw, out var now) || now != a) return;
+            if (_lgMoveAllOn || _lgMoveNow.Contains(a.Rw)) { LgAtlasShrinkLater(a); return; }
+            try { LgAtlasFit(a, shrink: true); } catch (ObjectDisposedException) { }
+        });
+    }
+
+    /// <summary>
+    /// 给一块玻璃找格子：先用空出来的同尺寸格子，没有就接着往后排（一行最宽 1700，隔开的距离够模糊互不串）。
     /// 已经排好的不动——往下滑时十几块卡片陆续加进来，每加一块全部重排的话图集要反复重新分配，滑到一半会顿。
     /// </summary>
     private void LgAtlasLayout(GlassAtlas a, GlassLive it)
@@ -92,15 +122,16 @@ public sealed partial class WallStage
     }
 
     /// <summary>图集的高度按最下面那块取整到 512 的倍数；下面的卡片拆掉以后收回去。</summary>
-    private void LgAtlasFit(GlassAtlas a)
+    private static void LgAtlasFit(GlassAtlas a, bool shrink = false)
     {
         float pad = LgAtlasPad, w = 0, h = 0, last = 0;
         foreach (var i in a.Items) if (i.AtlasAt.X > 0) { w = MathF.Max(w, i.AtlasAt.X + i.AtlasCell.X); h = MathF.Max(h, i.AtlasAt.Y + i.AtlasCell.Y); last = MathF.Max(last, i.AtlasAt.Y); }
         if (h == 0) return;
         // 最下面几行整行空了：那里的空格子作废，下次从新的一行开始排
-        if (a.Free.RemoveAll(f => f.At.Y > last) > 0 || a.Y > last) { a.Y = h + pad; a.X = pad; a.Row = 0; }
+        if (!shrink && a.Surf.SourceSize.Y > 0) { }
+        else if (a.Free.RemoveAll(f => f.At.Y > last) > 0 || a.Y > last) { a.Y = h + pad; a.X = pad; a.Row = 0; }
         var size = new Vector2(LgAtlasW, MathF.Ceiling((h + pad) / LgAtlasStep) * LgAtlasStep);
-        if (a.Surf.SourceSize == size || (_lgAtlasHold > 0 && size.Y < a.Surf.SourceSize.Y)) return;
+        if (a.Surf.SourceSize == size || (!shrink && size.Y < a.Surf.SourceSize.Y)) return;
         a.Root.Size = size; a.Layer.Size = size; a.Surf.SourceSize = size;
     }
 
@@ -159,6 +190,6 @@ public sealed partial class WallStage
             lv.Show.Brush = eb;
             old?.Dispose();
         }
-        LgAtlasLayout(a, lv);
+        if (lv.Visible) LgAtlasLayout(a, lv);
     }
 }

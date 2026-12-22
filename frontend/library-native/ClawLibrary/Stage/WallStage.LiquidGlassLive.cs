@@ -43,7 +43,7 @@ public sealed partial class WallStage
         public Vector2 AtlasAt, AtlasCell;
         public float AtlasScale = 1;
         /// <summary>显示 / 藏起来；图集里的那一格跟着，藏着的不画。</summary>
-        public bool Visible { get => Root.IsVisible; set { Root.IsVisible = value; if (Atlas != null) Layer.IsVisible = value; } }
+        public bool Visible { get => Root.IsVisible; set { Root.IsVisible = value; if (Atlas != null) { Layer.IsVisible = value; Atlas.Owner.LgAtlasShow(this, value); } } }
         public required CompositionVisualSurface Surf;
         public required SpriteVisual Tint;
         public string RingKey = "", FxKey = "", SrcKey = "";
@@ -141,6 +141,7 @@ public sealed partial class WallStage
             lv = new GlassLive { Root = root, Layer = layer, Surf = surf, Tint = tint, Show = show, LiteNow = _lgMoveAllOn || _lgMoveNow.Contains(rw) };
             if (atlas) { lv.Atlas = LgAtlasFor(rw); lv.Atlas.Items.Add(lv); lv.Atlas.Layer.Children.InsertAtTop(layer); }
             g.Live = lv;
+            if (_lgNewHidden) root.IsVisible = false;
             // 放在面板正下方（原来底图层的位置）
             host.Children.InsertBelow(root, panel);
         }
@@ -216,8 +217,10 @@ public sealed partial class WallStage
         lv.Root.StartAnimation("Opacity", op);
         LgBindSource(lv, panel, host, src, new Vector2(d.X, d.Y) - new Vector2(m));
         LgAtlasCullBind(lv);
-        lv.Visible = true;
+        lv.Visible = !_lgNewHidden || lv.Root.IsVisible;
     }
+    /// <summary>往下滑那部分画卡片时开着：新玻璃先藏着，由 HdCull 按在不在屏幕上决定显不显（不然屏幕外的几十块先都占上图集）。</summary>
+    private bool _lgNewHidden;
 
     /// <summary>
     /// 取画面的位置 = 面板此刻在取画面根（rw.Scene）坐标里的位置 − m：面板偏移 + 它所在各层的偏移（负一屏把首页内容推上去、切页左右滑都跟着）。
