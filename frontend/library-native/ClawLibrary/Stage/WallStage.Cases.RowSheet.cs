@@ -861,7 +861,7 @@ public sealed partial class WallStage
             case RsKind.Pick:
             {
                 // 下拉框：白色胶囊、一圈很淡的投影和细描边，当前值、右边小三角（Cocoon 的「Android (None) ▾」）
-                if (row.KeyPill) { RsPaintKeyPill(ds, 1340, cy - 42, 436, 84, row.Value ?? "", row.Pulse); break; }
+                if (row.KeyPill && row.Options == null) { RsPaintKeyPill(ds, 1340, cy - 42, 436, 84, row.Value ?? "", row.Pulse); break; }
                 bool open = row.OpenSel >= 0 && row.Options is { Length: > 0 };
                 RsPaintPickPill(ds, 1340, cy - 42, 436, 84, row.Value ?? "", open, 36);
                 if (open) RsPaintOptions(ds, row, y);
@@ -1312,7 +1312,7 @@ public sealed partial class WallStage
         }
         if (dir is Direction.Left or Direction.Right)
         {
-            if (page.Sel < page.Rows.Count && page.Rows[page.Sel] is { Kind: RsKind.Pick, Step: null, Multi: false, Options: { Length: > 1 } cyc, Choose: { } ch } crow)
+            if (page.Sel < page.Rows.Count && page.Rows[page.Sel] is { Kind: RsKind.Pick, KeyPill: false, Step: null, Multi: false, Options: { Length: > 1 } cyc, Choose: { } ch } crow)
             {
                 Cue(Sfx.Nav, pan: dir == Direction.Left ? -0.4f : 0.4f);
                 ch(((crow.Current?.Invoke() ?? 0) + (dir == Direction.Left ? -1 : 1) + cyc.Length) % cyc.Length);
@@ -1893,6 +1893,16 @@ public sealed partial class WallStage
         foreach (var (i, y) in rs.Layout)
         {
             if (ty < y || ty > y + RsHi(p, i)) continue;
+            if (p.Open >= 0)
+            {
+                // 下拉展开着：点到哪一项就选哪一项，点别处收起
+                int n = p.Open == i ? p.Rows[i].Options?.Length ?? 0 : 0;
+                int k = Enumerable.Range(0, n).FirstOrDefault(o => RsOptRect(y, o) is var r && tx >= r.X && tx <= r.X + r.W && ty >= r.Y && ty < r.Y + r.H, -1);
+                if (k < 0) { Cue(Sfx.Back); RsCloseDrop(rs, p); return false; }
+                p.OptSel = k;
+                RsActivate();
+                return false;
+            }
             if (!RsFocusable(p, i) || p.Rows[i].Kind == RsKind.Info) { Cue(Sfx.Bump); return false; }
             if (p.Sel != i) { p.Sel = i; RsCursorTo(rs, move: true); }
             RsActivate();

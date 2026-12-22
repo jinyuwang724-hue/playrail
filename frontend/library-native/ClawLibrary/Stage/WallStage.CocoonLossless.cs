@@ -1,10 +1,10 @@
 // 首页游戏菜单 › 游戏配置 › 小黄鸭（12-22 jinyu：不能只有一个开关，每款游戏一份完整的小黄鸭档）。
 //   自动打开：进这款游戏自动开始（小黄鸭这份游戏配置自己的 AutoScale），开着才有延迟；
 //   开关按键：手柄上按哪个键（或组合）开 / 关小黄鸭，录法和 OptiScaler 的 Insert 键同一套（WallStage.Upscale.cs），
-//     存进这款游戏的手柄游戏配置档，按下时发的就是下面的热键；
-//   小黄鸭热键：小黄鸭软件自己的开关热键。它全软件只有一个，所以各游戏共用；改了以后后台把每款游戏录过的键一起换掉；
+//     存进这款游戏的手柄游戏配置档。没设过按 A 直接录；设过按 A 展开「重新录入 / 不使用」（12-22 jinyu：不单列一行清除）。
+//     小黄鸭只认键盘热键、录不了手柄：按下时由后台发它自己的热键，热键变了后台自动跟着换，这里不让用户管；
 //   其余：小黄鸭这份游戏配置的全部参数，按它自己的分组各一页（字段表由后台给，LSFG 4.0 / 3.1 / 2.3 都在里面）。
-// 参数的读写沿用 GsLoad / GsLosslessSet（game_settings_get / set）；按键和热键走 lossless_pad / lossless_hotkey。
+// 参数的读写沿用 GsLoad / GsLosslessSet（game_settings_get / set）；开关按键走 lossless_pad。
 using System.Globalization;
 using System.Text.Json.Nodes;
 using ClawLibrary.Data;
@@ -60,22 +60,24 @@ public sealed partial class WallStage
         if (DuckField("AutoScale") is { } auto) rows.Add(DuckRow(auto, "自动打开小黄鸭"));
         if (Bool(DuckValues["AutoScale"]) && DuckField("AutoScaleDelay") is { } delay) rows.Add(DuckRow(delay, "自动打开延迟（秒）"));
 
-        // 后台没有这两个接口（旧版本）时整组不出现
-        if (Str(DuckState?["hotkey"]) is { } hotkey)
+        // 后台没有这个接口（旧版本）时不出现
+        if (Str(DuckState?["hotkey"]) != null)
         {
             string? key = Str(DuckState?["padKey"]);
-            rows.Add(new RsRow
+            void Record() => UpRecordBegin(g, (src, with) => _ = DuckSaveKey(g, src, with, force: false));
+            var row = new RsRow
             {
-                Kind = RsKind.Pick, KeyPill = true, Icon = "", Title = "开关按键", Break = true,
+                Kind = RsKind.Pick, KeyPill = true, Title = "开关按键", Break = true,
                 Value = _upRec != null ? "按下按键" : key ?? "未设置", Pulse = _upRec != null,
-                Press = () =>
-                {
-                    if (_upRec != null) UpRecordEnd(null, cancel: true);
-                    else UpRecordBegin(g, (src, with) => _ = DuckSaveKey(g, src, with, force: false));
-                },
-            });
-            if (key != null && _upRec == null) rows.Add(new RsRow { Kind = RsKind.Action, Title = "清除开关按键", Press = () => _ = DuckClearKey(g) });
-            rows.Add(new RsRow { Kind = RsKind.Nav, Title = "小黄鸭热键", Value = DuckHotkeyLabel(hotkey), Press = () => { if (_upRec == null) RsPush(DuckHotkeyPage()); else Cue(Sfx.Bump); } });
+            };
+            if (key != null && _upRec == null)
+            {
+                row.Options = new[] { "重新录入", "不使用" };
+                row.Current = () => -1;
+                row.Choose = i => { if (i == 0) Record(); else _ = DuckClearKey(g); };
+            }
+            else row.Press = () => { if (_upRec != null) UpRecordEnd(null, cancel: true); else Record(); };
+            rows.Add(row);
         }
 
         bool first = true;
@@ -214,13 +216,14 @@ public sealed partial class WallStage
 
     private async Task DuckClearKey(LibraryItem g)
     {
+        if (DuckState is { } now) now["padKey"] = null;   // 先显示「未设置」，没清成的话下面重新读回来
         try
         {
             _agent ??= new AgentClient();
             var r = await _agent.CallLong("lossless_pad", 30, GsRequest(withKeys: true), null) as JsonObject;
             if (_gsItem?.Id == g.Id) DuckTake(r);
         }
-        catch (Exception ex) { Toast($"没有做成：{ex.Message}"); }
+        catch (Exception ex) { Toast($"没有做成：{ex.Message}"); _ = GsLoad(); }
         RsRefresh();
     }
 
@@ -229,86 +232,5 @@ public sealed partial class WallStage
         if (r == null || DuckState is not { } ls) return;
         foreach (var kv in r) ls[kv.Key] = kv.Value?.DeepClone();
         UpPadChanged();   // 手柄档位那页下次打开重新读
-    }
-
-    // ---------------- 小黄鸭热键 ----------------
-
-    private static readonly (string Key, string Text)[] DuckMods = { ("Ctrl", "Ctrl"), ("Alt", "Alt"), ("Shift", "Shift"), ("Win", "Win") };
-    private static readonly (string Key, string Text)[] DuckKeys =
-        Enumerable.Range('A', 26).Select(c => ($"{(char)c}", $"{(char)c}"))
-        .Concat(Enumerable.Range(0, 10).Select(d => ($"D{d}", $"{d}")))
-        .Concat(Enumerable.Range(1, 12).Select(n => ($"F{n}", $"F{n}")))
-        .Concat(new[] { "Insert", "Delete", "Home", "End", "PageUp", "PageDown", "Space" }.Select(k => (k, k)))
-        .Concat(new[] { ("Up", "↑"), ("Down", "↓"), ("Left", "←"), ("Right", "→") })
-        .Concat(Enumerable.Range(0, 10).Select(n => ($"NumPad{n}", $"小键盘 {n}"))).ToArray();
-
-    private static (HashSet<string> Mods, string Key) DuckParse(string hotkey)
-    {
-        var parts = hotkey.Split('+');
-        return (parts[..^1].ToHashSet(), parts[^1]);
-    }
-
-    private static string DuckKeyText(string key) => DuckKeys.FirstOrDefault(k => k.Key == key).Text ?? key;
-
-    private static string DuckHotkeyLabel(string hotkey)
-    {
-        var (mods, key) = DuckParse(hotkey);
-        return string.Join(" + ", DuckMods.Where(m => mods.Contains(m.Key)).Select(m => m.Text).Append(DuckKeyText(key)));
-    }
-
-    /// <summary>不带 Ctrl / Alt / Shift / Win 也能当热键的键（字母、数字、空格、方向键单独占用会让所有程序都打不了这个键）。</summary>
-    private static bool DuckAlone(string key) => key.StartsWith("NumPad") || key is "Insert" or "Delete" or "Home" or "End" or "PageUp" or "PageDown"
-        || key.Length > 1 && key[0] == 'F' && key[1..].All(char.IsDigit);
-
-    private RsPage DuckHotkeyPage()
-    {
-        RsPage? page = null;
-        string Now() => Str(DuckState?["hotkey"]) ?? "Ctrl+Alt+S";
-        bool Try(HashSet<string> mods, string key)
-        {
-            if (mods.Count == 0 && !DuckAlone(key)) { Toast("这个键要配 Ctrl、Alt、Shift 或 Win"); return false; }
-            DuckSetHotkey(string.Join("+", DuckMods.Where(m => mods.Contains(m.Key)).Select(m => m.Key).Append(key)));
-            return true;
-        }
-        return page = new RsPage
-        {
-            Title = "小黄鸭热键",
-            Click = RsTapRows(() => page!),
-            Build = () =>
-            {
-                var (mods, key) = DuckParse(Now());
-                var rows = new List<RsRow>
-                {
-                    new()
-                    {
-                        Kind = RsKind.Pick, Title = "按键", Value = DuckKeyText(key),
-                        Press = () => RsPush(DuckChoicePage("按键", DuckKeys.Select(k => k.Text).ToArray(), Array.FindIndex(DuckKeys, k => k.Key == key), i => Try(DuckParse(Now()).Mods, DuckKeys[i].Key))),
-                    },
-                };
-                foreach (var m in DuckMods)
-                {
-                    void Flip()
-                    {
-                        var (now, k) = DuckParse(Now());
-                        if (!now.Remove(m.Key)) now.Add(m.Key);
-                        Try(now, k);
-                    }
-                    rows.Add(new RsRow { Kind = RsKind.Toggle, Title = m.Text, Break = m.Key == "Ctrl", IsOn = () => DuckParse(Now()).Mods.Contains(m.Key), Press = Flip, Step = _ => Flip() });
-                }
-                return rows;
-            },
-        };
-    }
-
-    /// <summary>界面先改；连着改几下只在停下来后写一次（小黄鸭要重开才读新热键）。和参数同一条写队列，不会互相抢。</summary>
-    private void DuckSetHotkey(string hotkey)
-    {
-        if (DuckState is not { } ls) return;
-        ls["hotkey"] = hotkey;
-        _ = DuckWrites().Enqueue("lossless-hotkey", 900, async () =>
-        {
-            _agent ??= new AgentClient();
-            await _agent.CallLong("lossless_hotkey", 40, JsonValue.Create(hotkey));
-        });
     }
 }
