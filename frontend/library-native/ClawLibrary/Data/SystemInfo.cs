@@ -105,6 +105,24 @@ public static class SystemInfo
         return null;
     }
 
+    /// <summary>首页顶栏的蓝牙：0 = 关着 / 没有蓝牙，1 = 开着没连设备，2 = 连着设备。后台线程调用（同步等 WinRT）。</summary>
+    public static int BluetoothStatus()
+    {
+        try
+        {
+            bool on = false;
+            foreach (var r in Windows.Devices.Radios.Radio.GetRadiosAsync().AsTask().GetAwaiter().GetResult())
+                if (r.Kind == Windows.Devices.Radios.RadioKind.Bluetooth && r.State == Windows.Devices.Radios.RadioState.On) on = true;
+            if (!on) return 0;
+            var sel = Windows.Devices.Bluetooth.BluetoothDevice.GetDeviceSelectorFromConnectionStatus(Windows.Devices.Bluetooth.BluetoothConnectionStatus.Connected);
+            var le = Windows.Devices.Bluetooth.BluetoothLEDevice.GetDeviceSelectorFromConnectionStatus(Windows.Devices.Bluetooth.BluetoothConnectionStatus.Connected);
+            bool any = Windows.Devices.Enumeration.DeviceInformation.FindAllAsync(sel).AsTask().GetAwaiter().GetResult().Count > 0
+                || Windows.Devices.Enumeration.DeviceInformation.FindAllAsync(le).AsTask().GetAwaiter().GetResult().Count > 0;
+            return any ? 2 : 1;
+        }
+        catch (Exception ex) { Log.Warn($"bluetooth status: {ex.Message}"); return 0; }
+    }
+
     // ---------------- 电源：睡眠 / 休眠 / 重启 / 关机 ----------------
 
     public readonly record struct PowerCapabilities(bool S3, bool Hibernate, bool ModernStandby);
