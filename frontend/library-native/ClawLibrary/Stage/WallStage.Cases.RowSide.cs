@@ -143,7 +143,7 @@ public sealed partial class WallStage
     {
         var now = DateTime.Now;
         float w = RwClockWidth(G.Device, RwClock(now), now.Hour < 12 ? "上午" : "下午");
-        return 1496 - MathF.Round(w - RwClockW0);
+        return 1496 - MathF.Round(w - RwClockW0) - RwRightExtra(_cs?.Page?.Rw);
     }
 
     /// <summary>首页搭好后在后台把右侧栏搭好、读一次状态（藏着）：按 R1 时直接开始动画，不用等现画（第一次现画要 ~130 ms）。</summary>

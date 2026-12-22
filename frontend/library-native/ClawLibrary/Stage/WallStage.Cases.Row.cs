@@ -78,6 +78,8 @@ public sealed partial class WallStage
         public float CardW = RwW, CardH = RwH;
         public BatteryState Bat;
         public SystemInfo.NetState Net;
+        /// <summary>蓝牙：0 关（不画），1 开着没连，2 连着设备（见 SystemInfo.BluetoothStatus）。</summary>
+        public int Bt;
         public bool StatusBusy;
         public CompositionLinearGradientBrush? Flow;
         public CompositionPropertySet? FlowProps;
@@ -97,6 +99,10 @@ public sealed partial class WallStage
     private string _rwWallKey = "";
     private BatteryState _rwBat;
     private SystemInfo.NetState _rwNet;
+    private int _rwBt;
+    /// <summary>蓝牙开着时右面板往左多长这么宽（图标 18 + 和 Wi-Fi 的间距 18）。</summary>
+    private const float RwBtSlot = 36;
+    private float RwRightExtra(RwChrome? rw) => rw?.Bt > 0 ? RwBtSlot : 0;
     /// <summary>从面板切页签：新页面一建好焦点就停在面板上（不跳回封面）。</summary>
     private bool _rwPanelNext;
 
@@ -127,7 +133,7 @@ public sealed partial class WallStage
         SpriteVisual Sp() { var s = G.Sprite(G.C.CreateSurfaceBrush(), relative: false); return s; }
         var rw = new RwChrome { Root = root, Wall = wall, PanelL = Sp(), PanelR = Sp(), More = Sp(), Glow = Sp(), Line = Sp(), Rim = Sp(), RGlow = Sp(), RLine = Sp(), RRim = Sp() };
         rw.Back = back; rw.Mid = mid; rw.Scene = scene; rw.BgDim = bgDim;
-        rw.Bat = _rwBat; rw.Net = _rwNet;
+        rw.Bat = _rwBat; rw.Net = _rwNet; rw.Bt = _rwBt;
         rw.Ui = G.C.CreateLayerVisual();
         rw.Ui.Size = new Vector2(CsW, CsH);
         root.Children.InsertAtTop(rw.Ui);
@@ -230,13 +236,13 @@ public sealed partial class WallStage
         rw.StatusBusy = true;
         _ = Task.Run(() =>
         {
-            BatteryState b = default; SystemInfo.NetState n = default;
-            try { b = SystemInfo.Battery(); n = SystemInfo.Network(); } catch { }
+            BatteryState b = default; SystemInfo.NetState n = default; int bt = 0;
+            try { b = SystemInfo.Battery(); n = SystemInfo.Network(); bt = SystemInfo.BluetoothStatus(); } catch { }
             _dq.TryEnqueue(() =>
             {
                 rw.StatusBusy = false;
                 if (rw.Disposed) return;
-                rw.Bat = b; rw.Net = n; _rwBat = b; _rwNet = n;
+                rw.Bat = b; rw.Net = n; _rwBat = b; _rwNet = n; rw.Bt = bt; _rwBt = bt;
                 // 12-18：这里没包 try，每分钟换时钟时重画面板出错（视频解码线程同时占着显卡）整个进程就闪退
                 try { if (rw.Sharp != null && RwStatusKey(rw) != rw.Drawn) RwPaintPanels(page); }
                 catch (Exception ex) { Log.Error("row status panels", ex); rw.Drawn = ""; }
@@ -446,7 +452,7 @@ public sealed partial class WallStage
     {
         var b = rw.Bat; var n = rw.Net;
         var now = DateTime.Now;
-        return $"{_cs?.Tab}|{now:hh:mm tt}|{b.Percent}|{b.Charging}|{n.Online}|{n.Wlan}|{_avatar != null}|{CsRaster}";
+        return $"{_cs?.Tab}|{now:hh:mm tt}|{b.Percent}|{b.Charging}|{n.Online}|{n.Wlan}|{rw.Bt}|{_avatar != null}|{CsRaster}";
     }
 
     private static string RwClock(DateTime t) => $"{(t.Hour % 12 == 0 ? 12 : t.Hour % 12)}:{t.Minute:00}";
@@ -463,7 +469,8 @@ public sealed partial class WallStage
         // 时间变宽 / 变窄时右面板向左长（右边缘固定），里面的东西跟着整体平移
         float clockW = RwClockWidth(dev, clock, ampm);
         float dx = MathF.Round(clockW - RwClockW0);
-        var panelR = (X: 1496 - dx, Y: 23f, W: 386 + dx, H: 112f, R: 36f, Kind: 0);
+        float bx = RwRightExtra(rw);   // 蓝牙开着：面板再往左长一格，Wi-Fi / 电量 / 时间不动
+        var panelR = (X: 1496 - dx - bx, Y: 23f, W: 386 + dx + bx, H: 112f, R: 36f, Kind: 0);
         if (RwBigCap) panelR = (X: SpL1, Y: SpT, W: SpR - SpL1, H: SpH1, R: SpRad, Kind: 0);   // 12-11 实验：胶囊本身拉到快捷面板大小
         LgOn = RwGlass;
         if (LgOn) LgDecidePage(rw, page);   // 12-03：整页玻璃统一浅字（LgInk 先看它）
@@ -764,6 +771,25 @@ public sealed partial class WallStage
             using var wb = on ? new CanvasLinearGradientBrush(dev, Color.FromArgb(255, 0x8C, 0xC9, 0xF9), Color.FromArgb(255, 0x5B, 0xA3, 0xFF)) { StartPoint = new Vector2(0, 62), EndPoint = new Vector2(0, 98) }
                               : new CanvasLinearGradientBrush(dev, Color.FromArgb(255, 0xC6, 0xC8, 0xD0), Color.FromArgb(255, 0xA4, 0xA7, 0xB2)) { StartPoint = new Vector2(0, 62), EndPoint = new Vector2(0, 98) };
             ds.FillGeometry(all, wb);
+        }
+        // 蓝牙（12-18 jinyu）：Wi-Fi 左边，开着才画；连着设备是和 Wi-Fi 一样的蓝，没连是灰。符文高 36（62–98，和 Wi-Fi 同高），宽 18
+        if (rw.Bt > 0)
+        {
+            float cx = 1543.7f - 18 - 9, top = 62, bot = 98, hw = 8.5f;
+            using var pb = new CanvasPathBuilder(dev);
+            pb.BeginFigure(cx - hw, top + 9.5f);
+            pb.AddLine(cx + hw, bot - 9.5f);
+            pb.AddLine(cx, bot);
+            pb.AddLine(cx, top);
+            pb.AddLine(cx + hw, top + 9.5f);
+            pb.AddLine(cx - hw, bot - 9.5f);
+            pb.EndFigure(CanvasFigureLoop.Open);
+            using var rune = CanvasGeometry.CreatePath(pb);
+            using var thick = rune.Stroke(4.6f, new CanvasStrokeStyle { StartCap = CanvasCapStyle.Round, EndCap = CanvasCapStyle.Round, LineJoin = CanvasLineJoin.Round });
+            RwSticker(ds, thick, 10);
+            using var bb = rw.Bt == 2 ? new CanvasLinearGradientBrush(dev, Color.FromArgb(255, 0x8C, 0xC9, 0xF9), Color.FromArgb(255, 0x5B, 0xA3, 0xFF)) { StartPoint = new Vector2(0, top), EndPoint = new Vector2(0, bot) }
+                                      : new CanvasLinearGradientBrush(dev, Color.FromArgb(255, 0xC6, 0xC8, 0xD0), Color.FromArgb(255, 0xA4, 0xA7, 0xB2)) { StartPoint = new Vector2(0, top), EndPoint = new Vector2(0, bot) };
+            ds.FillGeometry(thick, bb);
         }
         // 电量（12-12 jinyu 选的 B 第二轮，见 WallStage.Cases.RowBattery.cs）：本体 48×30 设计单位 × 0.9，竖向中心 79
         RwDrawBattery(ds, rw.Bat, 1605, 79 - RbH * 0.9f / 2, 0.9f);
