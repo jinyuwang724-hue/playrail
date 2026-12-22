@@ -112,7 +112,6 @@ public sealed partial class WallStage
     private (int W, int H)[] _spResList = Array.Empty<(int W, int H)>();
     private (int W, int H) _spRes;
     private List<QamWireless.Entry> _spNets = new();
-    private List<string> _spBtNames = new();
 
     private bool SpOpenNow => _sp is { Open: true };
 
@@ -251,6 +250,7 @@ public sealed partial class WallStage
     {
         if (_sp is not { Open: true } sp) return;
         if (_spEdit != null) SpEditEnd(sp);
+        SpScanStop(sp);
         Cue(Sfx.MenuOut);
         sp.Open = false;
         int gen = ++sp.Gen;
@@ -1177,6 +1177,7 @@ public sealed partial class WallStage
 
     private void SpSubLeave(SpState sp)
     {
+        SpScanStop(sp);
         sp.SubPage = null;
         sp.Armed = null;
         if (Reduced) { sp.Body.Opacity = 1; sp.Sub.Opacity = 0; }
@@ -1203,7 +1204,7 @@ public sealed partial class WallStage
             case "bt":
                 rows.Add(("toggle", "qam.bt", "蓝牙", "", true, _spBt == true));
                 if (_spBt == true)
-                    foreach (var n in _spBtNames.Take(10)) rows.Add(("dev", n.Contains("Controller", StringComparison.OrdinalIgnoreCase) ? "qam.pad" : "qam.headphones", n, "已连接", false, true));
+                    foreach (var e in SpBtList().Take(10)) rows.Add(("bt:" + e.Id, SpBtIcon(e), e.Name, SpBtRight(e), false, e.Connected));
                 break;
             default:
                 rows.Add(("sleep", "qam.sleep", "睡眠", "", false, false));
@@ -1298,6 +1299,9 @@ public sealed partial class WallStage
                 });
                 return;
             }
+            case "bt" when row.Id.StartsWith("bt:"):
+                SpBtActivate(sp, row.Id);
+                return;
             case "pwr":
             {
                 if (row.Id == "sleep")
@@ -1341,26 +1345,16 @@ public sealed partial class WallStage
     private async Task SpScanWifi(SpState sp)
     {
         if (_spWifi != true) return;
-        try { _spNets = await QamWireless.Wifi(); }
-        catch (Exception ex) { Log.Warn($"side panel wifi scan: {ex.Message}"); }
+        await SpScanWifiSpin(sp, async () =>
+        {
+            try { _spNets = await QamWireless.Wifi(); }
+            catch (Exception ex) { Log.Warn($"side panel wifi scan: {ex.Message}"); }
+        });
         if (_sp != sp || sp.SubPage != "wifi") return;
         SpBuildSub(sp); SpPaintSub(sp);
     }
 
-    private async Task SpScanBt(SpState sp)
-    {
-        try
-        {
-            var sel = Windows.Devices.Bluetooth.BluetoothDevice.GetDeviceSelectorFromConnectionStatus(Windows.Devices.Bluetooth.BluetoothConnectionStatus.Connected);
-            var le = Windows.Devices.Bluetooth.BluetoothLEDevice.GetDeviceSelectorFromConnectionStatus(Windows.Devices.Bluetooth.BluetoothConnectionStatus.Connected);
-            var a = await Windows.Devices.Enumeration.DeviceInformation.FindAllAsync(sel);
-            var b = await Windows.Devices.Enumeration.DeviceInformation.FindAllAsync(le);
-            _spBtNames = a.Select(d => d.Name).Concat(b.Select(d => d.Name)).Where(n => !string.IsNullOrEmpty(n)).Distinct().ToList();
-        }
-        catch (Exception ex) { Log.Warn($"side panel bluetooth: {ex.Message}"); }
-        if (_sp != sp || sp.SubPage != "bt") return;
-        SpBuildSub(sp); SpPaintSub(sp);
-    }
+    private Task SpScanBt(SpState sp) { SpBtScan(sp); return Task.CompletedTask; }   // WallStage.Cases.RowSideScan.cs
 
     /// <summary>信号强度：四根由短到长的竖条，亮几根看格数。</summary>
     private static void SpSignal(CanvasDrawingSession ds, float cx, float cy, int bars)
