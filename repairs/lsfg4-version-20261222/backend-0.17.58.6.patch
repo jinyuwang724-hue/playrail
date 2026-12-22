@@ -1,0 +1,22 @@
+--- orig/claw_lossless.py	2026-12-22 20:58:04.678050900 +0800
++++ new/claw_lossless.py	2026-12-22 20:58:10.739360200 +0800
+@@ -54,13 +54,13 @@
+         toggle("WindowedMode", "窗口化输出"),
+     ]),
+     group("帧生成", [
+-        pick("FrameGeneration", "帧生成类型", "Off", [("Off", "关闭"), ("LSFG3", "LSFG 3.1"), ("LSFG2", "LSFG 2.3")]),
+-        pick("LSFG3Mode1", "帧生成模式", "FIXED", [("FIXED", "固定倍率"), ("ADAPTIVE", "自适应")], when={"FrameGeneration": ["LSFG3"]}),
+-        number("LSFG3Multiplier", "帧生成倍率", 2, 1, 20, .1, False, when={"FrameGeneration": ["LSFG3"], "LSFG3Mode1": ["FIXED"]}),
+-        number("LSFG3Target", "目标帧率", 0, 0, 1000, 1, False, when={"FrameGeneration": ["LSFG3"], "LSFG3Mode1": ["ADAPTIVE"]}, zeroLabel="跟随屏幕"),
++        pick("FrameGeneration", "帧生成版本", "Off", [("Off", "关闭"), ("LSFG4", "LSFG 4.0"), ("LSFG3", "LSFG 3.1"), ("LSFG2", "LSFG 2.3")]),
++        pick("LSFG3Mode1", "帧生成模式", "FIXED", [("FIXED", "固定倍率"), ("ADAPTIVE", "自适应")], when={"FrameGeneration": ["LSFG4", "LSFG3"]}),
++        number("LSFG3Multiplier", "帧生成倍率", 2, 1, 20, .1, False, when={"FrameGeneration": ["LSFG4", "LSFG3"], "LSFG3Mode1": ["FIXED"]}),
++        number("LSFG3Target", "目标帧率", 0, 0, 1000, 1, False, when={"FrameGeneration": ["LSFG4", "LSFG3"], "LSFG3Mode1": ["ADAPTIVE"]}, zeroLabel="跟随屏幕"),
+         pick("LSFG2Mode", "帧生成倍率", "X2", [("X2", "×2"), ("X3", "×3"), ("X4", "×4")], when={"FrameGeneration": ["LSFG2"]}),
+-        number("LSFGFlowScale", "光流比例（%）", 100, 25, 100, when={"FrameGeneration": ["LSFG3", "LSFG2"]}),
+-        pick("LSFGSize", "性能模式", "BALANCED", [("BALANCED", "关闭"), ("PERFORMANCE", "开启")], when={"FrameGeneration": ["LSFG3", "LSFG2"]}),
++        number("LSFGFlowScale", "光流比例（%）", 100, 25, 100, when={"FrameGeneration": ["LSFG4", "LSFG3", "LSFG2"]}),
++        pick("LSFGSize", "性能模式", "BALANCED", [("BALANCED", "关闭"), ("PERFORMANCE", "开启")], when={"FrameGeneration": ["LSFG4", "LSFG3", "LSFG2"]}),
+     ]),
+     group("捕获与渲染", [
+         pick("CaptureApi", "捕获 API", "DXGI", [("DXGI", "DXGI"), ("WGC", "WGC")]),
