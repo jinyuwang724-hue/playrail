@@ -45,6 +45,7 @@ public sealed partial class App : Application, Microsoft.UI.Xaml.Markup.IXamlMet
             if (!Packaged && Program.Args.FirstOrDefault(a => a.StartsWith("--cache-dir=")) is { } cacheArg)
                 CacheDir = Path.GetFullPath(cacheArg["--cache-dir=".Length..]);
             Log.Init(Path.Combine(CacheDir, "logs"));
+            ClawLibrary.Data.AnimatedCovers.EnsurePosters();   // 动态横幅首帧图补齐（后台，启动后几秒）
             // 打包版不能带命令行参数：测试脚本把一次性的参数写在缓存目录的 args.txt 里（读完即删）
             var argsFile = Path.Combine(CacheDir, "args.txt");
             if (File.Exists(argsFile))
@@ -53,6 +54,14 @@ public sealed partial class App : Application, Microsoft.UI.Xaml.Markup.IXamlMet
                 Program.Args = Program.Args.Concat(extra).ToArray();
                 File.Delete(argsFile);
             }
+            // 12-05：0.1.408 起偶发 D2DERR_BAD_NUMBER（0x88990013，某处画图传了 NaN）直接崩掉、日志里什么都没有——先记下是哪里，
+            // 这一种（一次画图的数不对）吞掉不崩，其它照旧
+            UnhandledException += (_, e) =>
+            {
+                Log.Error($"xaml unhandled 0x{e.Exception?.HResult:X8} {e.Message}", e.Exception);
+                if (e.Exception?.HResult == unchecked((int)0x88990013)) e.Handled = true;
+                if (GpuLost.Is(e.Exception)) e.Handled = true;   // 12-13：GPU 设备没了（换显卡驱动）：别崩，等 GpuLost 重开
+            };
             if (StartupNote != null) Log.Info(StartupNote);
             Log.Info($"start pid={Environment.ProcessId} packaged={Packaged} args=[{string.Join(' ', Program.Args)}] since-process-start={SinceProcessStartMs():F0}ms");
             Stage.I18n.Init(Stage.UiPrefs.Load().Lang);
@@ -117,7 +126,6 @@ public sealed partial class MainWindow : Window
     private string _pendingRoute;
     private LibraryTray? _tray;
     private bool _exiting;
-    private int _routeRevision;
 
     public MainWindow(string route = "activate", nint returnWindow = 0)
     {
@@ -194,7 +202,6 @@ public sealed partial class MainWindow : Window
 
     private void ActivateRouteCore(string route, nint returnWindow = 0)
     {
-        ++_routeRevision;
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         bool viaShell = route.EndsWith(App.ViaShell, StringComparison.Ordinal);
         if (viaShell) route = route[..^App.ViaShell.Length];

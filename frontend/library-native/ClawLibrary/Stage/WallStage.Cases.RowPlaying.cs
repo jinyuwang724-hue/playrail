@@ -1,10 +1,10 @@
 // 「单行」样式的正在游玩（11-21 jinyu：照 Cocoon「game quit」视频，替换原来的「正在游戏」整屏面板）：
 //   回到游戏库：不弹整屏面板，首页照常显示，正在跑的那张卡盖一层淡紫、右上角一个红色 ✕ 角标，焦点落到它上面；
 //     A 回到游戏，X（或点 ✕ 角标）弹「退出游戏」小窗；
-//   退出游戏小窗：标题栏「B ←  退出游戏」、游戏图标、「未保存的进度会丢失」、一整条绿色「Ⓐ 强制退出」；
+//   退出游戏小窗：标题栏「B ←  退出游戏」、游戏图标、「未保存的进度会丢失」、一整条红色「Ⓐ 强制退出」（11-29 起，原来是绿色）；
 //     按下后按钮变「正在关闭游戏…」，关掉后小窗直接消失，右上角弹一张会话卡「游戏名 / 已保存 · 本次玩了 N 分钟」；
-//   另一款在跑时启动新游戏：「切换游戏」小窗——两个图标中间一个紫色箭头、一段说明、
-//     白色「Ⓨ 直接启动」（两个都开着）和绿色「Ⓐ 退出并启动」。
+//   另一款在跑时启动新游戏：「切换游戏」小窗——两个图标中间一个紫色箭头（11-29 起不写说明段落）、
+//     白色「Ⓨ 直接启动」（两个都开着）和主题色「Ⓐ 退出并启动」。
 // 小窗背景和游戏菜单同一套：首页组件层模糊 + 深灰遮罩；出现约 80 ms（0.94 → 1 放大 + 淡入），关掉几乎是一帧。
 using System.Numerics;
 using ClawLibrary.Data;
@@ -29,7 +29,27 @@ public sealed partial class WallStage
         public required SpriteVisual Scrim, Card, Icon;
         public SpriteVisual? Icon2;
         public required CsPage Page;
-        public required GameSession Running;
+        /// <summary>退出 / 切换游戏：正在跑的那局；删除确认小窗没有（null）。</summary>
+        public GameSession? Running;
+        /// <summary>12-17 删除确认「是否删除？」：要删的那款；是 / 否两个按钮。</summary>
+        public LibraryItem? Remove;
+        /// <summary>12-17 通用「是 / 否」确认（OptiScaler：联网反作弊、按键已有映射）：标题、封面下一行灰字、按「是」做的事；AskRed = 「是」用红色。封面用 Ask 那款游戏。</summary>
+        public string? Ask, AskNote;
+        public LibraryItem? AskItem;
+        public Action? AskYes;
+        public bool AskRed;
+        /// <summary>删除确认是从控制中心（设置页）里开的：挂在最上层，不糊首页。</summary>
+        public bool OverCc;
+        /// <summary>删除确认按了「是」之后先做的（设置页：关掉编辑页）。</summary>
+        public Action? Done;
+        /// <summary>本地游戏：「同时删除游戏文件」勾上了没有；要删的文件夹；不能删时的原因（勾选框灰掉）。</summary>
+        public bool Files;
+        public string? FilesDir, FilesBlocked;
+        /// <summary>Steam 游戏：卸载能释放多少（字节）。</summary>
+        public long Bytes;
+        /// <summary>焦点在「同时删除游戏文件」那一行（↑ 上去，↓ 回按钮）；A 在这一行 = 切换开关。</summary>
+        public bool OnFiles;
+        public SpriteVisual? FilesCur;
         public LibraryItem? Next;
         public CompositionDrawingSurface? CardSurf;
         public LoadedImageSurface? IconSurf, Icon2Surf;
@@ -43,7 +63,7 @@ public sealed partial class WallStage
     private bool _rqBypass;
 
     // 竖版封面 200×300（游戏库自己的封面，不裁成方形）；卡片宽 920，高按内容量
-    private const float RqW = 920, RqCoverW = 200, RqCoverH = 300, RqCoverY = 148, RqPad = 40, RqTextW = 800, RqBtnH = 112;
+    private const float RqW = 920, RqCoverW = 200, RqCoverH = 300, RqCoverY = 148, RqPad = 40, RqBtnH = 112;
 
     /// <summary>
     /// 排版：标题栏 37–111；封面 148–448；切换游戏时说明文字从 492 起（36 号，行距 1.3，最宽 800），
@@ -52,31 +72,13 @@ public sealed partial class WallStage
     private (float H, float TextBottom) RqMeasure(RqState rq)
     {
         float y = RqCoverY + RqCoverH + 44;
-        if (rq.Next != null)
-        {
-            using var lay = RqTextLayout(G.Device, rq);
-            y += (float)lay.LayoutBounds.Height;
-            y += 28;
-        }
+        if (rq.Remove != null || rq.Ask != null) return (y + 44 + (RqHasFiles(rq) ? RqFilesH : 0) + 36 + RqBtnH + 40, y);   // 删除：封面下一行灰字，本地游戏再一行勾选 + 路径，再是是 / 否
+        // 11-29 jinyu：切换游戏不再写说明段落（两张封面 + 箭头已经说清楚），提示直接在封面下面
         float textBottom = y;
         float warnBottom = y + 44;
         return (warnBottom + 36 + RqBtnH + 40, textBottom);
     }
 
-    private static string RqSwitchText(RqState rq) => $"「{rq.Running.Item.Title}」还在运行。先退出它再启动「{rq.Next!.Title}」，或者直接启动，两个游戏同时开着。";
-
-    private static CanvasTextLayout RqTextLayout(ICanvasResourceCreator dev, RqState rq)
-    {
-        string a = rq.Running.Item.Title, b = rq.Next!.Title, text = RqSwitchText(rq);
-        using var tf = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 36, FontWeight = new Windows.UI.Text.FontWeight(400), HorizontalAlignment = CanvasHorizontalAlignment.Center, WordWrapping = CanvasWordWrapping.Wrap };
-        var lay = new CanvasTextLayout(dev, text, tf, RqTextW, 400);
-        lay.SetFontWeight(1, a.Length, new Windows.UI.Text.FontWeight(600));
-        int bi = text.IndexOf(b, a.Length + 2, StringComparison.Ordinal);
-        if (bi >= 0) lay.SetFontWeight(bi, b.Length, new Windows.UI.Text.FontWeight(600));
-        lay.LineSpacingMode = CanvasLineSpacingMode.Proportional;
-        lay.LineSpacing = 1.3f;
-        return lay;
-    }
     private static readonly Color RqGreenA = Color.FromArgb(255, 0x72, 0xE0, 0x96), RqGreenB = Color.FromArgb(255, 0x0E, 0xCB, 0xAA);
     private static readonly Color RqBadge = Color.FromArgb(255, 0xF2, 0x56, 0x6E);
 
@@ -86,13 +88,13 @@ public sealed partial class WallStage
 
     /// <summary>
     /// 给这一页的卡标上「正在玩」（11-28 jinyu：Cocoon 主题不再用启动画面和「正在游戏」整屏面板，回到游戏库时卡片自己告诉你在玩）：
-    ///   卡片后面一圈主题色渐变的光晕，1.8 秒一呼一吸；左下角一颗小深色胶囊，里面三根白色竖条错开着跳（像在播放）；
-    ///   右上角红色 ✕ 角标——↑ 从卡上移过去（自己的圆形焦点框），A 或手柄 X 弹「退出游戏」。封面本身不盖任何颜色。
+    ///   卡片后面一圈主题色渐变的光晕，1.8 秒一呼一吸；左上角一颗小深色胶囊，里面三根白色竖条错开着跳（像在播放）；
+    ///   右上圆角内红色 ✕ 角标——↑ 从卡上移过去（自己的圆形焦点框），A 或手柄 X 弹「退出游戏」。封面本身不盖任何颜色。
     /// Label = 光晕、Playing = 竖条、Caption = ✕（单行样式不用这几个字段原来的用途）。
     /// </summary>
     private void RwMarkRunning(CsPage p)
     {
-        if (p.Style != HomeStyle.Row) return;
+        RwMarkUninstalled(p);
         foreach (var c in p.Cases.Values)
         {
             bool run = c.Item != null && RunningGame(c.Item.Id) != null;
@@ -140,25 +142,26 @@ public sealed partial class WallStage
             }
             if (c.Playing == null)
             {
-                // 三根跳动的小竖条：深色半透明胶囊里，竖条从底边往上伸缩，各自的节奏错开
-                float pw = 74, ph = 48;
+                // 三根跳动的小竖条：放在左上角（与右上 ✕ 同一水平中线 cy=38），避开封面底部主标题
+                float pw = 62, ph = 38;
                 var box = G.Container(relative: false);
                 box.Size = new Vector2(pw, ph);
-                box.Offset = new Vector3(18, h - 18 - ph, 0);
-                var bg = G.Sprite(G.Solid(Color.FromArgb(150, 0x14, 0x14, 0x1E)), relative: false);
+                box.Offset = new Vector3(18, 19, 0);
+                var pillSurf = CsDraw(pw, ph, ds =>
+                {
+                    ds.FillRoundedRectangle(0, 0, pw, ph, ph / 2, ph / 2, Color.FromArgb(165, 0x14, 0x14, 0x1E));
+                    ds.DrawRoundedRectangle(0.75f, 0.75f, pw - 1.5f, ph - 1.5f, ph / 2 - 0.75f, ph / 2 - 0.75f, Color.FromArgb(72, 0xFF, 0xFF, 0xFF), 1.5f);
+                });
+                var bg = G.Sprite(G.C.CreateSurfaceBrush(pillSurf), relative: false);
                 bg.Size = new Vector2(pw, ph);
-                var rr = G.C.CreateRoundedRectangleGeometry();
-                rr.Size = new Vector2(pw, ph);
-                rr.CornerRadius = new Vector2(ph / 2, ph / 2);
-                bg.Clip = G.C.CreateGeometricClip(rr);
                 box.Children.InsertAtTop(bg);
-                float bw = 7, bh = 24;
+                float bw = 5.5f, bh = 18, gap = 5f;
                 float[] dur = { 820, 1040, 920 }, start = { 0.45f, 0.9f, 0.6f };
                 for (int k = 0; k < 3; k++)
                 {
                     var bar = G.Sprite(G.Solid(Color.FromArgb(255, 0xFA, 0xFA, 0xFA)), relative: false);
                     bar.Size = new Vector2(bw, bh);
-                    bar.Offset = new Vector3(pw / 2 - 1.5f * bw - 6 + k * (bw + 6), ph / 2 - bh / 2, 0);
+                    bar.Offset = new Vector3(pw / 2 - 1.5f * bw - gap + k * (bw + gap), ph / 2 - bh / 2, 0);
                     bar.CenterPoint = new Vector3(bw / 2, bh, 0);
                     var br = G.C.CreateRoundedRectangleGeometry();
                     br.Size = new Vector2(bw, bh);
@@ -184,20 +187,20 @@ public sealed partial class WallStage
             }
             if (c.Caption == null)
             {
-                float d = 64, R = CsRaster, pad = 8;
+                // 内收进卡片右上圆角内（local = (w-38, 38)，半径 24），既与圆角同心，又彻底避开外圈流光括号与邻卡
+                float d = 56, pad = 8;
                 var surf = CsDraw(d + pad * 2, d + pad * 2, ds =>
                 {
                     float cx = pad + d / 2, cy = pad + d / 2, r = d / 2 - 4;
-                    RsSoftShadow(ds, cx - r, cy - r + 3, 2 * r, 2 * r, r, 4, 0.25f);
+                    RsSoftShadow(ds, cx - r, cy - r + 3, 2 * r, 2 * r, r, 4, 0.32f);
                     ds.FillCircle(cx, cy, r, RqBadge);
-                    ds.DrawCircle(cx, cy, r - 1, Color.FromArgb(90, 0xFF, 0xFF, 0xFF), 2);
-                    ds.DrawLine(cx - 9, cy - 9, cx + 9, cy + 9, Color.FromArgb(255, 0xFA, 0xFA, 0xFA), 5, RwRoundStroke);
-                    ds.DrawLine(cx + 9, cy - 9, cx - 9, cy + 9, Color.FromArgb(255, 0xFA, 0xFA, 0xFA), 5, RwRoundStroke);
+                    ds.DrawCircle(cx, cy, r - 1, Color.FromArgb(135, 0xFF, 0xFF, 0xFF), 2);
+                    ds.DrawLine(cx - 7.5f, cy - 7.5f, cx + 7.5f, cy + 7.5f, Color.FromArgb(255, 0xFA, 0xFA, 0xFA), 4.5f, RwRoundStroke);
+                    ds.DrawLine(cx + 7.5f, cy - 7.5f, cx - 7.5f, cy + 7.5f, Color.FromArgb(255, 0xFA, 0xFA, 0xFA), 4.5f, RwRoundStroke);
                 });
                 var badge = G.Sprite(G.C.CreateSurfaceBrush(surf), relative: false);
                 badge.Size = new Vector2(d + pad * 2, d + pad * 2);
-                // 角标中心在卡的右上角往外一点（Cocoon：右 +8、上 −7）
-                badge.Offset = new Vector3(w + 8 - d / 2 - pad, -7 - d / 2 - pad, 0);
+                badge.Offset = new Vector3(w - 38 - d / 2 - pad, 38 - d / 2 - pad, 0);
                 badge.CenterPoint = new Vector3(pad + d / 2, pad + d / 2, 0);
                 c.Root.Children.InsertAtTop(badge);
                 c.Caption = badge;
@@ -210,14 +213,14 @@ public sealed partial class WallStage
         }
     }
 
-    /// <summary>✕ 角标在卡片所在层里的圆（卡片放大 1.15 时跟着放大）。</summary>
+    /// <summary>✕ 角标在卡片所在层里的圆（卡片放大时跟着放大）。</summary>
     private static (float X, float Y, float R) RwXCircle(CsCase c, bool big)
     {
-        float k = big ? RwFocus : 1, w = c.Size.X, h = c.Size.Y;
+        float k = big ? RwFocusOf(c) : 1, w = c.Size.X, h = c.Size.Y;
         var center = new Vector2(w / 2, h / 2);
-        var local = new Vector2(w + 8, -7);
+        var local = new Vector2(w - 38, 38);
         var at = new Vector2(c.Offset.X, c.Offset.Y) + center + (local - center) * k;
-        return (at.X, at.Y, 28 * k);
+        return (at.X, at.Y, 24 * k);
     }
 
     /// <summary>焦点到 / 离开 ✕：卡片焦点框藏起来，✕ 外面套一个圆形的焦点框（同一套括号几何）。</summary>
@@ -227,7 +230,9 @@ public sealed partial class WallStage
         rw.XFocus = on;
         if (on && !p.Cases.ContainsKey(p.Sel)) { rw.XFocus = false; return; }
         if (rw.XCur == null && rw.Glow.Parent is ContainerVisual host) rw.XCur = CurNew(host);
+        if (on) RwHandCard(rw); else if (!quiet) HandOff(rw.XCur);
         RwCursorShow(p, !on);
+        if (!on && !quiet) RwCursorFly(rw);
         if (rw.XCur is not { } xc) return;
         if (on && p.Cases.TryGetValue(p.Sel, out var c))
         {
@@ -241,7 +246,7 @@ public sealed partial class WallStage
     /// <summary>游戏库回到前台、有游戏在跑（单行样式）：不弹整屏面板，焦点落到正在跑的那张卡上。</summary>
     private bool RwFocusRunning(GameSession g)
     {
-        if (_cs?.Page is not { Style: HomeStyle.Row } p) return false;
+        if (_cs?.Page is not { } p) return false;
         RwMarkRunning(p);
         if (_rm != null || _rs != null || _rq != null) return true;
         int k = p.Items.FindIndex(x => x.Id == g.Item.Id);
@@ -256,7 +261,7 @@ public sealed partial class WallStage
     /// <summary>X：焦点卡正在跑就弹「退出游戏」。</summary>
     private bool RwQuitFocused()
     {
-        if (_cs?.Page is not { Style: HomeStyle.Row } p || _rm != null || _rs != null || _rq != null) return false;
+        if (_cs?.Page is not { } p || _rm != null || _rs != null || _rq != null) return false;
         if (p.Rw is { PanelFocus: >= 0 } || p.Sel >= p.Items.Count || RunningGame(p.Items[p.Sel].Id) is not { } g) return false;
         RqShow(p, g, null);
         return true;
@@ -313,7 +318,7 @@ public sealed partial class WallStage
             b.Stretch = CompositionStretch.UniformToFill;
             v.Brush = b;
         }
-        else v.Brush = G.Solid(Color.FromArgb(255, 0xD8, 0xD9, 0xE0));
+        else v.Brush = CkSolid(Color.FromArgb(255, 0xD8, 0xD9, 0xE0));
         v.Size = new Vector2(RqCoverW, RqCoverH);
         v.Offset = new Vector3(x, y, 0);
         var rr = G.C.CreateRoundedRectangleGeometry();
@@ -334,29 +339,35 @@ public sealed partial class WallStage
             ds.Transform = Matrix3x2.CreateTranslation(RqPad, RqPad) * Matrix3x2.CreateScale(R);
             RsSoftShadow(ds, 0, 12, RqW, h, 60, 22, 0.35f);
             ds.FillRoundedRectangle(0, 0, RqW, h, 60, 60, RsBg);
+            if (CocoonPalette.Dark) DkEdge(ds, 0, 0, RqW, h, 60);
             RqHeaderPill(ds, 37, 37);
-            string title = sw ? "切换游戏" : "退出游戏";
+            bool ask = rq.Ask != null, del = rq.Remove != null || ask;
+            string title = ask ? rq.Ask! : del ? (rq.Remove!.Platform == "steam" ? "是否卸载？" : "是否删除？") : sw ? "切换游戏" : "退出游戏";
             using (var tf = new CanvasTextFormat { FontFamily = RmFont(title), FontSize = 48, FontWeight = RsWt(title), VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap })
-                ds.DrawText(title, new Windows.Foundation.Rect(192, 37, 600, 74), RmInk, tf);
+                ds.DrawText(title, new Windows.Foundation.Rect(132, 37, 600, 74), RmInk, tf);
             // 封面下的投影（封面本身是单独的精灵）
             foreach (float cx in sw ? new[] { RqW / 2 - 200, RqW / 2 + 200 } : new[] { RqW / 2 })
                 RsSoftShadow(ds, cx - RqCoverW / 2, RqCoverY + 8, RqCoverW, RqCoverH, RqCoverW * RwRound, 12, 0.28f);
             if (sw)
             {
                 RqArrow(ds, RqW / 2, RqCoverY + RqCoverH / 2);
-                using var lay = RqTextLayout(ds.Device, rq);
-                ds.DrawTextLayout(lay, (RqW - RqTextW) / 2, RqCoverY + RqCoverH + 44, RmInk);
             }
-            string warn = rq.Failed ? "没能结束游戏，可以再试一次" : "未保存的进度会丢失";
+            if (del && RqHasFiles(rq)) using (ApHost(rq.Card, "rq")) RqPaintFiles(ds, rq);
+            string warn = ask ? rq.AskNote ?? "" : del ? RqDeleteNote(rq) : rq.Failed ? "没能结束游戏，可以再试一次" : "未保存的进度会丢失";
             using (var wf = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 32, FontWeight = new Windows.UI.Text.FontWeight(500), HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center })
                 ds.DrawText(warn, new Windows.Foundation.Rect(0, rq.TextBottom, RqW, 44), rq.Failed ? RmRed : RsSub, wf);
             float by = h - 40 - RqBtnH;
-            if (sw)
+            if (del)
+            {
+                RqButton(ds, 37, by, 404, "B", "否", green: false, busy: false);
+                RqButton(ds, 479, by, 404, "A", "是", green: true, busy: false, red: !ask || rq.AskRed, accent: ask && !rq.AskRed);
+            }
+            else if (sw)
             {
                 RqButton(ds, 37, by, 404, "Y", "直接启动", green: false, busy: false);
-                RqButton(ds, 479, by, 404, "A", rq.Busy ? "正在关闭游戏…" : "退出并启动", green: true, busy: rq.Busy);
+                RqButton(ds, 479, by, 404, "A", rq.Busy ? "正在关闭游戏…" : "退出并启动", green: true, busy: rq.Busy, accent: true);
             }
-            else RqButton(ds, 37, by, RqW - 74, "A", rq.Busy ? "正在关闭游戏…" : "强制退出", green: true, busy: rq.Busy);
+            else RqButton(ds, 37, by, RqW - 74, "A", rq.Busy ? "正在关闭游戏…" : "强制退出", green: true, busy: rq.Busy, red: true);
         }
         ((CompositionSurfaceBrush)rq.Card.Brush).Surface = rq.CardSurf;
         rq.Card.Size = new Vector2(w, hh);
@@ -364,18 +375,7 @@ public sealed partial class WallStage
         rq.Card.CenterPoint = new Vector3(w / 2, hh / 2, 0);
     }
 
-    private static void RqHeaderPill(CanvasDrawingSession ds, float x, float y)
-    {
-        ds.FillRoundedRectangle(x, y, 134, 74, 37, 37, Color.FromArgb(255, 0xE2, 0xE3, 0xE7));
-        ds.FillCircle(x + 36, y + 37, 21, Color.FromArgb(255, 0x9A, 0x9C, 0xA3));
-        using (var f = new CanvasTextFormat { FontFamily = RwPoppinsB, FontSize = 22, FontWeight = new Windows.UI.Text.FontWeight(700), HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center })
-            ds.DrawText("B", new Windows.Foundation.Rect(x + 15, y + 16, 42, 42), Color.FromArgb(255, 0xF2, 0xF2, 0xF4), f);
-        using var pb = new CanvasPathBuilder(ds.Device);
-        pb.BeginFigure(x + 114, y + 37); pb.AddLine(x + 78, y + 37); pb.EndFigure(CanvasFigureLoop.Open);
-        pb.BeginFigure(x + 94, y + 21); pb.AddLine(x + 78, y + 37); pb.AddLine(x + 94, y + 53); pb.EndFigure(CanvasFigureLoop.Open);
-        using var arrow = CanvasGeometry.CreatePath(pb);
-        ds.DrawGeometry(arrow, RmInk, 7, RwRoundStroke);
-    }
+    private void RqHeaderPill(CanvasDrawingSession ds, float x, float y) => ApBackButton(ds, x, y);   // 12-09：圆形返回钮
 
     /// <summary>两个图标中间的紫色箭头（渐变、白描边、淡投影）。</summary>
     private void RqArrow(CanvasDrawingSession ds, float cx, float cy)
@@ -410,9 +410,7 @@ public sealed partial class WallStage
         }
         else
         {
-            RsSoftShadow(ds, x, y + 5, w, h, r, 9, 0.16f);
-            ds.FillRoundedRectangle(x, y, w, h, r, r, Color.FromArgb(255, 0xFC, 0xFC, 0xFD));
-            ds.DrawRoundedRectangle(x + 0.5f, y + 0.5f, w - 1, h - 1, r, r, Color.FromArgb(255, 0xEA, 0xEB, 0xEE), 1);
+            DkRaised(ds, x, y, w, h, r);   // 12-09：iOS 灰色按钮，平的
         }
         var ink = green ? Color.FromArgb(255, 0xFF, 0xFF, 0xFF) : RmInk;
         using var tf = new CanvasTextFormat { FontFamily = RmFont(label), FontSize = 42, FontWeight = RsWt(label), WordWrapping = CanvasWordWrapping.NoWrap };
@@ -431,7 +429,7 @@ public sealed partial class WallStage
         }
         else
         {
-            ds.FillCircle(bx + 22, cy, 22, green ? Color.FromArgb(90, 0xFF, 0xFF, 0xFF) : Color.FromArgb(255, 0x9A, 0x9C, 0xA3));
+            ds.FillCircle(bx + 22, cy, 22, green ? Color.FromArgb(90, 0xFF, 0xFF, 0xFF) : Ck(Color.FromArgb(255, 0x9A, 0x9C, 0xA3)));
             using var kf = new CanvasTextFormat { FontFamily = RwPoppinsB, FontSize = 22, FontWeight = new Windows.UI.Text.FontWeight(700), HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center };
             ds.DrawText(key, new Windows.Foundation.Rect(bx, cy - 22, 44, 44), green ? cb : Color.FromArgb(255, 0xF2, 0xF2, 0xF4), kf);
         }
@@ -443,10 +441,11 @@ public sealed partial class WallStage
         if (_rq is not { } rq || rq.Closing) return;
         rq.Closing = true;
         _rq = null;
-        RwBackdropFx(rq.Page, false, instant || Reduced ? 1 : 150);
+        // 删除确认开在游戏菜单上面：关掉时菜单还在，背景继续糊着
+        if (!rq.OverCc && _rm == null && _rs == null) RwBackdropFx(rq.Page, false, instant || Reduced ? 1 : 150);
         void Drop()
         {
-            _cs?.Root.Children.Remove(rq.Root);
+            (rq.Root.Parent as ContainerVisual)?.Children.Remove(rq.Root);
             rq.CardSurf?.Dispose();
             Images.Release(rq.IconSurf);
             Images.Release(rq.Icon2Surf);
@@ -462,6 +461,8 @@ public sealed partial class WallStage
     private void RqActivate()
     {
         if (_rq is not { } rq || rq.Busy) return;
+        if (rq.Ask != null) { Cue(Sfx.Activate); RqClose(instant: true); rq.AskYes?.Invoke(); return; }
+        if (rq.Remove != null) { if (rq.OnFiles) RqToggleFiles(); else RqDeleteYes(rq); return; }
         _ = RqQuit(rq, rq.Next);
     }
 
@@ -491,7 +492,7 @@ public sealed partial class WallStage
         Cue(Sfx.Activate);
         rq.Busy = true; rq.Failed = false;
         RqPaint(rq);
-        var g = rq.Running;
+        if (rq.Running is not { } g) return;
         await ForceQuitAsync(g);
         if (_rq != rq) return;
         if (_game == g)
@@ -518,9 +519,7 @@ public sealed partial class WallStage
         var card = CsSprite(w + pad * 2, h + pad * 2, ds =>
         {
             ds.Transform = Matrix3x2.CreateTranslation(pad, pad) * ds.Transform;
-            RsSoftShadow(ds, 0, 8, w, h, 36, 16, 0.25f);
-            ds.FillRoundedRectangle(0, 0, w, h, 36, 36, Color.FromArgb(240, 0xFA, 0xFA, 0xFA));
-            ds.DrawRoundedRectangle(0.5f, 0.5f, w - 1, h - 1, 36, 36, Color.FromArgb(255, 0xE6, 0xE7, 0xEA), 1);
+            DkPop(ds, 0, 0, w, h, 36);   // 12-09：iOS 浮层，纯色 + 淡投影
             using var tf = new CanvasTextFormat { FontFamily = RmFont(item.Title), FontSize = 36, FontWeight = RsWt(item.Title), WordWrapping = CanvasWordWrapping.NoWrap, TrimmingGranularity = CanvasTextTrimmingGranularity.Character, TrimmingSign = CanvasTrimmingSign.Ellipsis };
             ds.DrawText(item.Title, new Windows.Foundation.Rect(110, 18, w - 130, 50), RmInk, tf);
             using var sf = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 32, FontWeight = new Windows.UI.Text.FontWeight(500), WordWrapping = CanvasWordWrapping.NoWrap };
@@ -528,7 +527,7 @@ public sealed partial class WallStage
         });
         root.Children.InsertAtTop(card);
         LoadedImageSurface? iconSurf = null;
-        var icon = G.Sprite(G.Solid(Color.FromArgb(255, 0xD8, 0xD9, 0xE0)), relative: false);
+        var icon = G.Sprite(CkSolid(Color.FromArgb(255, 0xD8, 0xD9, 0xE0)), relative: false);
         if (RqArt(item) is { } art)
         {
             iconSurf = Images.AcquireReuse(art, (int)Math.Ceiling(64 * R), (int)Math.Ceiling(96 * R));

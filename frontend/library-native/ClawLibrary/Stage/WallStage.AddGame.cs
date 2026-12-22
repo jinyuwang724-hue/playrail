@@ -39,7 +39,7 @@ public sealed partial class WallStage
             bool wasBusy = Bool(_lgState?["busy"]);
             if (await _agent.Call("local_games_state") is JsonObject o) _lgState = (JsonObject)o.DeepClone();
             if (_servicesDisposed) return;
-            string stamp = $"{_lgState?["games"]?.ToJsonString()}|{_lgState?["collections"]?.ToJsonString()}|{_lgState?["lastSync"]?.ToJsonString()}";
+            string stamp = LgStamp();
             if (_lgState != null && (_localLibraryStamp != stamp || wasBusy && !Bool(_lgState["busy"])))
             {
                 _localLibraryStamp = stamp;
@@ -54,6 +54,8 @@ public sealed partial class WallStage
         if (_stOpen && !_agOpen && _stCat == 1 && _stBrowse == null) Repaint();
         if (Bool(_lgState?["busy"]) && !_lgPolling) _ = LgPoll();
     }
+
+    private string LgStamp() => $"{_lgState?["games"]?.ToJsonString()}|{_lgState?["collections"]?.ToJsonString()}|{_lgState?["lastSync"]?.ToJsonString()}";
 
     /// <summary>后台在补封面 / 写 Steam 的时候，一秒读一次进度。</summary>
     private async Task LgPoll()
@@ -95,12 +97,13 @@ public sealed partial class WallStage
         bool busy = Bool(s?["busy"]);
         var games = LgGames().ToList();
         _stRows.Add(new PerfRow { Section = true, Title = "本地游戏" });
-        _stRows.Add(StSub(StAction("添加游戏", "lgadd", "", () => { _stBrowseExe = true; StBrowseTo(""); })));
+        _stRows.Add(StSub(StAction("添加游戏", "lgadd", "", () => { if (CaOpenAdd()) return; _stBrowseExe = true; StBrowseTo(""); })));
         _stRows.Add(new PerfRow { Sub = true, Title = "本地游戏", Value = s == null ? "" : $"{games.Count} 款", Disabled = s != null && games.Count == 0, Press = () => LgOpenList() });
         int folder = _lgFolderTaken ? 0 : Library.FolderGames.Count;
         if (folder > 0)
             _stRows.Add(StAction("收进文件夹里的游戏", "lgfolder", $"{folder} 款", () =>
             {
+                if (CaOpenFolders()) return;   // Cocoon：逐款识别，结果页里确认
                 if (!StConfirm("lgfolder")) return;
                 var items = new JsonArray(Library.FolderGames.Select(g => (JsonNode)new JsonObject { ["name"] = g.Title, ["exe"] = g.Exe }).ToArray());
                 _lgFolderTaken = true;
@@ -322,24 +325,6 @@ public sealed partial class WallStage
     /// <summary>选 exe 的那一页是从游戏库竖条的 ＋ 进来的：在最上一层按 B 直接回游戏库，选好 exe 后添加完也回游戏库。</summary>
     private bool _stBrowseFromLibrary;
 
-    /// <summary>
-    /// 竖条 ＋：照 folia 的进场跳到我们自己的选 exe 页（设置 › 游戏库 › 添加游戏… 那一页，磁盘 → 文件夹 → exe），
-    /// 选好直接进添加游戏页；已经加过的进编辑。
-    /// </summary>
-    private async Task AddGameFromLibrary()
-    {
-        _ = LgRefresh();
-        _backgroundSettingsOpen = false;
-        if (!_ccOpen) OpenSettingsFromLibrary();
-        else if (!_stOpen) OpenSettingsPage();
-        _stCat = 1;
-        _stZone = 1;
-        _stBrowseFromLibrary = true;
-        _stBrowseExe = true;
-        StBrowseTo("");
-        await Task.CompletedTask;
-    }
-
     // ---------------- 屏幕键盘 ----------------
 
     private bool _kbPending;
@@ -386,7 +371,7 @@ public sealed partial class WallStage
         _dq.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             if (!stillWanted() || box.Visibility != Visibility.Visible) return;
-           
+
             box.Focus(FocusState.Programmatic);
             box.SelectAll();
         });

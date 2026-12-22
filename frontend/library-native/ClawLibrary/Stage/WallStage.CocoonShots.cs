@@ -1,5 +1,5 @@
 // 从 Cocoon 左侧栏进的「相册」（11-27 jinyu 确认的设计稿：claude.ai/artifact/T7xW33fuZ8VcU1DhFpFCib）。
-// 只在 _ccLight（Cocoon 主题从侧栏进）时接管截图页；数据、收藏、复制、打开文件夹、删除都还是 WallStage.Shots.cs 那一套，
+// 接管截图页（相册）；数据、收藏、复制、打开文件夹、删除都还是 WallStage.Shots.cs 那一套，
 // 这里只管画和输入：
 //   主页（1920×1200）：左上「B ←」胶囊 +「相册」；左列 = 筛选（全部 / 收藏 / 有截图的游戏 / 其他，带张数），
 //     选中 = 白卡 + 紫字；右列按天分组，三列 16:9 圆角缩略图，收藏的右上角一颗白底星星；右列延伸到屏幕顶、顶部渐隐。
@@ -26,7 +26,7 @@ namespace ClawLibrary.Stage;
 
 public sealed partial class WallStage
 {
-    private bool CshActive => _ccLight && _ccOpen && _shOpen;
+    private bool CshActive => _ccOpen && _shOpen;
 
     // 几何（1920×1200 设计单位）
     private const float CshLeftX = 44, CshLeftW = 562, CshSlot = 124, CshCols = 3, CshGapX = 28, CshGapY = 28, CshDateH = 58, CshGroupGap = 30;
@@ -67,6 +67,7 @@ public sealed partial class WallStage
 
     private CshView? _csh;
     private int _cshZone;
+    private bool _cshDirect;
     private List<ShFilterItem> _cshItems = new();
     private bool _cshMenuOpen, _cshDlgOpen;
     private int _cshMenuSel;
@@ -77,7 +78,8 @@ public sealed partial class WallStage
     /// <summary>OpenShots 里调：Cocoon 相册每次从左列「全部」开始，一张一格（不叠连拍）。</summary>
     private void CshOnOpen()
     {
-        _cshZone = _shFilter == null ? 0 : 1;
+        _cshDirect = _shKeepOnce != null && _hdFrom != null;
+        _cshZone = _shFilter == null && _shKeepOnce == null ? 0 : 1;   // 负一屏点一张截图进来：焦点直接在那张上
         _cshMenuOpen = _cshDlgOpen = false;
         _cshTarget = null;
         _shStyle = ShStyle.Projector;
@@ -124,8 +126,8 @@ public sealed partial class WallStage
         var root = Box();
         var g = G.C.CreateLinearGradientBrush();
         g.StartPoint = new Vector2(0, 0); g.EndPoint = new Vector2(0, 1);
-        g.ColorStops.Add(G.C.CreateColorGradientStop(0, Color.FromArgb(255, 0xEF, 0xEF, 0xF4)));
-        g.ColorStops.Add(G.C.CreateColorGradientStop(1, Color.FromArgb(255, 0xE2, 0xE3, 0xEA)));
+        g.ColorStops.Add(CkStop(0, Color.FromArgb(255, 0xF2, 0xF2, 0xF7)));
+        g.ColorStops.Add(CkStop(1, Color.FromArgb(255, 0xF2, 0xF2, 0xF7)));
         var bg = G.Sprite(g, relative: false);
         bg.Size = new Vector2(CsW, CsH);
 
@@ -143,10 +145,10 @@ public sealed partial class WallStage
         {
             var fg = G.C.CreateLinearGradientBrush();
             fg.StartPoint = new Vector2(0, 0); fg.EndPoint = new Vector2(0, 1);
-            var top = Color.FromArgb(255, 0xEF, 0xEF, 0xF4);
-            fg.ColorStops.Add(G.C.CreateColorGradientStop(0, top));
-            fg.ColorStops.Add(G.C.CreateColorGradientStop(0.35f, Color.FromArgb(235, top.R, top.G, top.B)));
-            fg.ColorStops.Add(G.C.CreateColorGradientStop(1, Color.FromArgb(0, top.R, top.G, top.B)));
+            var top = Color.FromArgb(255, 0xF2, 0xF2, 0xF7);
+            fg.ColorStops.Add(CkStop(0, top));
+            fg.ColorStops.Add(CkStop(0.35f, Color.FromArgb(235, top.R, top.G, top.B)));
+            fg.ColorStops.Add(CkStop(1, Color.FromArgb(0, top.R, top.G, top.B)));
             var fade = G.Sprite(fg, relative: false);
             fade.Size = new Vector2(CsW - (CpListX - 40), CpTop);
             fade.Offset = new Vector3(CpListX - 40, 0, 0);
@@ -164,14 +166,14 @@ public sealed partial class WallStage
         // 底部一段由透明到半黑的渐变，胶囊和缩略条压在图上也看得清（跟着它们一起藏）
         var sg = G.C.CreateLinearGradientBrush();
         sg.StartPoint = new Vector2(0, 0); sg.EndPoint = new Vector2(0, 1);
-        sg.ColorStops.Add(G.C.CreateColorGradientStop(0, Color.FromArgb(0, 0, 0, 0)));
-        sg.ColorStops.Add(G.C.CreateColorGradientStop(0.45f, Color.FromArgb(90, 0, 0, 0)));
-        sg.ColorStops.Add(G.C.CreateColorGradientStop(1, Color.FromArgb(175, 0, 0, 0)));
+        sg.ColorStops.Add(CkStop(0, Color.FromArgb(0, 0, 0, 0)));
+        sg.ColorStops.Add(CkStop(0.45f, Color.FromArgb(90, 0, 0, 0)));
+        sg.ColorStops.Add(CkStop(1, Color.FromArgb(175, 0, 0, 0)));
         var vShade = G.Sprite(sg, relative: false);
         vShade.Size = new Vector2(CsW, CsH - (CshPillY - 200));
         vShade.Offset = new Vector3(0, CshPillY - 200, 0);
         var vPill = Sp();
-        var vIcon = G.Sprite(G.Solid(Color.FromArgb(255, 0xD8, 0xD9, 0xE0)), relative: false);
+        var vIcon = G.Sprite(CkSolid(Color.FromArgb(255, 0xD8, 0xD9, 0xE0)), relative: false);
         foreach (var x in new Visual[] { vBlack, vImg, vShade, vStrip, vPill, vIcon }) viewer.Children.InsertAtTop(x);
         var vCur = CurNew(viewer);
 
@@ -180,7 +182,7 @@ public sealed partial class WallStage
         menu.IsVisible = false;
         var mScrim = G.Sprite(G.Solid(RmScrim), relative: false);
         mScrim.Size = new Vector2(CsW, CsH);
-        var mImg = G.Sprite(G.Solid(Color.FromArgb(255, 0xD8, 0xD9, 0xE0)), relative: false);
+        var mImg = G.Sprite(CkSolid(Color.FromArgb(255, 0xD8, 0xD9, 0xE0)), relative: false);
         var mName = Sp();
         var mCard = Sp();
         foreach (var x in new Visual[] { mScrim, mImg, mName, mCard }) menu.Children.InsertAtTop(x);
@@ -192,7 +194,7 @@ public sealed partial class WallStage
         var dScrim = G.Sprite(G.Solid(RmScrim), relative: false);
         dScrim.Size = new Vector2(CsW, CsH);
         var dCard = Sp();
-        var dImg = G.Sprite(G.Solid(Color.FromArgb(255, 0xD8, 0xD9, 0xE0)), relative: false);
+        var dImg = G.Sprite(CkSolid(Color.FromArgb(255, 0xD8, 0xD9, 0xE0)), relative: false);
         foreach (var x in new Visual[] { dScrim, dCard, dImg }) dlg.Children.InsertAtTop(x);
 
         var head = Sp();
@@ -230,18 +232,21 @@ public sealed partial class WallStage
         }
         v.ShadowB = G.C.CreateSurfaceBrush(v.ShadowS);
         float d = 46;
-        v.FavS = G.Surface((int)Math.Ceiling((d + 20) * R), (int)Math.Ceiling((d + 20) * R));
-        using (var ds = CanvasComposition.CreateDrawingSession(v.FavS))
-        {
-            ds.Clear(Colors.Transparent);
-            ds.Transform = Matrix3x2.CreateTranslation(10, 10) * Matrix3x2.CreateScale(R);
-            ds.Antialiasing = CanvasAntialiasing.Antialiased;
-            RsSoftShadow(ds, 0, 2, d, d, d / 2, 4, 0.18f);
-            ds.FillCircle(d / 2, d / 2, d / 2, Color.FromArgb(240, 0xFF, 0xFF, 0xFF));
-            using var star = CshStar(ds.Device, d / 2, d / 2 + 0.5f, 13);
-            ds.FillGeometry(star, CpAccentInk);
-        }
+        v.FavS ??= G.Surface((int)Math.Ceiling((d + 20) * R), (int)Math.Ceiling((d + 20) * R));
+        CshPaintFavSurf(v.FavS, R, d);
         v.FavB = G.C.CreateSurfaceBrush(v.FavS);
+    }
+
+    private void CshPaintFavSurf(CompositionDrawingSurface surf, float R, float d = 46)
+    {
+        using var ds = CanvasComposition.CreateDrawingSession(surf);
+        ds.Clear(Colors.Transparent);
+        ds.Transform = Matrix3x2.CreateTranslation(10, 10) * Matrix3x2.CreateScale(R);
+        ds.Antialiasing = CanvasAntialiasing.Antialiased;
+        RsSoftShadow(ds, 0, 2, d, d, d / 2, 4, 0.18f);
+        ds.FillCircle(d / 2, d / 2, d / 2, Color.FromArgb(240, 0xFF, 0xFF, 0xFF));
+        using var star = CshStar(ds.Device, d / 2, d / 2 + 0.5f, 13);
+        ds.FillGeometry(star, CpAccentInk);
     }
 
     // ---------------- 画 ----------------
@@ -261,7 +266,7 @@ public sealed partial class WallStage
         {
             if (_shFilter != null && _shLoaded) { _shFilter = null; ShRebuild(); return; }
         }
-        string leftKey = $"{_shLoaded}|{_shFilter}|{string.Join(",", _cshItems.Select(i => $"{i.Key}:{i.Name}:{i.Count}"))}";
+        string leftKey = $"{_shLoaded}|{_shFilter}|{CocoonThemeStamp}|{string.Join(",", _cshItems.Select(i => $"{i.Key}:{i.Name}:{i.Count}"))}";
         if (leftKey != v.LeftKey) { v.LeftKey = leftKey; CshPaintLeft(v); }
 
         var flat = _shUnits.Select(u => u.Top).ToList();
@@ -273,7 +278,7 @@ public sealed partial class WallStage
             CshBuildGrid(v, flat);
             if (!sameFilter) { v.RightScroll = 0; v.RightInit = false; v.Manual = false; }
         }
-        if (_shUnits.Count == 0 && _cshZone == 1) _cshZone = 0;
+        if (_shUnits.Count == 0 && _cshZone == 1 && _shLoaded) _cshZone = 0;
         CshPaintEmpty(v);
         CshScrollAndFocus(v, move: true);
         CshEnsureImages(v);
@@ -281,8 +286,9 @@ public sealed partial class WallStage
 
     private void CshPaintHead(CshView v)
     {
-        if (v.HeadKey == "相册") return;
-        v.HeadKey = "相册";
+        string hKey = $"相册|{CocoonThemeStamp}";
+        if (v.HeadKey == hKey) return;
+        v.HeadKey = hKey;
         float x0 = 20, y0 = 20, w = 700, h = 120;
         using var ds = CanvasComposition.CreateDrawingSession(CpSurf(ref v.HeadS, v.Head, x0, y0, w, h));
         ds.Clear(Colors.Transparent);
@@ -290,7 +296,7 @@ public sealed partial class WallStage
         RsPaintPills(ds, noY: true);
         ds.Transform = Matrix3x2.CreateTranslation(-x0, -y0) * Matrix3x2.CreateScale(CsRaster);
         using var f = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 48, FontWeight = RsWt("相册"), VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap };
-        ds.DrawText("相册", new Rect(198, 36, 480, 74), RmInk, f);
+        ds.DrawText("相册", new Rect(138, 36, 480, 74), RmInk, f);
     }
 
     private static string CshItemName(ShFilterItem it) => it.Key == null ? "全部" : it.Name;
@@ -318,14 +324,14 @@ public sealed partial class WallStage
                     var it = _cshItems[i];
                     float y = i * CshSlot, cy = y + CshSlot / 2;
                     bool on = i == sel;
-                    if (on) CpCard(ds, 0, y + 4, CshLeftW, CshSlot - 8, null, 30);
+                    if (on) CpCard(ds, 0, y + 4, CshLeftW, CshSlot - 8, null, ApCardR);
                     var ink = on ? CpAccentInk : RmInk;
                     if (it.Key is null or "fav" or "other") CshGlyph(ds, it.Key ?? "all", 66, cy, ink);
                     string name = CshItemName(it);
                     using (var f = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 36, FontWeight = CpTitleWt, VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap, TrimmingGranularity = CanvasTextTrimmingGranularity.Character, TrimmingSign = CanvasTrimmingSign.Ellipsis })
                         ds.DrawText(name, new Rect(126, y, CshLeftW - 126 - 110, CshSlot), ink, f);
                     using (var nf = new CanvasTextFormat { FontFamily = RwPoppins, FontSize = 30, FontWeight = new Windows.UI.Text.FontWeight(500), HorizontalAlignment = CanvasHorizontalAlignment.Right, VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap })
-                        ds.DrawText(it.Count.ToString(), new Rect(CshLeftW - 136, y, 100, CshSlot), on ? Color.FromArgb(255, 0xA5, 0x8B, 0xFF) : Color.FromArgb(255, 0x8E, 0x90, 0x98), nf);
+                        ds.DrawText(it.Count.ToString(), new Rect(CshLeftW - 136, y, 100, CshSlot), on ? Color.FromArgb(190, CpAccentInk.R, CpAccentInk.G, CpAccentInk.B) : Ck(Color.FromArgb(255, 0x8E, 0x90, 0x98)), nf);
                 }
         }
         // 游戏：封面小方块（单独的精灵，图是游戏库自己的封面）
@@ -334,7 +340,7 @@ public sealed partial class WallStage
         {
             var it = _cshItems[i];
             if (it.Key is null or "fav" or "other") continue;
-            var sp = G.Sprite(G.Solid(Color.FromArgb(255, 0xD8, 0xD9, 0xE0)), relative: false);
+            var sp = G.Sprite(CkSolid(Color.FromArgb(255, 0xD8, 0xD9, 0xE0)), relative: false);
             LoadedImageSurface? r = null;
             if (_lib.ById.TryGetValue(it.Key, out var item) && RqArt(item) is { } art && (r = Images.Acquire(art, (int)Math.Ceiling(s * R), (int)Math.Ceiling(s * 1.5f * R))) != null)
             {
@@ -422,7 +428,7 @@ public sealed partial class WallStage
                     ds.Clear(Colors.Transparent);
                     ds.Transform = Matrix3x2.CreateScale(R);
                     using var f = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 30, FontWeight = new Windows.UI.Text.FontWeight(500), VerticalAlignment = CanvasVerticalAlignment.Top, WordWrapping = CanvasWordWrapping.NoWrap };
-                    ds.DrawText(text, new Rect(6, 4, 790, CshDateH), Color.FromArgb(255, 0x7D, 0x80, 0x8A), f);
+                    ds.DrawText(text, new Rect(6, 4, 790, CshDateH), Ck(Color.FromArgb(255, 0x7D, 0x80, 0x8A)), f);
                 }
                 var ds2 = G.Sprite(G.C.CreateSurfaceBrush(surf), relative: false);
                 ds2.Size = new Vector2(800, CshDateH);
@@ -438,7 +444,7 @@ public sealed partial class WallStage
             var sh = G.Sprite(v.ShadowB!, relative: false);
             sh.Size = new Vector2(W + 80, H + 80);
             sh.Offset = new Vector3(-40, -40, 0);
-            var img = G.Sprite(G.Solid(Color.FromArgb(255, 0xDE, 0xDF, 0xE5)), relative: false);
+            var img = G.Sprite(CkSolid(Color.FromArgb(255, 0xDE, 0xDF, 0xE5)), relative: false);
             img.Size = new Vector2(W, H);
             var rr = G.C.CreateRoundedRectangleGeometry();
             rr.Size = new Vector2(W, H);
@@ -483,7 +489,7 @@ public sealed partial class WallStage
             {
                 Images.Release(t.Ref);
                 t.Ref = null;
-                t.Img.Brush = G.Solid(Color.FromArgb(255, 0xDE, 0xDF, 0xE5));
+                t.Img.Brush = CkSolid(Color.FromArgb(255, 0xDE, 0xDF, 0xE5));
             }
         }
     }
@@ -498,7 +504,7 @@ public sealed partial class WallStage
         ds.Clear(Colors.Transparent);
         ds.Transform = Matrix3x2.CreateScale(CsRaster);
         using var f = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 34, HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center };
-        ds.DrawText(text, new Rect(0, 0, CpListW, CpBottom - CpTop), Color.FromArgb(255, 0x7D, 0x80, 0x8A), f);
+        ds.DrawText(text, new Rect(0, 0, CpListW, CpBottom - CpTop), Ck(Color.FromArgb(255, 0x7D, 0x80, 0x8A)), f);
     }
 
     /// <summary>滚到焦点露出来，焦点框过去（左列 = 选中的那一行，网格 = 焦点那张）。手指拖过之后先不自动滚。</summary>
@@ -779,12 +785,11 @@ public sealed partial class WallStage
         ds.Clear(Colors.Transparent);
         ds.Transform = Matrix3x2.CreateTranslation(pad - x, pad - y) * Matrix3x2.CreateScale(CsRaster);
         ds.Antialiasing = CanvasAntialiasing.Antialiased;
-        RsSoftShadow(ds, x, y + 14, w, h, 30, 24, 0.35f);
-        ds.FillRoundedRectangle(x, y, w, h, 30, 30, Color.FromArgb(255, 0xFA, 0xFA, 0xFA));
+        DkPop(ds, x, y, w, h, 30);
         for (int i = 0; i < labels.Length; i++)
         {
             float ry = y + i * CshMenuRowH, cy = ry + CshMenuRowH / 2;
-            if (i > 0) ds.FillRectangle(x, ry - 1.5f, w, 3, Color.FromArgb(255, 0xEC, 0xEE, 0xF2));
+            if (i > 0) ds.FillRectangle(x, ry - 1.5f, w, 3, Ck(Color.FromArgb(255, 0xEC, 0xEE, 0xF2)));
             bool danger = i == labels.Length - 1;
             CshMenuIcon(ds, i, x + 66, cy, danger);
             using (var f = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 40, FontWeight = CpTitleWt, VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap })
@@ -793,7 +798,7 @@ public sealed partial class WallStage
             {
                 // RB 圆章：网格和大图里按 RB 直接收藏
                 float bx = x + w - 92, bw = 56, bh = 42;
-                ds.FillRoundedRectangle(bx, cy - bh / 2, bw, bh, 12, 12, Color.FromArgb(255, 0x8E, 0x90, 0x98));
+                ds.FillRoundedRectangle(bx, cy - bh / 2, bw, bh, 12, 12, Ck(Color.FromArgb(255, 0x8E, 0x90, 0x98)));
                 using var bf = new CanvasTextFormat { FontFamily = RwPoppinsB, FontSize = 21, FontWeight = new Windows.UI.Text.FontWeight(700), HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center };
                 ds.DrawText("RB", new Rect(bx, cy - bh / 2, bw, bh), Color.FromArgb(255, 0xF2, 0xF2, 0xF4), bf);
             }
@@ -892,9 +897,10 @@ public sealed partial class WallStage
             ds.Antialiasing = CanvasAntialiasing.Antialiased;
             RsSoftShadow(ds, 0, 12, CshDlgW, CshDlgH, 60, 22, 0.35f);
             ds.FillRoundedRectangle(0, 0, CshDlgW, CshDlgH, 60, 60, RsBg);
+            if (CocoonPalette.Dark) DkEdge(ds, 0, 0, CshDlgW, CshDlgH, 60);
             RqHeaderPill(ds, 37, 37);
             using (var tf = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 48, FontWeight = RsWt("删除截图"), VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap })
-                ds.DrawText("删除截图", new Rect(192, 37, 680, 74), RmInk, tf);
+                ds.DrawText("删除截图", new Rect(132, 37, 680, 74), RmInk, tf);
             RsSoftShadow(ds, (CshDlgW - 560) / 2, 148 + 8, 560, 315, 24, 12, 0.22f);
             using (var nf = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 34, HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center })
                 ds.DrawText(note, new Rect(0, 490, CshDlgW, 60), RmInk, nf);
@@ -904,7 +910,7 @@ public sealed partial class WallStage
         }
         Images.Release(v.DRef);
         v.DRef = Images.Acquire(c.Path, (int)Math.Ceiling(560 * R), (int)Math.Ceiling(315 * R));
-        v.DImg.Brush = G.Solid(Color.FromArgb(255, 0xD8, 0xD9, 0xE0));
+        v.DImg.Brush = CkSolid(Color.FromArgb(255, 0xD8, 0xD9, 0xE0));
         if (v.DRef != null) { var b = G.C.CreateSurfaceBrush(v.DRef); b.Stretch = CompositionStretch.UniformToFill; v.DImg.Brush = b; }
         v.DImg.Size = new Vector2(560, 315);
         v.DImg.Offset = new Vector3(x0 + (CshDlgW - 560) / 2, y0 + 148, 0);
@@ -1041,6 +1047,7 @@ public sealed partial class WallStage
         if (_cshDlgOpen) { Cue(Sfx.Back); CshCloseDialog(); return true; }
         if (_cshMenuOpen) { CshCloseMenu(); return true; }
         if (_shViewer) { ShCloseViewer(); return true; }
+        if (_cshZone == 1 && _cshDirect) return false;   // 从负一屏点进来的：B 直接回负一屏
         if (_cshZone == 1 && _csh is { } v) { Cue(Sfx.Back); _cshZone = 0; v.Manual = false; CshScrollAndFocus(v, true); return true; }
         return false;
     }

@@ -31,6 +31,8 @@ public sealed partial class WallStage
     {
         public string? Id;
         public string Name = "", Exe = "", Query = "";
+        /// <summary>这一轮找图已经提示过失败了（只提示一次）。</summary>
+        public bool SearchFailed;
         public bool Steam = true;
         public List<string> Collections = new(), NewCollections = new();
         public string? Sgdb, SteamAppId;
@@ -62,7 +64,7 @@ public sealed partial class WallStage
     private bool _agEmbed;
     private AgPage _agPage;
     private AgDraft? _agDraft;
-    private int _agZone, _agIndex, _agTab, _agKind, _agVersion;
+    private int _agZone, _agIndex, _agTab;
     private float _agScroll;
     private TextBox? _agBox;
     /// <summary>正在打字的东西：query（搜索词）/ name（名称）/ newcat（新分类）。</summary>
@@ -125,7 +127,6 @@ public sealed partial class WallStage
         }
         _agDraft = d;
         _agOpen = true;
-        _agVersion++;
         if (_st != null) _st.IsVisible = false;
         _ag.IsVisible = true;
         _ag.Opacity = 0;
@@ -186,6 +187,7 @@ public sealed partial class WallStage
     private async Task AgSearch(AgDraft d)
     {
         int v = ++d.Version;
+        d.SearchFailed = false;
         d.Searching = true;
         d.Status = "";
         d.Matches.Clear();
@@ -228,6 +230,7 @@ public sealed partial class WallStage
     private async Task AgLoadCandidates(AgDraft d, JsonObject match)
     {
         int v = ++d.Version;
+        d.SearchFailed = false;
         foreach (var (kind, _) in AgKinds)
         {
             var keep = d.Cands[kind].Where(c => c.Url == null).ToList();
@@ -257,7 +260,11 @@ public sealed partial class WallStage
             d.Cands[kind].AddRange(found);
             if (!hadOwn) d.Pick[kind] = d.Cands[kind].Count > 0 ? 0 : -1;
         }
-        catch (Exception ex) { Log.Warn($"add game candidates {kind}: {ex.Message}"); }
+        catch (Exception ex)
+        {
+            Log.Warn($"add game candidates {kind}: {ex.Message}");
+            if (v == d.Version && !d.SearchFailed) { d.SearchFailed = true; _dq.TryEnqueue(() => Toast($"图片没搜到：{(ex is TimeoutException ? "网络太慢，超时了" : ex.Message)}")); }
+        }
         if (v != d.Version) return;
         d.Pending.Remove(kind);
         AgRepaint(d);
@@ -277,7 +284,11 @@ public sealed partial class WallStage
                 if ((r?[kind] as JsonArray)?.OfType<JsonObject>().FirstOrDefault() is { } o && Str(o["url"]) is { } url)
                     d.Official[kind] = (url, Str(o["thumb"]) ?? url);
         }
-        catch (Exception ex) { Log.Warn($"add game official: {ex.Message}"); }
+        catch (Exception ex)
+        {
+            Log.Warn($"add game official: {ex.Message}");
+            if (!d.SearchFailed) { d.SearchFailed = true; _dq.TryEnqueue(() => Toast($"Steam 官方图没读到：{(ex is TimeoutException ? "网络太慢，超时了" : ex.Message)}")); }
+        }
         AgRepaint(d);
     }
 
@@ -335,16 +346,12 @@ public sealed partial class WallStage
         });
     }
 
-    private async Task AgRemove(AgDraft d)
+    private void AgRemove(AgDraft d)
     {
-        try
-        {
-            _agent ??= new AgentClient();
-            await _agent.Call("local_games_remove", JsonValue.Create(d.Id));
-            Toast("已移除");
-            if (_agDraft == d) AgClose();
-        }
-        catch (Exception ex) { Toast(ex.Message); }
+        if (d.Id == null) return;
+        // 和首页游戏菜单同一套删除：确认小窗 → 卡片原地拿掉 → 后台删记录和 Steam 快捷方式
+        var g = Lookup(d.Id) ?? new LibraryItem { Id = d.Id, Title = d.Name, Kind = ItemKind.Game, Platform = "local" };
+        RqShowDelete(g, overCc: _ccOpen, done: () => { if (_agDraft == d) AgClose(); });
     }
 
     private void AgRepaint(AgDraft d)
@@ -389,12 +396,12 @@ public sealed partial class WallStage
     }
 
     /// <summary>嵌在游戏设置里换了一张：只存这一种图（Steam 游戏设成 Steam 的自定义图，本地游戏存进本地游戏再同步到 Steam）。</summary>
-    private void AgEmbedSave(AgDraft d, string kind)
+    private void AgEmbedSave(AgDraft d, string kind, Action? done = null)
     {
         var list = d.Cands[kind];
         int pick = d.Pick[kind];
         string? url = pick >= 0 && pick < list.Count ? list[pick].Url : "";
-        if (url == null) return;   // 换回了本来那张
+        if (url == null) { done?.Invoke(); return; }   // 换回了本来那张
         var art = new JsonObject { [kind] = url };
         string title = d.Name;
         if (d.SteamArt)
@@ -402,8 +409,8 @@ public sealed partial class WallStage
             var req = new JsonObject { ["id"] = d.Id, ["platform"] = "steam", ["title"] = d.Name };
             _ = Task.Run(async () =>
             {
-                try { _agent ??= new AgentClient(); await _agent.CallLong("game_art_save", 180, req, art); }
-                catch (Exception ex) { _dq.TryEnqueue(() => Toast($"「{title}」的{AgKindTitle(kind)}没有换上：{ex.Message}")); }
+                try { _agent ??= new AgentClient(); await _agent.CallLong("game_art_save", 180, req, art); if (done != null) _dq.TryEnqueue(() => done()); }
+                catch (Exception ex) { _dq.TryEnqueue(() => { Toast($"「{title}」的{AgKindTitle(kind)}没有换上：{ex.Message}"); done?.Invoke(); }); }
             });
             return;
         }
@@ -419,9 +426,9 @@ public sealed partial class WallStage
             {
                 _agent ??= new AgentClient();
                 await _agent.CallLong("local_games_save", 180, game);
-                _dq.TryEnqueue(() => { _ = LgRefresh(); });
+                _dq.TryEnqueue(() => { _ = LgRefresh(); done?.Invoke(); });
             }
-            catch (Exception ex) { _dq.TryEnqueue(() => Toast($"「{title}」的{AgKindTitle(kind)}没有存上：{ex.Message}")); }
+            catch (Exception ex) { _dq.TryEnqueue(() => { Toast($"「{title}」的{AgKindTitle(kind)}没有存上：{ex.Message}"); done?.Invoke(); }); }
         });
     }
 
@@ -446,7 +453,7 @@ public sealed partial class WallStage
             new() { Title = "分类", Value = d.Steam ? AgCategoryText(d) : "", Disabled = !d.Steam, Press = () => AgGo(AgPage.Category) },
         };
         if (d.Id != null)
-            rows.Add(new PerfRow { Title = "从游戏库移除", Value = _stArmed == "agremove" ? "再按一次" : "", Press = () => { if (StConfirm("agremove")) _ = AgRemove(d); else AgPaint(); } });
+            rows.Add(new PerfRow { Title = "从游戏库移除", Value = "", Press = () => AgRemove(d) });   // 12-17：弹「是否删除？」，不再「再按一次」
         return rows;
     }
 
@@ -808,17 +815,6 @@ public sealed partial class WallStage
         After(600, () => { if (_agBounce == b) b.IsVisible = false; });
     }
 
-    private void AgFlash(Rect r)
-    {
-        float k = _ccK;
-        _agFlash.Size = new Vector2((float)r.Width * k, (float)r.Height * k);
-        _agFlash.Offset = new Vector3((float)r.X * k, (float)r.Y * k, 0);
-        if (Reduced) return;
-        _agFlash.StopAnimation("Opacity");
-        _agFlash.Opacity = 0.55f;
-        _agFlash.StartAnimation("Opacity", ToScalar(0, 320, EaseOutCss));
-    }
-
     private void AgBack()
     {
         if (_agOffKind != null) { AgCloseOfficial(); return; }
@@ -1046,27 +1042,6 @@ public sealed partial class WallStage
         var bb = tl.LayoutBounds;
         ds.DrawTextLayout(tl, 40 - (float)bb.X, 32 - (float)bb.Y, CcText);
         return 40 + (float)bb.Width + 28;
-    }
-
-    /// <summary>标题右边的页签（截图页同款）：名字 17，后面小号数字；当前白字 + 2 px 下划线，其余 45 %。</summary>
-    private void AgTabs(CanvasDrawingSession ds, IReadOnlyList<(string Name, string? Count)> tabs, int current, float x0)
-    {
-        const float cy = 48, Pad = 12, Gap = 6;
-        var ui = TextKit.Ui(400);
-        float x = x0;
-        for (int i = 0; i < tabs.Count; i++)
-        {
-            bool cur = i == current;
-            float nw = PWidth(ds, tabs[i].Name, ui, 17);
-            float cw = tabs[i].Count is { } c ? PWidth(ds, c, AgMono, 13) : 0;
-            var col = cur ? CcText : Gfx.WithAlpha(CcText, 0.45);
-            PText(ds, tabs[i].Name, ui, 17, col, x + Pad, cy, nw + 4);
-            if (tabs[i].Count is { } count) PText(ds, count, AgMono, 13, Gfx.WithAlpha(CcText, cur ? 0.5 : 0.4), x + Pad + nw + Gap, cy + 1, cw + 4);
-            if (cur) ds.FillRectangle(x + Pad, cy + 13, nw, 2, CcText);
-            float w = Pad + nw + (cw > 0 ? Gap + cw : 0) + Pad;
-            _agTabHits.Add((new Rect(x, 26, w, 44), i));
-            x += w + 8;
-        }
     }
 
     /// <summary>一张图：有图就画（cover 铺满 / contain 放进去），没图是一块淡底 + 图片图标；焦点白框。</summary>
@@ -1483,20 +1458,6 @@ public sealed partial class WallStage
             });
         }
         catch (Exception ex) { Log.Warn($"preview {Path.GetFileName(path)}: {ex.Message}"); }
-    }
-
-    /// <summary>截图自测用（--state=add0..5 --exe=… --name=…，名字里的 _ 当空格）：打开设置页，直接进添加游戏。</summary>
-    internal void AddGameTestState(string exe)
-    {
-        if (!_ccOpen) return;
-        OpenSettingsPage();
-        _ = LgRefresh();
-        AgOpenNew(exe);
-        if (Program.Args.FirstOrDefault(a => a.StartsWith("--name=")) is { } n && _agDraft is { } d)
-        {
-            d.Query = n[7..].Replace('_', ' ');
-            _ = AgSearch(d);
-        }
     }
 
     private bool _agPaintQueued;

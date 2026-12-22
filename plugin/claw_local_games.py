@@ -775,12 +775,66 @@ class LocalGames:
         return entry
 
     def remove(self, ident):
+        """Out of the library: our record and images, and the non-Steam shortcut in Steam (the library lists every
+        shortcut Steam has, so a game left there stays on the shelf). Shortcuts added in Steam itself go the same way.
+        Steam running without its UI interface: nothing is changed (a file written now would be overwritten)."""
+        ident = str(ident)
+        root = steam_root()
+        user = steam_user(root)
+        # The library shows shortcuts to one program as one game: all of them go (else the twin turns up in its place)
+        ids = set()
+        if user is not None:
+            try:
+                entries = [e for _, _, e in shortcut_entries(read_shortcuts(user))]
+            except (OSError, ValueError):
+                entries = []
+
+            def appid(e):
+                return str((Vdf.get(e, "appid") or 0) & 0xFFFFFFFF)
+
+            exes = {exe_key(Vdf.get(e, "Exe")) for e in entries if appid(e) == ident}
+            exes |= {exe_key(g.get("exe")) for g in self._load() if g["id"] == ident}
+            exes.discard("")
+            ids = {appid(e) for e in entries if appid(e) == ident or exe_key(Vdf.get(e, "Exe")) in exes}
+        in_steam = bool(ids)
+        live = in_steam and steam_running()
+        if live and not cdp.available():
+            raise RuntimeError("Steam 开着但连不上，关掉 Steam 再删")
         with self._lock:
-            games = [g for g in self._load() if g["id"] != str(ident)]
+            games = [g for g in self._load() if g["id"] != ident]
             self._save(games)
-        for old in self.art.glob(str(ident) + "*"):
+            if in_steam:
+                if live:
+                    for a in ids:
+                        cdp.remove_shortcut(a)
+                else:
+                    self._drop_shortcut(user, ids)
+                for a in ids:
+                    for old in (user / "config" / "grid").glob(a + "*"):
+                        if old.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".ico"):
+                            old.unlink(missing_ok=True)
+        for old in self.art.glob(ident + "*"):
             old.unlink(missing_ok=True)
-        return {"removed": str(ident)}
+        self.log(f"local games: removed {ident} (steam shortcuts {sorted(ids)} {'live' if live else 'file' if in_steam else ''})")
+        return {"removed": ident, "steam": in_steam}
+
+    @staticmethod
+    def _drop_shortcut(user, ids):
+        """Steam closed: take the entry out of shortcuts.vdf (entries renumbered 0..n-1, the way Steam writes them)."""
+        cfg = user / "config"
+        tree = read_shortcuts(user)
+        shortcuts = shortcut_entries(tree)
+        kept = [e for e in shortcuts if str((Vdf.get(e[2], "appid") or 0) & 0xFFFFFFFF) not in ids]
+        if len(kept) == len(shortcuts):
+            return
+        for i, e in enumerate(kept):
+            e[1] = str(i)
+        shortcuts[:] = kept
+        path = cfg / "shortcuts.vdf"
+        shutil.copy2(path, cfg / "shortcuts.vdf.claw-bak")
+        tmp = path.with_suffix(".claw-tmp")
+        tmp.write_bytes(Vdf.dump(tree))
+        os.replace(tmp, path)
 
     def auto_art(self, game):
         """Best match's first image of each kind: {kind: url} (empty when nothing is found)."""

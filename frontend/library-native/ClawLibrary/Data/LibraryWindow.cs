@@ -89,6 +89,9 @@ internal sealed class LibraryWindow : IDisposable
         Log.Info($"shortcut return target hwnd={previous} pid={pid}");
     }
 
+    /// <summary>启动加载画面期间保持置顶（盖住 Steam 的「启动中…」窗）：失去前台时不撤置顶。</summary>
+    public bool HoldTopmost;
+
     public bool SetTopmost(bool on)
     {
         bool current = (GetWindowLongPtr(_window, -20).ToInt64() & 0x8) != 0;

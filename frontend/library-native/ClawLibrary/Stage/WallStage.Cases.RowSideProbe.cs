@@ -14,7 +14,6 @@ public sealed partial class WallStage
     {
         await Task.Delay(2500);
         _spDry = true;
-        var style = _prefs.Home;
         string dir = Path.Combine(App.CacheDir, "rec");
         async Task Still(string name)
         {
@@ -37,7 +36,6 @@ public sealed partial class WallStage
         async Task Keys(params (Direction D, int Ms)[] steps) { foreach (var (d, ms) in steps) { Move(d); await Task.Delay(ms); } }
         try
         {
-            if (_cs != null && _prefs.Home != HomeStyle.Row) { SaveUi(_prefs with { Home = HomeStyle.Row }); CsMorphStyle(); await Task.Delay(1500); }
             await Still("home");
             await Rec("flow-card", () => Task.CompletedTask, 2000);
             await Rec("open", () => { PadRT(); return Task.CompletedTask; }, 600);
@@ -95,7 +93,6 @@ public sealed partial class WallStage
         }
         catch (Exception ex) { Log.Error("recside", ex); }
         _spDry = false;
-        if (_cs != null && style != HomeStyle.Row) { SaveUi(_prefs with { Home = style }); CsMorphStyle(); }
         Log.Info("recside done");
     }
 }

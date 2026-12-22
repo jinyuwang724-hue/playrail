@@ -16,7 +16,6 @@ namespace ClawLibrary.Stage;
 
 public sealed partial class WallStage
 {
-    private static readonly FontSpec AgIcons = new("Segoe Fluent Icons", 400);
     // 搜索行和列表收成一列放在屏幕正中（宽 800）；「搜索」按钮固定宽，和输入框一起正好占满这一列
     private const float AgMatchW = 800, AgMatchX = (1280 - AgMatchW) / 2, AgSubmitW = 108;
     private static readonly Rect AgField = new(AgMatchX, AgCatTop, AgMatchW - 12 - AgSubmitW, 44);

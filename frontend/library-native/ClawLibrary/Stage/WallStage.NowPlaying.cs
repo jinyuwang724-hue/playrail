@@ -4,7 +4,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using ClawLibrary.Data;
-using static ClawLibrary.Engine.Geometry;
 
 namespace ClawLibrary.Stage;
 
@@ -38,17 +37,10 @@ public sealed partial class WallStage
     private const string GamesKey = @"Software\ClawToolbox\Games";
 
     private GameSession? RunningGame(string? id) => _game is { Pending: false } g && g.Item.Id == id ? g : null;
-    internal bool IsRunningGame(string id) => RunningGame(id) != null;
 
     private void RefreshRunningGameActions(string id)
     {
-        if (_cs?.Page is { Style: HomeStyle.Row } rowPage) RwMarkRunning(rowPage);
-        if (_cs?.Page is { Tab: 0 } page && page.Sel < page.Items.Count && page.Items[page.Sel] is { } selected && selected.Id == id)
-        {
-            page.Act = 0;
-            CsPaintActs(page, selected, CsActsWidth(selected));
-        }
-        if (_expandedKey is { } key && _tiles.TryGetValue(key, out var tile) && tile.Shown == id) tile.Redraw();
+        if (_cs?.Page is { } rowPage) RwMarkRunning(rowPage);
     }
 
     private static string PlayedText(GameSession? g)
@@ -232,9 +224,11 @@ public sealed partial class WallStage
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         g.Item.LastPlayed = now;
         if (_lib.ById.TryGetValue(g.Item.Id, out var same)) same.LastPlayed = now;
+        var orderBefore = _cs?.Page is { } before ? before.Items.Select(x => x.Id).ToList() : null;
         try { ApplyLibrarySnapshot(_lib.Refilter()); } catch (Exception ex) { Log.Error("reorder after game", ex); }
+        if (orderBefore != null) CsAnimateReorder(orderBefore);
         RefreshRunningGameActions(g.Item.Id);
-        if (CsActive && _cs?.Page is { Style: HomeStyle.Row } && !NowPlayingShown)
+        if (CsActive && _cs?.Page is { } && !NowPlayingShown)
         {
             // 单行：不弹「已退出」整屏，右上角一张会话卡
             if (!g.Ending && LibraryWindow.Foreground != _windowHandle && _window is MainWindow mw) mw.ActivateRoute("restore-library");
@@ -255,21 +249,11 @@ public sealed partial class WallStage
         else if (UnparkNowPlaying(g) && _lm is { } kept) { kept.Mode = LmMode.Ended; kept.Note = note; PaintLaunchCopy(kept); }
         else
         {
-            StartLaunchMotion(g.Item, TileShowing(g.Item.Id), LmMode.Ended);
+            StartLaunchMotion(g.Item, LmMode.Ended);
             if (_lm != null) _lm.Note = note;
         }
         var ended = _lm;
-        After(1800, () => { if (_lm == ended && ended != null) { ended.From = FlyBackRect(ended.Item.Id) ?? ended.From; EndLaunchMotion("back"); } });
-    }
-
-    private Tile? TileShowing(string id) => _tiles.Values.FirstOrDefault(t => t.Shown == id && t.Target == id);
-
-    private Engine.Rect? FlyBackRect(string id)
-    {
-        if (TileShowing(id) is not { } tile) return null;
-        var cell = ScreensaverScreenRect(tile);
-        double fh = Math.Min(cell.Height, cell.Width * 1.5), fw = fh * 2 / 3;
-        return new Engine.Rect(cell.X + (cell.Width - fw) / 2, cell.Y + (cell.Height - fh) / 2, fw, fh);
+        After(1800, () => { if (_lm == ended && ended != null) { ended.From = ended.From; EndLaunchMotion("back"); } });
     }
 
     private static void RecordPlaytime(LibraryItem item, DateTime started, TimeSpan played)
@@ -293,7 +277,7 @@ public sealed partial class WallStage
         if (CsActive && RwFocusRunning(g)) { Log.Info($"now playing (row) {g.Item.Id}"); return; }   // 单行：不弹整屏面板，正在玩的卡做标记
         if (_prefs.NowPlaying == NowPlayingStyle.Bar) { ShowNowPlayingBar(g); return; }
         if (UnparkNowPlaying(g)) { Log.Info($"now playing panel {g.Item.Id} (kept)"); return; }
-        StartLaunchMotion(g.Item, TileShowing(g.Item.Id), LmMode.Playing);
+        StartLaunchMotion(g.Item, LmMode.Playing);
         Log.Info($"now playing panel {g.Item.Id}");
     }
 
@@ -312,7 +296,6 @@ public sealed partial class WallStage
     private void BrowseFromNowPlaying()
     {
         _nowPlayingDismissed = true;
-        if (_lm is { } lm && _game is { } g) lm.From = FlyBackRect(g.Item.Id) ?? lm.From;
         EndLaunchMotion("browse");
     }
 
@@ -350,31 +333,6 @@ public sealed partial class WallStage
         }
         string? folder = SteamGameFolder(g);
         return folder == null ? 0 : OpenWindows.List().FirstOrDefault(w => InGameFolder(w.Pid, folder))?.Hwnd ?? 0;
-    }
-
-    private bool IsGameWindow(GameSession g, nint window)
-    {
-        GetWindowThreadProcessId(window, out uint pid);
-        if (pid == 0) return false;
-        if (g.WindowStart != 0 && g.WindowPid == pid && ReadGameProcessStart(pid) == g.WindowStart) return true;
-        return g.Source == SessionSource.Wrapper ? WrapperRunning(g.Item.Id)?.Pid == pid :
-            InGameFolder(pid, SteamGameFolder(g));
-    }
-
-    private async Task EndForegroundGameAsync(nint window)
-    {
-        GetWindowThreadProcessId(window, out uint pid);
-        long start = ReadGameProcessStart(pid);
-        if (start == 0 || !LibraryWindow.OwnsForeground(window)) { Toast("没能确认要结束的游戏"); return; }
-        try
-        {
-            _agent ??= new AgentClient();
-            await _agent.Call("close_game", System.Text.Json.Nodes.JsonValue.Create((int)pid));
-            if (ReadGameProcessStart(pid) == start && Alive((int)pid, DateTime.FromFileTime(start)))
-                throw new InvalidOperationException("游戏进程没有退出");
-            Toast("已结束游戏");
-        }
-        catch (Exception ex) { Log.Warn($"end foreground game: {ex.Message}"); Toast("没能结束游戏"); }
     }
 
     private static long ReadGameProcessStart(uint pid)
@@ -480,28 +438,6 @@ public sealed partial class WallStage
 
 public sealed partial class WallStage
 {
-    /// <summary>录屏用：拿聚焦的游戏假装正在玩了 23 分钟（进程借资源管理器），弹出正在游戏面板。</summary>
-    internal bool DemoNowPlaying(bool bar = false)
-    {
-        if (FocusKey is not { } key || SlotByKey(key) is not { } slot || ItemFor(slot) is not { } id || Lookup(id) is not { } item) return false;
-        var shell = Process.GetProcessesByName("explorer").FirstOrDefault();
-        if (shell == null) return false;
-        _game = new GameSession { Item = item, Source = SessionSource.Window, Pending = false, Pid = shell.Id, ProcessStart = shell.StartTime, Started = DateTime.Now.AddMinutes(-23) };
-        _nowPlayingDismissed = false;
-        if (bar) ShowNowPlayingBar(_game!); else MaybeShowNowPlaying();
-        return true;
-    }
-
-    /// <summary>录屏用：游戏结束的那一段（不记时长、不改排序、不拉前台）。</summary>
-    internal void DemoGameEnded()
-    {
-        if (_game is not { } g) return;
-        _game = null;
-        string note = "已退出 · 本次玩了 23 分钟";
-        if (_lm is { } lm && !lm.Leaving) { lm.Mode = LmMode.Ended; lm.Note = note; PaintLaunchCopy(lm); }
-        var ended = _lm;
-        After(1800, () => { if (_lm == ended && ended != null) { ended.From = FlyBackRect(ended.Item.Id) ?? ended.From; EndLaunchMotion("back"); } });
-    }
 }
 
 public sealed partial class WallStage
@@ -590,8 +526,8 @@ public sealed partial class WallStage
         if (_game is not { } g || _rqBypass) return false;
         if (!g.Pending && !SessionRunning(g)) { PollGameSession(); return _game != null && InterceptLaunchWhilePlaying(item); }
         if (item.Id == g.Item.Id) { ResumeGame(g); return true; }
-        if (CsActive && _cs?.Page is { Style: HomeStyle.Row } rp && !g.Pending) { RqShow(rp, g, item); return true; }   // 单行：「切换游戏」小窗
-        StartLaunchMotion(g.Item, TileShowing(g.Item.Id), LmMode.Playing);
+        if (CsActive && _cs?.Page is { } rp && !g.Pending) { RqShow(rp, g, item); return true; }   // 单行：「切换游戏」小窗
+        StartLaunchMotion(g.Item, LmMode.Playing);
         if (_lm != null) { _lm.Note = $"先退出「{g.Item.Title}」再启动「{item.Title}」"; _lm.Btn = 1; PaintLaunchCopy(_lm); }
         return true;
     }

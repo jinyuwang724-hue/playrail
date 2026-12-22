@@ -548,6 +548,7 @@ class InputLayer:
 
     async def show_mode_osd(self, mode):
         """The mode notice (ClawInput --osd), replacing one that is still fading."""
+        return  # 12-02 jinyu: old notice boxes removed, the mode notice included
         if self._osd and self._osd.returncode is None:
             try:
                 self._osd.kill()

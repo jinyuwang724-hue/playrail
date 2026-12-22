@@ -658,6 +658,14 @@ class Service:
     async def check_driver_updates(self):
         return self._system.vendor.check()
 
+    async def download_updates(self, ids):
+        if self._stopping:
+            raise RuntimeError("工具箱后台正在退出，请稍候")
+        return await self._system.vendor.download(ids)
+
+    async def cancel_update_download(self, id):
+        return await self._system.vendor.cancel_download(id)
+
     async def install_updates(self, ids, dry_run=False):
         if self._stopping:
             raise RuntimeError("工具箱后台正在退出，请稍候")

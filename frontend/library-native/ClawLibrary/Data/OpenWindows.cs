@@ -71,6 +71,16 @@ internal static class OpenWindows
         return new OpenWindow(hwnd, pid, title.ToString(), name, iconic);
     }
 
+    /// <summary>窗口标题（拿不到是空串）。</summary>
+    public static string Title(nint hwnd)
+    {
+        int len = GetWindowTextLength(hwnd);
+        if (len <= 0) return "";
+        var t = new StringBuilder(len + 1);
+        GetWindowText(hwnd, t, t.Capacity);
+        return t.ToString();
+    }
+
     public static bool Alive(nint hwnd) => IsWindow(hwnd) && IsWindowVisible(hwnd);
 
     internal static string? ExePath(uint pid)

@@ -71,9 +71,19 @@ namespace ClawInput {
 
         // Put back what someone else took away while we are active (ClawTweaks rewrites HidHide on its own).
         // New devices / apps (the pad re-enumerated, the game library started) are added the same way.
+        // Entries we added that are no longer wanted (an older game library version after an update) come out
+        // again: HidHide refuses to return a whitelist over 64 KB (0x57), and one entry per library version
+        // filled it in a few weeks (12-08), after which no input layer could start.
         public static int Ensure(IHidHide hh, string path, HideJournal j, List<string> devices, List<string> apps) {
             int fixes = 0;
             var white = hh.Whitelist;
+            var stale = j.AddedApps.FindAll(delegate (string a) { return !Has(apps, a); });
+            if (stale.Count > 0) {
+                RemoveAll(j.AddedApps, stale);
+                j.Save(path);
+                if (RemoveAll(white, stale) > 0) { hh.Whitelist = white; fixes++; }
+                white = hh.Whitelist;
+            }
             var missingApps = new List<string>();
             foreach (var a in apps) if (!Has(white, a)) missingApps.Add(a);
             var black = hh.Blacklist;

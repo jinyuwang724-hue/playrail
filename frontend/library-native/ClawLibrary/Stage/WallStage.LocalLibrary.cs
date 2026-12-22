@@ -10,7 +10,23 @@ public sealed partial class WallStage
     private string? _localLibraryStamp;
     private Dictionary<string, string> _localArtDirs = new();
 
-    private string ArtDirectory(string id) => _localArtDirs.TryGetValue(id, out var dir) ? dir : Path.Combine(ArtRoot, id);
+    private string ArtDirectory(string id) => _localArtDirs.TryGetValue(id, out var dir) ? dir : SteamKitDir(id);
+
+    /// <summary>
+    /// Steam 游戏的封面套件目录：封面管理换过图的（12-12）在 art\&lt;id&gt;\r&lt;版本&gt;，current.txt 记着是哪个；
+    /// 换图必须换目录——系统按文件地址缓存解码过的图，原地覆盖读回来还是旧图。
+    /// </summary>
+    private string SteamKitDir(string id)
+    {
+        var root = Path.Combine(ArtRoot, id);
+        try
+        {
+            var f = Path.Combine(root, "current.txt");
+            if (File.Exists(f) && File.ReadAllText(f).Trim() is { Length: > 0 } n && Directory.Exists(Path.Combine(root, n))) return Path.Combine(root, n);
+        }
+        catch { }
+        return root;
+    }
 
     private string LocalArtDirectory(LocalGame game)
     {
@@ -39,6 +55,7 @@ public sealed partial class WallStage
                 var result = await Task.Run(async () =>
                 {
                     var local = LocalGames.Read();
+                    foreach (var game in local) Library.Unremove(game.Id);   // 删掉后又加回来的同一款
                     var shortcuts = Steam.ShortcutTargets(user);
                     var excluded = shortcuts.Select(s => s.Exe).Concat(local.Select(g => g.Exe)).ToList();
                     var played = FolderGames.ReadPlayed();
@@ -56,7 +73,7 @@ public sealed partial class WallStage
                     // 只读取本地来源；不会重新请求云端所有权或阻塞等待 Steam 启动。
                     Library.FolderGames = scanned;
                     var library = Library.Load(Path.Combine(AppContext.BaseDirectory, "Assets", "library.json"), Steam.ReadPlayStats(user),
-                        id => ArtKitBuilder.TryLoad(artDirs.TryGetValue(id, out var dir) ? dir : Path.Combine(ArtRoot, id)),
+                        id => ArtKitBuilder.TryLoad(artDirs.TryGetValue(id, out var dir) ? dir : SteamKitDir(id)),
                         Steam.ReadCollections(user), shortcuts: shortcuts, local: local);
                     return (Library: library, ArtDirs: artDirs);
                 });

@@ -61,7 +61,7 @@ METHODS = {
     "set_display_scale", "set_auto_brightness", "set_gpu_option",
     # ClawLibrary 系统
     "get_system_state", "get_settings_state", "set_home_app", "set_startup_item", "set_vendor_app",
-    "set_haptics_enabled", "restart_agent", "check_driver_updates", "install_updates", "set_steam_keys", "library_haptic", "install_windows_updates", "set_charge_limit", "set_power_button", "set_hibernate_after", "set_display_off", "set_wake_lock",
+    "set_haptics_enabled", "restart_agent", "check_driver_updates", "install_updates", "download_updates", "cancel_update_download", "set_steam_keys", "library_haptic", "install_windows_updates", "set_charge_limit", "set_power_button", "set_hibernate_after", "set_display_off", "set_wake_lock",
     "set_autostart", "check_updates", "backup_settings", "restore_settings", "reset_settings", "export_logs", "set_sleep_animation", "set_wake_animation",
     "set_enhanced_sleep", "set_sleep_games", "set_sleep_fingerprint",
     # ClawLibrary 截图
@@ -358,6 +358,14 @@ def load_service():
 async def run():
     service_module = load_service()
     agent = Agent(lambda emit: service_module.Service(DATA, emit))
+    # OptiScaler integration: front-end methods, launch hook, process watcher.
+    try:
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))  # embedded runtime: ._pth leaves the app folder off sys.path
+        from claw_upscale import agent as upscale_agent
+        upscale_agent.hook(service_module, METHODS, logging)
+    except Exception:
+        logging.exception("upscale not installed")
     try:
         await agent.start()
         await agent.stopped.wait()

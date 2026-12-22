@@ -24,14 +24,18 @@ namespace ClawLibrary.Stage;
 
 public sealed partial class WallStage
 {
-    private const float RwW = 280, RwH = 420, RwPitch = 330, RwX = 62, RwBottom = 64, RwFocus = 1.15f, RwRound = 0.17391305f;
+    // 12-09 jinyu：没选中的卡（缩到 0.94）左边和左上面板（RwPanelL.X = 38）对齐，片名标志也左对齐到这里
+    private static readonly float RwX = 38 - RwW * (1 - RwUnfocused) / 2;
+    private const float RwW = 280, RwH = 420, RwPitch = 330, RwBottom = 76, RwFocus = 1.15f, RgFocus = 1.10f, RwRound = 0.17391305f;
     private const float RwY = CsH - RwBottom - RwH;
+    private static float RwFocusOf(CsPage p) => p.Tab == 0 ? RwFocus : RgFocus;
+    private static float RwFocusOf(CsCase c) => c.Size.X < RwW - 1 ? RgFocus : RwFocus;
     /// <summary>Cocoon 设备上 1 dp ≈ 1.75 px（截图反推）；规格里的 dp 数值都乘这个换成我们的设计单位。</summary>
     private const float RwDp = 1.75f;
     private const float RwThick = 0.6f, RwSw = 8 * RwDp * RwThick;
-    private static readonly Color RwC1 = Color.FromArgb(255, 0x86, 0xA7, 0xFD), RwC2 = Color.FromArgb(255, 0x80, 0x37, 0xFF);
+    private static Color RwC1 => CocoonPalette.Current.Start;
+    private static Color RwC2 => CocoonPalette.Current.End;
     private const double RwPeriodMs = 1800;
-    private const int RwSteps = 45;
     // 随包字体只在打包运行时能按 ms-appx 加载；不打包的录屏版退回系统字体（只影响自测录屏的字形）
     private static readonly bool RwPackaged = RwIsPackaged();
     private static bool RwIsPackaged() { try { return Windows.ApplicationModel.Package.Current != null; } catch { return false; } }
@@ -42,13 +46,19 @@ public sealed partial class WallStage
 
     // 面板（设计单位，按截图实测）：x, y, w, h, 圆角, 种类（0 = 灰色磨砂状态面板，1 = 淡灰圆按钮）
     private static readonly (float X, float Y, float W, float H, float R, int Kind) RwPanelL = (38, 23, 264, 112, 36, 0);   // 不放 LB 提示（11-20 jinyu）：截图里的面板去掉肩键那一格，头像往左挪 64
-    private static readonly (float X, float Y, float W, float H, float R, int Kind) RwMore = (1818, 187, 74, 74, 37, 1);
     private const float RwPanelRRight = 1882, RwClockW0 = 168;
     private const float RwPanelPad = 20;   // 面板贴图四周留给投影的边
 
     private sealed class RwChrome
     {
         public required ContainerVisual Root;
+        /// <summary>背景层：壁纸、换背景时的淡入层、动态横幅、Cocoon 背景（实时液态玻璃从这里取画面，不含面板本身）。</summary>
+        public ContainerVisual Back = null!;
+        public SpriteVisual? BgDim;
+        /// <summary>背景层上面、面板下面的整屏内容（负一屏、暗角、顶边托底）——也在玻璃取画面的范围里。</summary>
+        public ContainerVisual Mid = null!;
+        /// <summary>Back + Mid：实时液态玻璃取画面的根（面板正下方实际是什么就取什么）。</summary>
+        public ContainerVisual Scene = null!;
         public required SpriteVisual Wall, PanelL, PanelR, More, Glow, Line, Rim, RGlow, RLine, RRim;
         /// <summary>背景层里壁纸上面的组件层（顶部面板、图标焦点）：开菜单时和内容层一起模糊；壁纸只压暗不糊（照 Cocoon 视频）。</summary>
         public LayerVisual Ui = null!;
@@ -68,11 +78,20 @@ public sealed partial class WallStage
         public float CardW = RwW, CardH = RwH;
         public BatteryState Bat;
         public SystemInfo.NetState Net;
+        /// <summary>蓝牙：0 关（不画），1 开着没连，2 连着设备（见 SystemInfo.BluetoothStatus）。</summary>
+        public int Bt;
         public bool StatusBusy;
         public CompositionLinearGradientBrush? Flow;
         public CompositionPropertySet? FlowProps;
+        /// <summary>焦点框平时住的容器：在组件层（Content，LayerVisual）正上方、位置和透明度跟着 Content 走（见 RwAttach）。</summary>
+        public ContainerVisual? CurBox;
+        /// <summary>卡片焦点框现在的目标（精灵左上角）和框尺寸；FlyPending = 下次排版时从交接来的框飞过来。</summary>
+        public Vector3 CurAt;
+        public Vector2 CurBoxSize;
+        public bool FlyPending;
         public string Drawn = "";
         public float Raster;
+        public bool Live;   // 在播动态横幅、面板用实时磨砂（WallStage.LiveFrost.cs）：亮色主题下字色固定深色
         public bool Disposed;
     }
 
@@ -80,6 +99,10 @@ public sealed partial class WallStage
     private string _rwWallKey = "";
     private BatteryState _rwBat;
     private SystemInfo.NetState _rwNet;
+    private int _rwBt;
+    /// <summary>蓝牙开着时右面板往左多长这么宽（图标 18 + 和 Wi-Fi 的间距 26）。</summary>
+    private const float RwBtSlot = 44;
+    private float RwRightExtra(RwChrome? rw) => rw?.Bt > 0 ? RwBtSlot : 0;
     /// <summary>从面板切页签：新页面一建好焦点就停在面板上（不跳回封面）。</summary>
     private bool _rwPanelNext;
 
@@ -92,10 +115,25 @@ public sealed partial class WallStage
         root.Size = new Vector2(CsW, CsH);
         var wall = G.Sprite(G.Solid(Gfx.Rgba(0x1b, 0x1b, 0x22)), relative: false);
         wall.Size = new Vector2(CsW, CsH);
-        root.Children.InsertAtTop(wall);
+        var back = G.Container(relative: false);
+        back.Size = new Vector2(CsW, CsH);
+        back.Children.InsertAtTop(wall);
+        // 12-18 背景亮度：一层黑，盖在壁纸 / 视频 / 动图上（它们都插在 wall 正上方，所以这层一直在最上），液态玻璃取 rw.Scene 也是压暗后的
+        var bgDim = G.Sprite(G.Solid(Gfx.Rgba(0, 0, 0)), relative: false);
+        bgDim.Size = new Vector2(CsW, CsH);
+        bgDim.Opacity = 1 - _prefs.BgBright / 100f;
+        back.Children.InsertAtTop(bgDim);
+        var mid = G.Container(relative: false);
+        mid.Size = new Vector2(CsW, CsH);
+        var scene = G.Container(relative: false);
+        scene.Size = new Vector2(CsW, CsH);
+        scene.Children.InsertAtTop(back);
+        scene.Children.InsertAtTop(mid);
+        root.Children.InsertAtTop(scene);
         SpriteVisual Sp() { var s = G.Sprite(G.C.CreateSurfaceBrush(), relative: false); return s; }
         var rw = new RwChrome { Root = root, Wall = wall, PanelL = Sp(), PanelR = Sp(), More = Sp(), Glow = Sp(), Line = Sp(), Rim = Sp(), RGlow = Sp(), RLine = Sp(), RRim = Sp() };
-        rw.Bat = _rwBat; rw.Net = _rwNet;
+        rw.Back = back; rw.Mid = mid; rw.Scene = scene; rw.BgDim = bgDim;
+        rw.Bat = _rwBat; rw.Net = _rwNet; rw.Bt = _rwBt;
         rw.Ui = G.C.CreateLayerVisual();
         rw.Ui.Size = new Vector2(CsW, CsH);
         root.Children.InsertAtTop(rw.Ui);
@@ -111,7 +149,24 @@ public sealed partial class WallStage
         // 面板和图标焦点放在背景层：切页时页面内容会左右滑，背景层只淡入淡出，面板位置纹丝不动
         foreach (var v in new Visual[] { rw.PanelL, rw.PanelR, rw.RGlow, rw.RLine, rw.RRim }) rw.Ui.Children.InsertAtTop(v);
         RwPaintRing(rw);
-        foreach (var v in new Visual[] { rw.Glow, rw.Line, rw.Rim }) page.Content.Children.InsertAtTop(v);
+        // 12-05：焦点框的流光一直在转，它在组件层（Content 是 LayerVisual，开菜单时整层模糊）里面时，流光每动一帧合成器就把整层（所有卡片、面板）重画一遍——
+        // 首页停着不动 GPU 一直占 12 %，往下滑时也多一份。框改住在 Content 正上方一个容器里（Offset / Opacity 用表达式跟着 Content：切页、往下滑、手指拖都一起动），
+        // 流光只重画框自己；开菜单要整层模糊时再放回 Content（RwCursorHome），菜单关了放回来。画面不变（实测 GPU 11.7 % → 3.1 %）。
+        if (page.Content.Parent is ContainerVisual host)
+        {
+            var box = G.Container(relative: false);
+            box.Size = new Vector2(CsW, CsH);
+            host.Children.InsertAbove(box, page.Content);
+            var off = G.C.CreateExpressionAnimation("c.Offset");
+            off.SetReferenceParameter("c", page.Content);
+            box.StartAnimation("Offset", off);
+            var op = G.C.CreateExpressionAnimation("c.Opacity");
+            op.SetReferenceParameter("c", page.Content);
+            box.StartAnimation("Opacity", op);
+            rw.CurBox = box;
+            foreach (var v in new Visual[] { rw.Glow, rw.Line, rw.Rim }) box.Children.InsertAtTop(v);
+        }
+        else foreach (var v in new Visual[] { rw.Glow, rw.Line, rw.Rim }) page.Content.Children.InsertAtTop(v);
         if (_rwPanelNext)
         {
             _rwPanelNext = false;
@@ -129,6 +184,27 @@ public sealed partial class WallStage
         rw.Tick.Start();
         RwTick(page);
         After(1500, () => SpPrewarm(page));   // 右侧栏先在后台搭好（按 R1 时不用现画）
+        RiAttach(page);   // 片名台 / 光台（11-30 首页迭代）
+        CgAttach(page);   // Steam / 本地页顶栏的排序、筛选胶囊
+    }
+
+    /// <summary>焦点框（连同 ✕ 的小框）放回组件层里（inContent，开菜单整层模糊时）或放回它平时的容器。</summary>
+    private void RwCursorHome(CsPage p, bool inContent)
+    {
+        if (p.Rw is not { Disposed: false, CurBox: { } box } rw) return;
+        var to = inContent ? p.Content : box;
+        var vs = new List<Visual> { rw.Glow, rw.Line, rw.Rim };
+        if (rw.XCur != null) vs.AddRange(rw.XCur.All);
+        try
+        {
+            foreach (var v in vs)
+            {
+                if (v.Parent == to) continue;
+                (v.Parent as ContainerVisual)?.Children.Remove(v);
+                to.Children.InsertAtTop(v);
+            }
+        }
+        catch (ObjectDisposedException) { }
     }
 
     private void RwDispose(CsPage page)
@@ -136,6 +212,13 @@ public sealed partial class WallStage
         if (page.Rw is not { } rw || rw.Disposed) return;
         rw.Disposed = true;
         rw.Tick?.Stop();
+        if (_ah?.Page == page) AhStop(fade: false);
+        LiveFrostDropUnder(rw.Root);
+        LiveFrostDropUnder(page.Content);
+        GlassDropUnder(rw.Root);
+        GlassDropUnder(page.Content);
+        RiDispose(page);
+        CgDispose(page);
         // 壁纸像素是共用缓存（_rwSharp / _rwSoft / _rwWallSurf），不在这里释放
         foreach (var s in new[] { rw.LSurf, rw.RSurf, rw.MoreSurf, rw.GlowSurf, rw.LineSurf, rw.RimSurf, rw.RGlowSurf, rw.RLineSurf, rw.RRimSurf }) s?.Dispose();
     }
@@ -148,17 +231,21 @@ public sealed partial class WallStage
     {
         if (page.Rw is not { } rw || rw.Disposed || rw.StatusBusy) return;
         if (_cs == null || (_cs.Page != page && !_cs.Leaving.Contains(page))) { rw.Tick?.Stop(); return; }
+        RwVideoPause(!(_windowActive && !_ccOpen && page.Tab == 0 && _cs.Page == page));   // 视频背景：看不到就停
+        AhPause(!(_windowActive && !_ccOpen && page.Tab == 0 && _cs.Page == page && _rs == null));   // 动态横幅同样
         rw.StatusBusy = true;
         _ = Task.Run(() =>
         {
-            BatteryState b = default; SystemInfo.NetState n = default;
-            try { b = SystemInfo.Battery(); n = SystemInfo.Network(); } catch { }
+            BatteryState b = default; SystemInfo.NetState n = default; int bt = 0;
+            try { b = SystemInfo.Battery(); n = SystemInfo.Network(); bt = SystemInfo.BluetoothStatus(); } catch { }
             _dq.TryEnqueue(() =>
             {
                 rw.StatusBusy = false;
                 if (rw.Disposed) return;
-                rw.Bat = b; rw.Net = n; _rwBat = b; _rwNet = n;
-                if (rw.Sharp != null && RwStatusKey(rw) != rw.Drawn) RwPaintPanels(page);
+                rw.Bat = b; rw.Net = n; _rwBat = b; _rwNet = n; rw.Bt = bt; _rwBt = bt;
+                // 12-18：这里没包 try，每分钟换时钟时重画面板出错（视频解码线程同时占着显卡）整个进程就闪退
+                try { if (rw.Sharp != null && RwStatusKey(rw) != rw.Drawn) RwPaintPanels(page); }
+                catch (Exception ex) { Log.Error("row status panels", ex); rw.Drawn = ""; }
             });
         });
     }
@@ -188,7 +275,21 @@ public sealed partial class WallStage
         var rw = page.Rw!;
         var w = _rwWall[mode];
         rw.Sharp = w.Sharp; rw.Soft = w.Soft; rw.WallSurf = w.Surf;
-        rw.Wall.Brush = G.C.CreateSurfaceBrush(w.Surf);
+        var brush = G.C.CreateSurfaceBrush(w.Surf);
+        if (!entry && !Reduced && rw.Wall.Brush is CompositionSurfaceBrush { Surface: not null } && rw.Wall.Parent is ContainerVisual host)
+        {
+            // 换背景（游戏封面跟着焦点、外观里换了背景）：新背景盖在旧的上面淡入，淡完再换到底层
+            var fade = G.Sprite(brush, relative: false);
+            fade.Size = rw.Wall.Size;
+            host.Children.InsertAbove(fade, rw.Wall);
+            fade.Opacity = 0;
+            fade.StartAnimation("Opacity", CsS(1, 360, Bezier.EaseOut));
+            _rwWallFadeAt = Environment.TickCount64;   // 液态玻璃的底图层跟着同一段淡入换（GlassSync）
+            var wall = rw.Wall;
+            After(380, () => { try { wall.Brush = brush; host.Children.Remove(fade); fade.Dispose(); } catch (ObjectDisposedException) { } });
+        }
+        else rw.Wall.Brush = brush;
+        GlassResetLive(rw);   // 12-03：上一张动图的实时字色别带到新背景上（P3R 白底上搜索 / 设置钮还是白图标）
         try { if (!rw.Disposed) RwPaintPanels(page); } catch (Exception ex) { Log.Error("row panels", ex); }
         CsBgReady(page, entry);
     }
@@ -215,38 +316,77 @@ public sealed partial class WallStage
         _rwWall[1] = (sharp, soft, surf);
     }
 
+    private int _rwBgGen;
+    /// <summary>背景开始淡入换新的时刻（0 = 没在换）：这 360 ms 里重画的玻璃底图层也要淡着换，不能一下跳到新背景。</summary>
+    private long _rwWallFadeAt;
+
     private void RwLoadWallpaper(CsPage page, bool entry)
     {
         var rw = page.Rw!;
         int mode = page.Tab == 0 ? 0 : 1;
-        string? path = RwWallpaperPath();
+        var src = RwBgSource(page);
+        string? path = src.Path;
         var dev = G.Device;
         float R = CsRaster;
         rw.Raster = R;
-        string key = $"{path}|{(path != null ? File.GetLastWriteTimeUtc(path).Ticks : 0)}|{R}";
-        if (key != _rwWallKey && _rwWall.Count > 0)
-        {
-            // 换了壁纸 / 缩放：旧的像素等离场页面淡完再释放
-            var old = _rwWall.Values.ToList();
-            _rwWall.Clear();
-            After(3000, () => { foreach (var o in old) { o.Sharp.Dispose(); o.Soft.Dispose(); o.Surf.Dispose(); } });
-        }
+        string key = RwBgKey(src);
+        int gen = ++_rwBgGen;
+        if (!src.Video && src.Live == 0) RwVideoClose();
+        AhSync(page, src);   // 动态横幅：换了游戏就淡掉旧的，没转好的去下载 / 转码
         if (key == _rwWallKey && _rwWall.ContainsKey(0))
         {
             _dq.TryEnqueue(() =>
             {
                 if (rw.Disposed) return;
-                try { if (!_rwWall.ContainsKey(mode)) RwDeriveDim(); RwApplyWall(page, entry, mode); }
+                try
+                {
+                    if (!_rwWall.ContainsKey(mode)) RwDeriveDim();
+                    RwApplyWall(page, entry, mode);
+                    if ((src.Video || src.Live != 0) && mode == 0 && _rwVideo is { } v) RwVideoAttach(page, v);
+                    if (src.Anim != null && mode == 0) AhAttach(page, src.Anim, src.Poster);
+                }
                 catch (Exception ex) { Log.Error("row wallpaper", ex); CsBgReady(page, entry); }
             });
             return;
         }
+        var video = src.Live != 0 ? RwLiveOpen(src.Live, WallpaperEngineSource.IsVideo(path ?? "")) : src.Video && path != null ? RwVideoOpen(path) : null;
         _ = Task.Run(async () =>
         {
             CanvasBitmap? bmp = null;
+            bool ownBmp = false;   // 预览图是这次自己读的，用完要放（视频 / 实时画面的首帧归 RwVideoState）
             try
             {
-                if (path != null)
+                string? poster = video != null && src.Video && path != null ? RwPosterFile(path) : null;
+                if (poster != null && File.Exists(poster))
+                {
+                    // 12-18 jinyu：打开时不要灰底等视频——上次存下的第一帧立刻当底图，视频出帧后盖上去（同一帧，看不出接缝）
+                    using var fs = new FileStream(poster, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    using var ms = new MemoryStream();
+                    await fs.CopyToAsync(ms);
+                    ms.Position = 0;
+                    bmp = await CanvasBitmap.LoadAsync(dev, ms.AsRandomAccessStream(), 96);
+                    ownBmp = true;
+                }
+                else if (video != null)
+                {
+                    // 视频：等第一帧（最多 4 秒），磨砂玻璃和网格页的压暗版都用它
+                    var first = await Task.WhenAny(video.First.Task, Task.Delay(src.Live != 0 ? 1500 : 4000));
+                    if (first == video.First.Task)
+                    {
+                        bmp = video.First.Task.Result;
+                    }
+                    else if (src.Live != 0 && path != null && File.Exists(path) && !WallpaperEngineSource.IsVideo(path))
+                    {
+                        // 实时画面 1.5 秒还没来第一帧（WE 停着、图标那一刻没藏上）：底图先用 WE 的预览图，别留黑底
+                        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                        using var ms = new MemoryStream();
+                        await fs.CopyToAsync(ms);
+                        ms.Position = 0;
+                        bmp = await CanvasBitmap.LoadAsync(dev, ms.AsRandomAccessStream(), 96);
+                        ownBmp = true;
+                    }
+                }
+                else if (path != null)
                 {
                     // 读进内存再解码：壁纸文件可能正被资源管理器占着
                     using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -261,33 +401,45 @@ public sealed partial class WallStage
             {
                 try
                 {
-                    if (rw.Disposed) { bmp?.Dispose(); return; }
-                    if (!_rwWall.ContainsKey(0))
+                    if (rw.Disposed || gen != _rwBgGen) { if (video == null || ownBmp) bmp?.Dispose(); return; }   // 已经有更新的请求（翻得快）
+                    if (video is { Disposed: true } && !ownBmp) bmp = null;
+                    if (_rwWall.Count > 0)
                     {
-                        int pw = (int)Math.Ceiling(CsW * R), ph = (int)Math.Ceiling(CsH * R);
-                        var sharp = new CanvasRenderTarget(dev, pw, ph, 96);
-                        var soft = new CanvasRenderTarget(dev, pw, ph, 96);
-                        using (var ds = sharp.CreateDrawingSession())
+                        // 换了背景 / 缩放：旧的像素等淡完再释放
+                        var old = _rwWall.Values.ToList();
+                        _rwWall.Clear();
+                        After(3000, () => { foreach (var o in old) { o.Sharp.Dispose(); o.Soft.Dispose(); o.Surf.Dispose(); } });
+                    }
+                    int pw = (int)Math.Ceiling(CsW * R), ph = (int)Math.Ceiling(CsH * R);
+                    var sharp = new CanvasRenderTarget(dev, pw, ph, 96);
+                    var soft = new CanvasRenderTarget(dev, pw, ph, 96);
+                    using (var ds = sharp.CreateDrawingSession())
+                    {
+                        ds.Clear(Gfx.Rgba(0x1b, 0x1b, 0x22));
+                        if (bmp != null)
                         {
-                            ds.Clear(Gfx.Rgba(0x1b, 0x1b, 0x22));
-                            if (bmp != null)
+                            // 12-03 jinyu：有动图也先画静态清晰横幅——动图第一帧出来前，背景和液态玻璃里就已经是清晰画面（之前这段时间只有模糊底，玻璃看着像毛玻璃）
+                            if (src.Cover) RwDrawCoverBg(ds, bmp, pw, ph, sharp: true);
+                            else
                             {
                                 double cover = Math.Max(pw / bmp.Bounds.Width, ph / bmp.Bounds.Height);
                                 var dest = new Windows.Foundation.Rect((pw - bmp.Bounds.Width * cover) / 2, (ph - bmp.Bounds.Height * cover) / 2, bmp.Bounds.Width * cover, bmp.Bounds.Height * cover);
                                 ds.DrawImage(bmp, dest, bmp.Bounds, 1, CanvasImageInterpolation.HighQualityCubic);
                             }
                         }
-                        using (var ds = soft.CreateDrawingSession())
-                        using (var blur = new GaussianBlurEffect { Source = sharp, BlurAmount = 3 * RwDp * R, BorderMode = EffectBorderMode.Hard, Optimization = EffectOptimization.Quality })
-                            ds.DrawImage(blur);
-                        var surf = G.Surface(pw, ph);
-                        using (var ds = CanvasComposition.CreateDrawingSession(surf)) ds.DrawImage(sharp);
-                        _rwWall[0] = (sharp, soft, surf);
-                        _rwWallKey = key;
                     }
-                    bmp?.Dispose();
+                    using (var ds = soft.CreateDrawingSession())
+                    using (var blur = new GaussianBlurEffect { Source = sharp, BlurAmount = 3 * RwDp * R, BorderMode = EffectBorderMode.Hard, Optimization = EffectOptimization.Quality })
+                        ds.DrawImage(blur);
+                    var surf = G.Surface(pw, ph);
+                    using (var ds = CanvasComposition.CreateDrawingSession(surf)) ds.DrawImage(sharp);
+                    _rwWall[0] = (sharp, soft, surf);
+                    _rwWallKey = key;
+                    if (video == null || ownBmp) bmp?.Dispose();   // 视频首帧是 RwVideoState 的，几次请求共用（12-18：先完成的那次把它释放了，后一次画背景就 ObjectDisposed，视频壁纸出不来），关视频时才释放
                     if (!_rwWall.ContainsKey(mode)) RwDeriveDim();
                     RwApplyWall(page, entry, mode);
+                    if (video != null && mode == 0 && !video.Disposed) RwVideoAttach(page, video);
+                    if (src.Anim != null && mode == 0) AhAttach(page, src.Anim, src.Poster);
                 }
                 catch (Exception ex) { Log.Error("row wallpaper paint", ex); CsBgReady(page, entry); }
             });
@@ -300,7 +452,7 @@ public sealed partial class WallStage
     {
         var b = rw.Bat; var n = rw.Net;
         var now = DateTime.Now;
-        return $"{_cs?.Tab}|{now:hh:mm tt}|{b.Percent}|{b.Charging}|{n.Online}|{n.Wlan}|{_railModel.Avatar != null}|{CsRaster}";
+        return $"{_cs?.Tab}|{now:hh:mm tt}|{b.Percent}|{b.Charging}|{n.Online}|{n.Wlan}|{rw.Bt}|{_avatar != null}|{CsRaster}";
     }
 
     private static string RwClock(DateTime t) => $"{(t.Hour % 12 == 0 ? 12 : t.Hour % 12)}:{t.Minute:00}";
@@ -309,6 +461,7 @@ public sealed partial class WallStage
     {
         if (page.Rw is not { } rw || rw.Sharp == null || rw.Soft == null) return;
         rw.Drawn = RwStatusKey(rw);
+        rw.Live = RwLive(rw);
         var dev = G.Device;
         float R = rw.Raster;
         var now = DateTime.Now;
@@ -316,9 +469,52 @@ public sealed partial class WallStage
         // 时间变宽 / 变窄时右面板向左长（右边缘固定），里面的东西跟着整体平移
         float clockW = RwClockWidth(dev, clock, ampm);
         float dx = MathF.Round(clockW - RwClockW0);
-        var panelR = (X: 1496 - dx, Y: 23f, W: 386 + dx, H: 112f, R: 36f, Kind: 0);
+        float bx = RwRightExtra(rw);   // 蓝牙开着：面板再往左长一格，Wi-Fi / 电量 / 时间不动
+        var panelR = (X: 1496 - dx - bx, Y: 23f, W: 386 + dx + bx, H: 112f, R: 36f, Kind: 0);
+        if (RwBigCap) panelR = (X: SpL1, Y: SpT, W: SpR - SpL1, H: SpH1, R: SpRad, Kind: 0);   // 12-11 实验：胶囊本身拉到快捷面板大小
+        LgOn = RwGlass;
+        if (LgOn) LgDecidePage(rw, page);   // 12-03：整页玻璃统一浅字（LgInk 先看它）
+        // 液态玻璃几乎全透明：字色按面板背后的亮度选（AndroidLiquidGlass 规则），磨砂时 LgInkOverride = null 走原来的
+        LgInkOverride = LgOn ? LgInk(rw, RwPanelL.X, RwPanelL.Y, RwPanelL.W, RwPanelL.H, R).Ink : null;
         RwPanel(rw, ref rw.LSurf, rw.PanelL, RwPanelL, R, ds => RwDrawLeft(ds, rw));
-        RwPanel(rw, ref rw.RSurf, rw.PanelR, panelR, R, ds => RwDrawRight(ds, rw, -dx, clock, ampm));
+        LgInkOverride = LgOn ? LgInk(rw, panelR.X, panelR.Y, panelR.W, panelR.H, R).Ink : null;
+        // 只按时钟文字正后方的磨砂像素算对比度（整块面板求均值会在左亮右暗/中灰壁纸上误判成深字）
+        Color? ink = !CocoonPalette.Dark && RwClockNeedsLightInk(rw, 1680 - dx, 54, clockW + 12, 46, R) ? Color.FromArgb(255, 0xF6, 0xF7, 0xFA) : null;
+        if (LgOn) ink = LgInkOverride;
+        RwPanel(rw, ref rw.RSurf, rw.PanelR, panelR, R, ds => { if (!(RwBigCap && RwBigCapBare)) RwDrawRight(ds, rw, -dx, clock, ampm, ink); });
+        LgInkOverride = null;
+        CgPaint(page);   // 排序 / 筛选胶囊是同一种磨砂，壁纸换了跟着重取
+        RiRepaintAch(page);   // 右侧成就面板也是这种磨砂
+    }
+
+    /// <summary>采样时钟文字背后磨砂后的真实相对亮度，对比深字 #212121 与白字 #F6F7FA 的 WCAG 对比度决定字色。</summary>
+    private static bool RwClockNeedsLightInk(RwChrome rw, float x, float y, float w, float h, float R)
+    {
+        try
+        {
+            if (rw.Soft == null || rw.Live) return false;
+            int x0 = Math.Max(0, (int)(x * R)), y0 = Math.Max(0, (int)(y * R));
+            int pw = Math.Min((int)rw.Soft.SizeInPixels.Width - x0, (int)(w * R)), ph = Math.Min((int)rw.Soft.SizeInPixels.Height - y0, (int)(h * R));
+            if (pw <= 0 || ph <= 0) return false;
+            var px = rw.Soft.GetPixelBytes(x0, y0, pw, ph);
+            static float ToLin(float c) => c <= 0.04045f ? c / 12.92f : MathF.Pow((c + 0.055f) / 1.055f, 2.4f);
+            double sumLum = 0; int n = 0;
+            for (int i = 0; i < px.Length; i += 4 * 8)
+            {
+                float gb = px[i] / 255f, gg = px[i + 1] / 255f, gr = px[i + 2] / 255f;
+                float l = 0.299f * gr + 0.587f * gg + 0.114f * gb;
+                gr += (l - gr) * 0.4f; gg += (l - gg) * 0.4f; gb += (l - gb) * 0.4f;
+                gr += (0.353f - gr) * 0.2f; gg += (0.353f - gg) * 0.2f; gb += (0.37f - gb) * 0.2f;
+                sumLum += 0.2126f * ToLin(gr) + 0.7152f * ToLin(gg) + 0.0722f * ToLin(gb);
+                n++;
+            }
+            if (n == 0) return false;
+            float avgLum = (float)(sumLum / n);
+            float darkCr = (avgLum + 0.05f) / (0.016f + 0.05f);   // vs #212121
+            float lightCr = (0.935f + 0.05f) / (avgLum + 0.05f);  // vs #F6F7FA
+            return lightCr >= darkCr * 0.92f;
+        }
+        catch { return false; }
     }
 
     private float RwClockWidth(ICanvasResourceCreator dev, string clock, string ampm)
@@ -335,19 +531,28 @@ public sealed partial class WallStage
     /// 按覆盖率抗锯齿的边；再把图标和文字画上去。坐标都是设计单位，像素 = 设计单位 × R。
     /// </summary>
     private void RwPanel(RwChrome rw, ref CompositionDrawingSurface? surf, SpriteVisual sprite,
-        (float X, float Y, float W, float H, float R, int Kind) p, float R, Action<CanvasDrawingSession> content)
+        (float X, float Y, float W, float H, float R, int Kind) p, float R, Action<CanvasDrawingSession> content, Vector2 at = default)
     {
+        // at：面板所在容器到屏幕的位移（静止时）。首页顶栏、成就面板的容器就是整屏，at = 0；
+        // 往下滑的那部分页面（WallStage.HomeDown.cs）里的卡片挂在各自的排里，取背后亮度时要加上它。
         var dev = G.Device;
         float pad = RwPanelPad;
-        int x0 = Math.Max(0, (int)Math.Floor((p.X - pad) * R)), y0 = Math.Max(0, (int)Math.Floor((p.Y - pad) * R));
-        int x1 = Math.Min((int)rw.Sharp!.SizeInPixels.Width, (int)Math.Ceiling((p.X + p.W + pad) * R));
-        int y1 = Math.Min((int)rw.Sharp.SizeInPixels.Height, (int)Math.Ceiling((p.Y + p.H + pad) * R));
+        bool glass = RwGlass;   // 液态玻璃（WallStage.LiquidGlass.cs）：这里只画高光，玻璃本体垫在下面
+        int x0 = (int)Math.Floor((p.X - pad) * R), y0 = (int)Math.Floor((p.Y - pad) * R);
+        int x1 = (int)Math.Ceiling((p.X + p.W + pad) * R), y1 = (int)Math.Ceiling((p.Y + p.H + pad) * R);
+        // 磨砂要从壁纸像素里取，只能画在壁纸范围内；玻璃只画高光，在哪儿都行
+        if (!glass) { x0 = Math.Max(0, x0); y0 = Math.Max(0, y0); x1 = Math.Min((int)rw.Sharp!.SizeInPixels.Width, x1); y1 = Math.Min((int)rw.Sharp.SizeInPixels.Height, y1); }
         int w = x1 - x0, h = y1 - y0;
         if (w <= 0 || h <= 0) return;
-        byte[] soft = rw.Soft!.GetPixelBytes(x0, y0, w, h);
+        byte[] soft = glass ? Array.Empty<byte>() : rw.Soft!.GetPixelBytes(x0, y0, w, h);
         var outPx = new byte[w * h * 4];
         Vector2 hs = new(p.W / 2, p.H / 2), c = new(p.X + hs.X, p.Y + hs.Y);
         float rad = p.R;
+        bool dark = CocoonPalette.Dark;
+        bool live = RwLive(rw) && !glass;   // 在播动态横幅：面板里面留空，下面垫实时磨砂（WallStage.LiveFrost.cs），这里只画边光和投影
+        float lgB = glass ? LgBright(rw, p.X + at.X, p.Y + at.Y, p.W, p.H, R) : 0;   // 背后越亮，字和图标的淡阴影越重（LgBright）
+        float band = LgHighlightWidth * RwDp + 2, bandY = MathF.Max(band, rad + 2);
+        if (bandY > hs.Y) bandY = hs.Y;
         static float Sd(Vector2 q, Vector2 hh, float r) { var a = Vector2.Abs(q) - (hh - new Vector2(r)); return Vector2.Max(a, Vector2.Zero).Length() - r + MathF.Min(MathF.Max(a.X, a.Y), 0); }
         static float Sst(float e0, float e1, float x) { float t = Math.Clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); }
         for (int j = 0; j < h; j++)
@@ -355,28 +560,48 @@ public sealed partial class WallStage
         {
             int k = (j * w + i) * 4;
             var pt = new Vector2((x0 + i + 0.5f) / R, (y0 + j + 0.5f) / R);
+            // 玻璃只有边上一圈高光：离边远的里面（圆角范围以外）直接跳过，大卡片不用每个像素都算距离场
+            if (glass && pt.X > p.X + band && pt.X < p.X + p.W - band && pt.Y > p.Y + bandY && pt.Y < p.Y + p.H - bandY) continue;
             float best = Sd(pt - c, hs, rad);
+            if (glass)
+            {
+                float cov = Math.Clamp(0.5f - best * R, 0, 1);
+                float hl = best < 0.5f / R + 0.5f ? LgHighlight(pt - c, hs, rad, MathF.Max(-best, 0), R) * cov : 0;
+                byte hb = (byte)Math.Clamp(hl * 255 + 0.5f, 0, 255);   // 预乘白，没有投影（12-03 jinyu：白底上也只要这条细锐边，不加额外的边缘光影）
+                outPx[k] = outPx[k + 1] = outPx[k + 2] = outPx[k + 3] = hb;
+                continue;
+            }
             // 输出是预乘 BGRA：面板外面只有投影（黑色半透明，压暗下面真实的背景，不烤背景像素进来——
             // 否则切页时这圈边会带着上一页的背景，显出一块矩形）；面板里面是不透明的磨砂。
             float shadeA = 0;
             if (p.Kind == 0)
             {
                 float s = Sd(pt - c - new Vector2(0, 6), hs - new Vector2(3), MathF.Max(rad - 3, 0));
-                float m = 1 - 0.22f * MathF.Pow(1 - Sst(-2, 12, s), 2);
+                float m = 1 - (dark ? 0.34f : 0.22f) * MathF.Pow(1 - Sst(-2, 12, s), 2);
                 m *= 1 - 0.03f * MathF.Exp(-MathF.Max(best, 0) * 1.2f);
                 shadeA = 1 - m;
             }
-            float r = 0, g = 0, b = 0, a = shadeA;
+            float r = 0, g = 0, b = 0, a = shadeA, hi = 0;
             if (best < 0.5f / R + 0.5f)
             {
                 float cover = Math.Clamp(0.5f - best * R, 0, 1);
                 float depth = MathF.Max(-best, 0);
-                float gb = soft[k] / 255f, gg = soft[k + 1] / 255f, gr = soft[k + 2] / 255f;
+                float bb = _prefs.BgBright / 100f;
+                float gb = soft[k] / 255f * bb, gg = soft[k + 1] / 255f * bb, gr = soft[k + 2] / 255f * bb;
                 if (p.Kind == 0)
                 {
                     float l = 0.299f * gr + 0.587f * gg + 0.114f * gb;
-                    gr += (l - gr) * 0.4f; gg += (l - gg) * 0.4f; gb += (l - gb) * 0.4f;
-                    gr += (0.353f - gr) * 0.2f; gg += (0.353f - gg) * 0.2f; gb += (0.37f - gb) * 0.2f;
+                    if (dark)
+                    {
+                        // 暗色磨砂：去饱和多一点，再往深灰 #1C1D21 压 64 %——还透得出壁纸的颜色，但字是白的
+                        gr += (l - gr) * 0.5f; gg += (l - gg) * 0.5f; gb += (l - gb) * 0.5f;
+                        gr += (0.11f - gr) * 0.64f; gg += (0.114f - gg) * 0.64f; gb += (0.13f - gb) * 0.64f;
+                    }
+                    else
+                    {
+                        gr += (l - gr) * 0.4f; gg += (l - gg) * 0.4f; gb += (l - gb) * 0.4f;
+                        gr += (0.353f - gr) * 0.2f; gg += (0.353f - gg) * 0.2f; gb += (0.37f - gb) * 0.2f;
+                    }
                     // 法线（数值梯度）：光从上方来，上边宽而亮，左右窄，底边一条细线
                     const float e = 0.5f;
                     var n = new Vector2(Sd(pt - c + new Vector2(e, 0), hs, rad) - Sd(pt - c - new Vector2(e, 0), hs, rad),
@@ -386,14 +611,21 @@ public sealed partial class WallStage
                     float add = 0.035f * up * MathF.Exp(-depth * 1.4f);
                     float amp = 0.24f * up + 0.14f * side + 0.13f * down, wid = MathF.Max(12 * up + 5 * side + 3 * down, 0.5f);
                     add += amp * MathF.Pow(Math.Clamp(1 - depth / wid, 0, 1), 1.35f);
+                    if (dark) add *= 0.62f;   // 暗玻璃的边光收一点，只留一道细亮边
+                    hi = add;
                     gr += add; gg += add; gb += add;
                 }
                 else
                 {
-                    gr += (0.43f - gr) * 0.2f; gg += (0.43f - gg) * 0.2f; gb += (0.49f - gb) * 0.2f;
+                    if (dark) { gr += (0.14f - gr) * 0.6f; gg += (0.145f - gg) * 0.6f; gb += (0.17f - gb) * 0.6f; }
+                    else { gr += (0.43f - gr) * 0.2f; gg += (0.43f - gg) * 0.2f; gb += (0.49f - gb) * 0.2f; }
                 }
-                r = gr * cover; g = gg * cover; b = gb * cover;
-                a = cover + (1 - cover) * shadeA;
+                if (live) { r = g = b = hi * cover; a = hi * cover + (1 - cover) * shadeA; }
+                else
+                {
+                    r = gr * cover; g = gg * cover; b = gb * cover;
+                    a = cover + (1 - cover) * shadeA;
+                }
             }
             outPx[k] = (byte)Math.Clamp(b * 255 + 0.5f, 0, 255);
             outPx[k + 1] = (byte)Math.Clamp(g * 255 + 0.5f, 0, 255);
@@ -408,32 +640,32 @@ public sealed partial class WallStage
             ds.DrawImage(bmp);
             ds.Transform = Matrix3x2.CreateTranslation(-x0 / R, -y0 / R) * Matrix3x2.CreateScale(R);
             ds.Antialiasing = CanvasAntialiasing.Antialiased;
-            content(ds);
+            if (lgB > 0.02f)
+            {
+                // 亮底上的白字 / 图标垫一层淡阴影（苹果在亮内容上的做法），先画进一张离屏图再取影子。
+                // 12-05：原来画进命令列表、再画两遍（影子效果 + 原样）——内容里有 CreateLayer（速览卡的新闻题图、好友头像、成就图标的圆角裁剪）时，
+                // D2D 报「层资源在任何时间点仅可以使用一次」（0x88990013），没有托管栈、直接闪退（jinyu 屏保醒来后往下滑两次）。离屏图里的层画完就结束了。
+                using var cl = new CanvasRenderTarget(dev, w, h, 96);
+                var t = ds.Transform;   // 内容里有按 ds.Transform 取缩放的（RwFocusCircle 等），离屏图沿用同一个变换，画回来时用单位变换
+                using (var cds = cl.CreateDrawingSession()) { cds.Clear(Colors.Transparent); cds.Transform = t; cds.Antialiasing = CanvasAntialiasing.Antialiased; content(cds); }
+                ds.Transform = Matrix3x2.Identity;
+                using var shadow = new ShadowEffect { Source = cl, BlurAmount = 3f * R, ShadowColor = Color.FromArgb((byte)(170 * lgB), 0, 0, 0) };
+                ds.DrawImage(shadow, 0, R);
+                ds.DrawImage(cl);
+                ds.Transform = t;
+            }
+            else content(ds);
         }
         ((CompositionSurfaceBrush)sprite.Brush).Surface = surf;
         sprite.Size = new Vector2(w / R, h / R);
         sprite.Offset = new Vector3(x0 / R, y0 / R, 0);
+        LiveFrostSync(sprite, live, p, R, rw);
+        GlassSync(sprite, p, R, rw, at, src: RwBigCap && sprite == rw.PanelR ? RwBigCapSrc : null);
     }
 
-    private static readonly Color RwWhite = Color.FromArgb(255, 0xfa, 0xfa, 0xfa), RwInk = Color.FromArgb(255, 0x21, 0x21, 0x21);
-
-    /// <summary>LB / RB：上圆下方的小墓碑（33×38，上圆角 16.5、下圆角 7），深灰半透明底 + 浅灰粗体字。</summary>
-    private static void RwShoulder(CanvasDrawingSession ds, float x, float y, float w, float h, string label)
-    {
-        float rt = w / 2, rb = 7;
-        using var pb = new CanvasPathBuilder(ds);
-        pb.BeginFigure(x, y + rt);
-        pb.AddArc(new Vector2(x + w, y + rt), rt, rt, 0, CanvasSweepDirection.Clockwise, CanvasArcSize.Small);
-        pb.AddLine(x + w, y + h - rb);
-        pb.AddArc(new Vector2(x + w - rb, y + h), rb, rb, 0, CanvasSweepDirection.Clockwise, CanvasArcSize.Small);
-        pb.AddLine(x + rb, y + h);
-        pb.AddArc(new Vector2(x, y + h - rb), rb, rb, 0, CanvasSweepDirection.Clockwise, CanvasArcSize.Small);
-        pb.EndFigure(CanvasFigureLoop.Closed);
-        using var geo = CanvasGeometry.CreatePath(pb);
-        ds.FillGeometry(geo, Color.FromArgb(133, 62, 64, 76));
-        using var f = new CanvasTextFormat { FontFamily = RwPoppinsB, FontSize = 19, FontWeight = new Windows.UI.Text.FontWeight(700), HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center };
-        ds.DrawText(label, new Windows.Foundation.Rect(x - 4, y + 2, w + 8, h), Color.FromArgb(255, 0xA9, 0xAD, 0xBA), f);
-    }
+    private static readonly Color RwWhite = Color.FromArgb(255, 0xfa, 0xfa, 0xfa);
+    /// <summary>首页顶栏的字和图标墨色：浅色磨砂上深灰，暗色磨砂上近白。</summary>
+    private static Color RwInk => LgInkOverride ?? (CocoonPalette.Dark ? Color.FromArgb(255, 0xEE, 0xEF, 0xF3) : Color.FromArgb(255, 0x21, 0x21, 0x21));
 
     /// <summary>贴纸：同一组图形先描 10 px 白边（圆角接头）带一点投影，再填色。</summary>
     private static void RwSticker(CanvasDrawingSession ds, CanvasGeometry outline, float strokeW)
@@ -514,44 +746,7 @@ public sealed partial class WallStage
 
     private Microsoft.Graphics.Canvas.Svg.CanvasSvgDocument? _rwSteamSvg;
 
-    /// <summary>面板里的焦点：圆环（11-20 jinyu：图标是圆的，圆环更合适）。主题两色斜向渐变 + 第二色光晕，线宽同封面焦点框。</summary>
-    private static void RwFocusCircle(CanvasDrawingSession ds, float cx, float cy, float r)
-    {
-        var dev = ds.Device;
-        using var glow = new CanvasCommandList(dev);
-        using (var g = glow.CreateDrawingSession()) g.DrawCircle(cx, cy, r, RwC2, RwSw * 1.6f);
-        using (var blur = new GaussianBlurEffect { Source = glow, BlurAmount = 4 * ds.Transform.M11 }) ds.DrawImage(blur);
-        using var br = new CanvasLinearGradientBrush(dev, RwC1, RwC2) { StartPoint = new Vector2(cx - r, cy - r), EndPoint = new Vector2(cx + r, cy + r) };
-        ds.DrawCircle(cx, cy, r, br, RwSw * 0.85f);
-        ds.DrawCircle(cx, cy, r + RwSw * 0.425f, Color.FromArgb(70, 0xfa, 0xfa, 0xfa), 1.2f);
-    }
-
-    /// <summary>（旧）面板里的焦点：和封面焦点框同一种四角括号，缩小到图标大小（主题两色斜向渐变）。</summary>
-    private static void RwMiniBrackets(CanvasDrawingSession ds, float cx, float cy, float size)
-    {
-        var dev = ds.Device;
-        float h = size / 2, r = 18, leg = 7;
-        using var pb = new CanvasPathBuilder(dev);
-        void Corner(float sx, float sy)
-        {
-            // 从竖腿起，经圆弧到横腿
-            var a = new Vector2(cx + sx * h, cy + sy * (h - r - leg));
-            pb.BeginFigure(a);
-            pb.AddLine(cx + sx * h, cy + sy * (h - r));
-            pb.AddArc(new Vector2(cx + sx * (h - r), cy + sy * h), r, r, 0, sx * sy > 0 ? CanvasSweepDirection.Clockwise : CanvasSweepDirection.CounterClockwise, CanvasArcSize.Small);
-            pb.AddLine(cx + sx * (h - r - leg), cy + sy * h);
-            pb.EndFigure(CanvasFigureLoop.Open);
-        }
-        Corner(-1, -1); Corner(1, -1); Corner(1, 1); Corner(-1, 1);
-        using var geo = CanvasGeometry.CreatePath(pb);
-        using var glow = new CanvasCommandList(dev);
-        using (var g = glow.CreateDrawingSession()) g.DrawGeometry(geo, RwC2, 7, RwRoundStroke);
-        using (var blur = new GaussianBlurEffect { Source = glow, BlurAmount = 4 * ds.Transform.M11 }) ds.DrawImage(blur);
-        using var br = new CanvasLinearGradientBrush(dev, RwC1, RwC2) { StartPoint = new Vector2(cx - h, cy - h), EndPoint = new Vector2(cx + h, cy + h) };
-        ds.DrawGeometry(geo, br, 3.5f, RwRoundStroke);
-    }
-
-    private void RwDrawRight(CanvasDrawingSession ds, RwChrome rw, float shift, string clock, string ampm)
+    private void RwDrawRight(CanvasDrawingSession ds, RwChrome rw, float shift, string clock, string ampm, Color? ink = null)
     {
         var dev = ds.Device;
         var t0 = ds.Transform;
@@ -577,42 +772,27 @@ public sealed partial class WallStage
                               : new CanvasLinearGradientBrush(dev, Color.FromArgb(255, 0xC6, 0xC8, 0xD0), Color.FromArgb(255, 0xA4, 0xA7, 0xB2)) { StartPoint = new Vector2(0, 62), EndPoint = new Vector2(0, 98) };
             ds.FillGeometry(all, wb);
         }
-        // 电量（两套，照 jinyu 的两张截图）：
-        // 充电中 = 橙色电池（右侧橙色小正极）+ 左下贴一块白牌写百分比 + 小闪电；
-        // 没充电 = 绿色电池（灰色小正极）+ 右下一块更窄更高的白牌写百分比，没有闪电。
-        var bat = rw.Bat;
-        bool chg = bat.Charging;
-        string pct = bat.HasBattery ? Math.Clamp(bat.Percent, 0, 100).ToString() : "AC";
-        var (bx, by, bw, bh, br) = chg ? (1611f, 65f, 44.5f, 30f, 7f) : (1614f, 64f, 42.5f, 28.5f, 5f);
-        var (nx, ny, nw, nh) = chg ? (1652f, 71.5f, 6f, 7f) : (1654.5f, 72f, 5.5f, 8f);
-        var (gx, gy, gw, gh, gr) = chg ? (1613.5f, 74f, 44.5f, 27f, 13.5f) : (1626.5f, 74f, 38f, 32f, 14f);
-        Color top = chg ? Color.FromArgb(255, 0xFF, 0xC0, 0x9C) : Color.FromArgb(255, 0x7C, 0xD9, 0x8A);
-        Color bot = chg ? Color.FromArgb(255, 0xFF, 0x8A, 0x28) : Color.FromArgb(255, 0x0F, 0xD0, 0xB5);
-        using (var body = CanvasGeometry.CreateRoundedRectangle(dev, bx, by, bw, bh, br, br))
-        using (var nub = CanvasGeometry.CreateRoundedRectangle(dev, nx, ny, nw, nh, 2, 2))
-        using (var badge = CanvasGeometry.CreateRoundedRectangle(dev, gx, gy, gw, gh, gr, gr))
-        using (var cell = body.CombineWith(nub, Matrix3x2.Identity, CanvasGeometryCombine.Union))
-        using (var all = cell.CombineWith(badge, Matrix3x2.Identity, CanvasGeometryCombine.Union))
+        // 蓝牙（12-18 jinyu）：Wi-Fi 左边，开着才画；连着设备是和 Wi-Fi 一样的蓝，没连是灰。符文高 36（62–98，和 Wi-Fi 同高），宽 18
+        if (rw.Bt > 0)
         {
-            RwSticker(ds, all, 9);
-            using var ob = new CanvasLinearGradientBrush(dev, top, bot) { StartPoint = new Vector2(0, by), EndPoint = new Vector2(0, by + bh) };
-            if (chg) ds.FillGeometry(cell, ob);
-            else { ds.FillGeometry(nub, Color.FromArgb(255, 0xDC, 0xDC, 0xE0)); ds.FillGeometry(body, ob); }
-            ds.FillGeometry(badge, RwWhite);
-            using var nf = new CanvasTextFormat { FontFamily = RwPoppinsXb, FontSize = pct.Length > 2 ? 18 : 24, FontWeight = new Windows.UI.Text.FontWeight(800), HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center };
-            using var nb = chg ? new CanvasLinearGradientBrush(dev, Color.FromArgb(255, 0xFF, 0xBE, 0x95), Color.FromArgb(255, 0xFF, 0x8F, 0x30)) { StartPoint = new Vector2(0, 82), EndPoint = new Vector2(0, 100) }
-                               : new CanvasLinearGradientBrush(dev, top, bot) { StartPoint = new Vector2(0, 81), EndPoint = new Vector2(0, 98) };
-            var textBox = chg ? new Windows.Foundation.Rect(1614, 73, 38, 31) : new Windows.Foundation.Rect(gx, gy - 1, gw, gh);
-            ds.DrawText(pct, textBox, nb, nf);
-            if (chg)
-            {
-                using var pb = new CanvasPathBuilder(dev);
-                pb.BeginFigure(1655.6f, 86); pb.AddLine(1650.2f, 92.4f); pb.AddLine(1653.6f, 92.4f); pb.AddLine(1651.8f, 96.8f); pb.AddLine(1657.4f, 90.2f); pb.AddLine(1654, 90.2f);
-                pb.EndFigure(CanvasFigureLoop.Closed);
-                using var bolt = CanvasGeometry.CreatePath(pb);
-                ds.FillGeometry(bolt, Color.FromArgb(255, 0xFF, 0xC2, 0xA2));
-            }
+            float cx = 1543.7f - 26 - 9, top = 62, bot = 98, hw = 8.5f;
+            using var pb = new CanvasPathBuilder(dev);
+            pb.BeginFigure(cx - hw, top + 9.5f);
+            pb.AddLine(cx + hw, bot - 9.5f);
+            pb.AddLine(cx, bot);
+            pb.AddLine(cx, top);
+            pb.AddLine(cx + hw, top + 9.5f);
+            pb.AddLine(cx - hw, bot - 9.5f);
+            pb.EndFigure(CanvasFigureLoop.Open);
+            using var rune = CanvasGeometry.CreatePath(pb);
+            using var thick = rune.Stroke(4.6f, new CanvasStrokeStyle { StartCap = CanvasCapStyle.Round, EndCap = CanvasCapStyle.Round, LineJoin = CanvasLineJoin.Round });
+            RwSticker(ds, thick, 10);
+            using var bb = rw.Bt == 2 ? new CanvasLinearGradientBrush(dev, Color.FromArgb(255, 0x8C, 0xC9, 0xF9), Color.FromArgb(255, 0x5B, 0xA3, 0xFF)) { StartPoint = new Vector2(0, top), EndPoint = new Vector2(0, bot) }
+                                      : new CanvasLinearGradientBrush(dev, Color.FromArgb(255, 0xC6, 0xC8, 0xD0), Color.FromArgb(255, 0xA4, 0xA7, 0xB2)) { StartPoint = new Vector2(0, top), EndPoint = new Vector2(0, bot) };
+            ds.FillGeometry(thick, bb);
         }
+        // 电量（12-12 jinyu 选的 B 第二轮，见 WallStage.Cases.RowBattery.cs）：本体 48×30 设计单位 × 0.9，竖向中心 79
+        RwDrawBattery(ds, rw.Bat, 1605, 79 - RbH * 0.9f / 2, 0.9f);
         // 时间：Poppins SemiBold 39（数字顶 66、底 93），后面「上午 / 下午」PingFang 37.5，间距 11
         using var f1 = new CanvasTextFormat { FontFamily = RwPoppins, FontSize = 39, FontWeight = new Windows.UI.Text.FontWeight(600) };
         using var f2 = new CanvasTextFormat { FontFamily = RwCjk, FontSize = 37.5f };
@@ -620,22 +800,26 @@ public sealed partial class WallStage
         using var l2 = new CanvasTextLayout(dev, ampm, f2, 1000, 100);
         // 按墨迹定位（截图实测：数字底 93，「上午」底 96）；LineMetrics 在裁剪发布里取不到
         var d1 = l1.DrawBounds; var d2 = l2.DrawBounds;
-        ds.DrawTextLayout(l1, 1683.5f - (float)d1.X, 93 - (float)(d1.Y + d1.Height), RwInk);
-        ds.DrawTextLayout(l2, 1683.5f + (float)d1.Width + 16.5f - (float)d2.X, 96 - (float)(d2.Y + d2.Height), RwInk);
+        float tx1 = 1683.5f - (float)d1.X, ty1 = 93 - (float)(d1.Y + d1.Height);
+        float tx2 = 1683.5f + (float)d1.Width + 16.5f - (float)d2.X, ty2 = 96 - (float)(d2.Y + d2.Height);
+        if (ink != null)
+        {
+            // 亮色磨砂切白字时补一层极轻暗托底，遇高光斑点依然清晰
+            var sh = Color.FromArgb(72, 0x10, 0x12, 0x18);
+            ds.DrawTextLayout(l1, tx1, ty1 + 1.4f, sh);
+            ds.DrawTextLayout(l2, tx2, ty2 + 1.4f, sh);
+        }
+        ds.DrawTextLayout(l1, tx1, ty1, ink ?? RwInk);
+        ds.DrawTextLayout(l2, tx2, ty2, ink ?? RwInk);
         ds.Transform = t0;
-    }
-
-    private static void RwDrawMore(CanvasDrawingSession ds)
-    {
-        for (int i = 0; i < 3; i++) ds.FillRoundedRectangle(1832 + i * 16.3f, 217, 14, 14, 4.5f, 4.5f, RwInk);
     }
 
     // ---------------- 焦点框：四角括号 ----------------
 
-    /// <summary>焦点卡的大小固定（1.15 倍的卡），所以括号画一次；移动时只挪精灵。</summary>
-    private static (float W, float H, float Out, float R, float Leg) RwBracketGeom(float cw, float ch)
+    /// <summary>焦点卡的大小固定（单行 1.15 倍、网格 1.10 倍），所以括号画一次；移动时只挪精灵。</summary>
+    private static (float W, float H, float Out, float R, float Leg) RwBracketGeom(float cw, float ch, float focus = RwFocus)
     {
-        float w = cw * RwFocus, h = ch * RwFocus;
+        float w = cw * focus, h = ch * focus;
         float o = Math.Clamp(0.12f * w, 5 * RwDp, 24 * RwDp) * RwThick;
         float W = w + o, H = h + o;
         float r = MathF.Min(w * RwRound + o / 2, MathF.Min(W, H) / 2);
@@ -655,10 +839,11 @@ public sealed partial class WallStage
         var rw = page.Rw!;
         var dev = G.Device;
         float R = CsRaster;
-        var (W, H, _, _, _) = RwBracketGeom(rw.CardW, rw.CardH);
+        float fk = RwFocusOf(page);
+        var (W, H, _, _, _) = RwBracketGeom(rw.CardW, rw.CardH, fk);
         float sw = W + RwCurPad * 2, shh = H + RwCurPad * 2;
         int pw = (int)Math.Ceiling(sw * R), ph = (int)Math.Ceiling(shh * R);
-        var (bw, bh, _, br, _) = RwBracketGeom(rw.CardW, rw.CardH);
+        var (bw, bh, _, br, _) = RwBracketGeom(rw.CardW, rw.CardH, fk);
         using var path = CocoonBracketPath(dev, bw, bh, br, RwCurPad);   // 全局同一份括号几何
         rw.GlowSurf ??= G.Surface(pw, ph);
         using (var ds = CanvasComposition.CreateDrawingSession(rw.GlowSurf))
@@ -703,7 +888,7 @@ public sealed partial class WallStage
     private CompositionMaskBrush RwFlowBrush(RwChrome rw, CompositionDrawingSurface maskSurf)
     {
         var grad = G.C.CreateLinearGradientBrush();
-        Color Mix(float t) => Color.FromArgb(255, (byte)(RwC1.R + (RwC2.R - RwC1.R) * t), (byte)(RwC1.G + (RwC2.G - RwC1.G) * t), (byte)(RwC1.B + (RwC2.B - RwC1.B) * t));
+        Color Mix(float t) => CocoonPalette.MixFlow(t);
         for (int i = 0; i <= 8; i++)
         {
             float x = i / 8f, t = 0.5f + 0.5f * MathF.Cos(MathF.PI * x);
@@ -738,11 +923,21 @@ public sealed partial class WallStage
 
     // ---------------- 排 ----------------
 
-    private int RwScrollIndex(int s, int n)
+    // 12-09 jinyu：以前焦点永远停在左数第三张（每按一下 → 整排都滚），现在焦点在屏幕里露全的几张之间直接走，
+    // 走到最右边那张露全的卡再往右才滚一格（往左同理，到最左那张再往左才滚）。滚到哪记在 p.RailX。
+    private static int RwVisible => (int)Math.Floor((CsW - RwX) / RwPitch);   // 一屏放得下 5 张，第 6 张露一半
+
+    /// <summary>选中 s 时这一排滚到哪：从现在的位置出发，只在 s 出了露全的那几格时才滚，滚到刚好把它放进来。</summary>
+    private static int RwScrollNext(int cur, int s, int n)
     {
-        int visible = (int)Math.Floor((CsW - RwX) / RwPitch);   // 一屏放得下 5 张，第 6 张露一半
-        return Math.Clamp(s - 2, 0, Math.Max(0, n - visible));
+        int vis = RwVisible;
+        if (s > cur + vis - 1) cur = s - (vis - 1);
+        if (s < cur) cur = s;
+        return Math.Clamp(cur, 0, Math.Max(0, n - vis));
     }
+
+    /// <summary>当前这一排的滚动位置（排版时已按选中的卡算好）。</summary>
+    private static int RwScrollOf(CsPage p) => Math.Clamp((int)MathF.Round(p.RailX), 0, Math.Max(0, p.Items.Count - RwVisible));
 
     private static float RwSlotX(int i, int scroll) => RwX + (i - scroll) * RwPitch;
 
@@ -759,8 +954,16 @@ public sealed partial class WallStage
 
     private void CsLayoutRow(CsPage p, bool animate, bool entry = false)
     {
-        int n = Math.Max(1, p.Items.Count), s = Math.Clamp(p.Sel, 0, n - 1);   // 单行不放行尾的「全部 N」（没有「全部」页签）
-        int scroll = RwScrollIndex(s, n);
+        if (p.Items.Count == 0)
+        {
+            foreach (var gc in p.Cases.Values) { p.Row!.Children.Remove(gc.Root); CsDisposeCase(gc); }
+            p.Cases.Clear();
+            RwCursorShow(p, false);
+            RiPoolTo(p, move: false);
+            return;
+        }
+        int n = p.Items.Count, s = Math.Clamp(p.Sel, 0, n - 1);   // 单行不放行尾的「全部 N」（没有「全部」页签）
+        int scrollWas = RwScrollOf(p), scroll = RwScrollNext(scrollWas, s, n);
         p.RailX = scroll;
         int lo = Math.Max(0, scroll - 4), hi = Math.Min(n - 1, scroll + 10);   // 两边多留几张：连按时不在屏幕边上现建现解码
         foreach (var gone in p.Cases.Keys.Where(i => i < lo || i > hi).ToList())
@@ -772,17 +975,22 @@ public sealed partial class WallStage
             var off = new Vector3(RwSlotX(i, scroll), RwY, 0);
             if (!p.Cases.TryGetValue(i, out var c))
             {
-                c = CsNewCase(i < p.Items.Count ? p.Items[i] : null, i, new Vector2(RwW, RwH), radiusK: RwRound, circle: true);
+                c = CsNewCase(i < p.Items.Count ? p.Items[i] : null, i, new Vector2(RwW, RwH), radiusK: RwRound);
                 c.Root.CenterPoint = new Vector3(RwW / 2, RwH / 2, 0);
                 c.Ring.Opacity = 0; c.Dim.Opacity = 0; c.Glow.Opacity = 0;
                 // 新出现的卡从上一轮的位置开始（滑进来），不是凭空出现在终点
-                c.Root.Offset = move ? new Vector3(RwSlotX(i, RwScrollIndex(Math.Clamp(p.Prev, 0, n - 1), n)), RwY, 0) : off;
+                c.Root.Offset = move ? new Vector3(RwSlotX(i, scrollWas), RwY, 0) : off;
                 p.Cases[i] = c;
                 p.Row!.Children.InsertAtTop(c.Root);
             }
             c.Offset = off; c.Size = new Vector2(RwW, RwH);
-            bool big = i == s && (p.Rw?.PanelFocus ?? -1) < 0;   // 焦点在左上面板时卡片不放大
-            var scale = new Vector3(big ? RwFocus : 1, big ? RwFocus : 1, 1);
+            bool big = i == s && RwCardFocus(p);   // 焦点在左上面板 / 往下滑那部分时卡片不放大
+            // 11-30 景深：没选中的卡缩到 0.94、压暗一点（焦点不在卡片排时都不缩）
+            bool back = p.Tab == 0 && !big && RwCardFocus(p);
+            float k = big ? RwFocus : back ? RwUnfocused : 1;
+            var scale = new Vector3(k, k, 1);
+            if (p.Tab == 0) { float dim = back ? RwUnfocusedDim : 0; if (move) c.Dim.StartAnimation("Opacity", CsS(dim, 220, CsQuart)); else { c.Dim.StopAnimation("Opacity"); c.Dim.Opacity = dim; } }
+            c.Shadow.Opacity = big ? 0.68f : 0.48f;
             if (move) { c.Root.StartAnimation("Offset", RwSpring(off, 1500)); c.Root.StartAnimation("Scale", RwSpring(scale, 1500)); c.Root.StopAnimation("Opacity"); c.Root.Opacity = 1; }
             else
             {
@@ -804,52 +1012,108 @@ public sealed partial class WallStage
         // 焦点框：中心对准焦点卡中心
         if (p.Rw is { } rw)
         {
-            var (W, H, _, _, _) = RwBracketGeom(RwW, RwH);
+            var (W, H, _, _, _) = RwBracketGeom(RwW, RwH, RwFocus);
             var to = new Vector3(RwSlotX(s, scroll) + RwW / 2 - W / 2 - RwCurPad, RwY + RwH / 2 - H / 2 - RwCurPad, 0);
-            foreach (var v in new Visual[] { rw.Glow, rw.Line, rw.Rim })
+            rw.CurAt = to; rw.CurBoxSize = new Vector2(W, H);
+            var all = new Visual[] { rw.Glow, rw.Line, rw.Rim };
+            foreach (var v in all)
             {
-                if (move) v.StartAnimation("Offset", RwSpring(to));
+                if (move) v.StartAnimation("Offset", RwSpring(to, CurMoveK));
                 else { v.StopAnimation("Offset"); v.Offset = to; }
                 if (entry && !Reduced && !move && rw.PanelFocus < 0) { v.Opacity = 0; v.StartAnimation("Opacity", CsS(1, 420, CsQuart, 300)); }
             }
+            // 换了焦点卡：套圈（全局焦点切换动画）；框停在原地、卡片滑过来时也照样套一下
+            if (move && s != p.Prev && rw.PanelFocus < 0 && !rw.XFocus) FocusHoop(all, fade: rw.Line.Opacity > 0.5f);
+            RwCursorFly(rw);
         }
+        RiPoolTo(p, move);
         p.Prev = s;
     }
 
     /// <summary>焦点卡在屏幕上的矩形（放大后），给启动动画用。</summary>
-    private static (float X, float Y, float W, float H) RwFocusRect(CsCase c) =>
-        (c.Offset.X - c.Size.X * (RwFocus - 1) / 2, c.Offset.Y - c.Size.Y * (RwFocus - 1) / 2, c.Size.X * RwFocus, c.Size.Y * RwFocus);
+    private static (float X, float Y, float W, float H) RwFocusRect(CsCase c)
+    {
+        float fk = RwFocusOf(c);
+        return (c.Offset.X - c.Size.X * (fk - 1) / 2, c.Offset.Y - c.Size.Y * (fk - 1) / 2, c.Size.X * fk, c.Size.Y * fk);
+    }
 
     // ---------------- 页签切换（左上面板） ----------------
 
-    /// <summary>当前样式下显示的页签：主页一定有，Steam / 本地没有游戏时跳过。</summary>
-    private List<int> RwTabsShown() => RwTabs.Where(t => t == 0 || CsList(t).Count > 0).ToList();
+    /// <summary>当前样式下显示的页签：主页一定有，Steam / 本地只看库里本身有没有游戏（不受当前筛选 / 搜索影响）。</summary>
+    private List<int> RwTabsShown() => RwTabs.Where(t => t == 0 || (t == 2
+        ? _lib.Games.Any(g => g.Kind == ItemKind.Game && g.Platform == "steam")
+        : _lib.Games.Any(g => g.Kind == ItemKind.Game && g.Platform is not ("steam" or "xbox")))).ToList();
 
     private void RwPanelEnter(CsPage p)
     {
         if (p.Rw is not { } rw) return;
-        if (rw.XFocus) RwXFocus(p, false, quiet: true);
+        if (rw.XFocus) { HandOff(rw.XCur); RwXFocus(p, false, quiet: true); }
+        else if (rw.PanelFocus < 0) RwHandCard(rw);
+        CgHideCursor(p);
         rw.PanelFocus = Math.Max(0, Array.IndexOf(RwTabs, p.Tab));
         CuePan(-0.6f);
         RwCursorShow(p, false);
         RwRingTo(rw, rw.PanelFocus, show: true, move: false);
-        if (p.Cases.TryGetValue(p.Sel, out var c)) c.Root.StartAnimation("Scale", RwSpring(Vector3.One, 1500));
+        if (p.Tab == 0) CsLayoutRow(p, animate: true); else RwLayoutGrid(p, animate: true);
     }
 
     private void RwPanelLeave(CsPage p)
     {
         if (p.Rw is not { } rw || rw.PanelFocus < 0) return;
+        if (_cg.TryGetValue(p, out var cgl) && cgl.Cur.Shown) HandOff(cgl.Cur); else if (rw.PanelFocus < RwTabs.Length) RwHandRing(rw.PanelFocus);
         RwRingTo(rw, rw.PanelFocus, show: false, move: false);
+        CgHideCursor(p);
         rw.PanelFocus = -1;
         Cue(Sfx.Back);
-        RwCursorShow(p, true);
-        if (p.Cases.TryGetValue(p.Sel, out var c)) c.Root.StartAnimation("Scale", RwSpring(new Vector3(RwFocus, RwFocus, 1), 1500));
+        if (p.Items.Count > 0) RwCursorShow(p, true);
+        if (p.Tab == 0) CsLayoutRow(p, animate: true); else RwLayoutGrid(p, animate: true);
+    }
+
+    /// <summary>
+    /// 焦点在首页的游戏卡上（唯一焦点，12-05 jinyu）：不在左上面板，也不在往下滑那部分。
+    /// 不在的时候游戏卡不放大、不压暗别的卡，焦点框和卡下面的光台都收起来。
+    /// </summary>
+    private bool RwCardFocus(CsPage p) => (p.Rw?.PanelFocus ?? -1) < 0 && !(_hd is { Open: true } hd && hd.Page == p);
+
+    /// <summary>焦点进 / 出往下滑那部分：游戏卡排按现在的焦点重排（放大、压暗、光台），焦点框跟着显隐。</summary>
+    private void RwCardFocusChanged(CsPage p)
+    {
+        if (p.Rw is not { Disposed: false } rw || p.Tab != 0) return;
+        bool on = RwCardFocus(p) && p.Items.Count > 0 && !rw.XFocus;
+        RwCursorShow(p, on);
+        CsLayoutRow(p, animate: true);
     }
 
     private void RwCursorShow(CsPage p, bool on)
     {
         if (p.Rw is not { } rw) return;
+        rw.FlyPending = on && _hand != null;
         foreach (var v in new Visual[] { rw.Glow, rw.Line, rw.Rim }) { v.StopAnimation("Opacity"); v.StartAnimation("Opacity", CsS(on ? 1 : 0, CsMs(160), CsQuart)); }
+    }
+
+    /// <summary>卡片焦点框交出去：记下它现在的框。</summary>
+    private void RwHandCard(RwChrome rw)
+    {
+        if (rw.CurBoxSize.X <= 0) return;
+        HandOff(new Vector2(rw.CurAt.X + RwCurPad + rw.CurBoxSize.X / 2, rw.CurAt.Y + RwCurPad + rw.CurBoxSize.Y / 2), rw.CurBoxSize, new[] { rw.Glow, rw.Line, rw.Rim });
+    }
+
+    /// <summary>页签圆环交出去。</summary>
+    private void RwHandRing(int i)
+    {
+        var o = RwRingOffset(Math.Max(0, i));
+        if (_cs?.Page?.Rw is not { } rw) return;
+        HandOff(new Vector2(o.X + RwRingSize / 2, o.Y + RwRingSize / 2), new Vector2(2 * RwRingR, 2 * RwRingR), new[] { rw.RGlow, rw.RLine, rw.RRim });
+    }
+
+    /// <summary>卡片焦点框接手：从交出的框飞到 CurAt（排版算好以后调）。</summary>
+    private void RwCursorFly(RwChrome rw)
+    {
+        if (!rw.FlyPending) return;
+        rw.FlyPending = false;
+        if (!HandTake(out var c, out var s, out var src) || rw.CurBoxSize.X <= 0) return;
+        var box = rw.CurBoxSize;
+        FlyFrom(new Visual[] { rw.Glow, rw.Line, rw.Rim }, c, s, rw.CurAt, new Vector2(box.X + RwCurPad * 2, box.Y + RwCurPad * 2), box, src);
     }
 
     private void RwMove(CsPage p, Direction dir)
@@ -858,6 +1122,7 @@ public sealed partial class WallStage
         int n = p.Items.Count;
         if (rw.PanelFocus >= 0)
         {
+            if (CgMove(p, rw, dir)) return;
             if (dir is Direction.Left or Direction.Right)
             {
                 var shown = RwTabsShown();
@@ -868,6 +1133,7 @@ public sealed partial class WallStage
                 RwRingTo(rw, rw.PanelFocus, show: true, move: true);
                 return;
             }
+            if (dir == Direction.Down && CgEnterFromTabs(p, rw)) return;   // 页签面板 ↓ 先到正下方的搜索 / 排序行
             if (dir == Direction.Down && n > 0) { RwPanelLeave(p); return; }
             Cue(Sfx.Bump);
             return;
@@ -877,18 +1143,19 @@ public sealed partial class WallStage
         {
             RwXFocus(p, false);
             if (dir == Direction.Down) { Cue(Sfx.Back); return; }
-            if (dir == Direction.Up) { RwPanelEnter(p); return; }
+            if (dir == Direction.Up) { if (!CgEnterFromCards(p, rw)) RwPanelEnter(p); return; }
         }
         else if (dir == Direction.Up && s < n && RunningGame(p.Items[s].Id) != null && p.Cases.ContainsKey(s)) { CuePan(0.4f); RwXFocus(p, true); return; }
         if (p.Tab == 0)
         {
-            if (dir == Direction.Up) { RwPanelEnter(p); return; }
+            if (dir == Direction.Up) { if (!CgEnterFromCards(p, rw)) RwPanelEnter(p); return; }
+            if (dir == Direction.Down) { HdOpen(p); return; }   // 首页卡片排 ↓ = 负一屏
             if (dir == Direction.Left) j = s - 1; else if (dir == Direction.Right) j = s + 1;
         }
         else
         {
             int row = s / RgCols, rows = (n + RgCols - 1) / RgCols;
-            if (dir == Direction.Up) { if (row == 0) { RwPanelEnter(p); return; } j = s - RgCols; }
+            if (dir == Direction.Up) { if (row == 0) { if (!CgEnterFromCards(p, rw)) RwPanelEnter(p); return; } j = s - RgCols; }
             else if (dir == Direction.Down) j = s + RgCols < n ? s + RgCols : row < rows - 1 ? n - 1 : s;
             else if (dir == Direction.Left) j = s % RgCols == 0 ? s : s - 1;
             else j = s % RgCols == RgCols - 1 ? s : s + 1;
@@ -907,8 +1174,9 @@ public sealed partial class WallStage
         if (p.Rw is not { } rw) return;
         if (rw.PanelFocus >= 0)
         {
+            if (CgActivate(p, rw)) return;
             int tab = RwTabs[rw.PanelFocus];
-            if (tab == p.Tab) { RwPanelLeave(p); return; }
+            if (tab == p.Tab) { if (p.Items.Count > 0) RwPanelLeave(p); else CgEnterFromTabs(p, rw); return; }
             _rwPanelNext = true;
             _rwRingFrom = new Vector2(RwTabX0 + rw.PanelFocus * RwTabPitch, RwTabY);
             CsGoTab(tab);
@@ -918,14 +1186,14 @@ public sealed partial class WallStage
         if (p.Sel >= p.Items.Count) { Cue(Sfx.Bump); return; }
         var g = p.Items[p.Sel];
         if (RunningGame(g.Id) is { } running) { ResumeGame(running); return; }
-        if (p.Cases.TryGetValue(p.Sel, out var c)) CsLaunch(g, c.Root, RwFocusRect(c));
+        if (p.Cases.TryGetValue(p.Sel, out var c)) CsLaunch(g, c.Root);
     }
 
     // ---------------- Steam / 本地页：竖封面网格 ----------------
 
-    // 6 列 264×396，列距 52、行距 48；左右边缘对齐左上 / 右上面板的外边（x 38 – 1882，11-20 jinyu）；一屏两整行加第三行露头；焦点行保持在第二行
+    // 6 列 260×390，列距 50、行距 48（左右边距 55）；聚焦放大 1.10× 时第 1 / 6 列括号与光晕完整留在屏内不贴边，首行上沿也不撞顶栏裁切线
     private const int RgCols = 6;
-    private const float RgW = 264, RgH = 396, RgGapX = 52, RgGapY = 48, RgY0 = 196;
+    private const float RgW = 260, RgH = 390, RgGapX = 50, RgGapY = 48, RgY0 = 280;   // 顶栏下方留出左搜索 + 右排序/筛选行
     private static float RgX0 => (CsW - (RgCols * RgW + (RgCols - 1) * RgGapX)) / 2;
     private const float RgPitchY = RgH + RgGapY;
 
@@ -936,7 +1204,7 @@ public sealed partial class WallStage
         root.Size = new Vector2(CsW, CsH);
         ContainerVisual content = G.C.CreateLayerVisual();   // 组件层：开菜单时整层模糊
         content.Size = new Vector2(CsW, CsH);
-        var page = new CsPage { Root = root, Bg = null!, Content = content, Tab = tab, Style = HomeStyle.Row, Items = items, Built = NowMs };
+        var page = new CsPage { Root = root, Bg = null!, Content = content, Tab = tab, Items = items, Built = NowMs };
         page.Bg = RwBuild(page, entry);
         page.Bg.Opacity = 0;
         page.Rw!.CardW = RgW; page.Rw.CardH = RgH;
@@ -945,7 +1213,7 @@ public sealed partial class WallStage
         var grid = G.Container(relative: false);
         grid.Size = new Vector2(CsW, CsH);
         content.Children.InsertAtTop(grid);
-        grid.Clip = G.C.CreateInsetClip(0, 150, 0, 0);   // 往上滚走的卡从面板下面那条线消失，不压在面板上
+        grid.Clip = G.C.CreateInsetClip(0, 244, 0, 0);   // 往上滚走的卡从次级顶栏下面那条线消失，不压在按钮上
         page.Row = grid;
         int k = spot == null ? -1 : items.FindIndex(g => g.Id == spot);
         page.Sel = page.Prev = page.Ai = Math.Max(0, k);
@@ -984,7 +1252,7 @@ public sealed partial class WallStage
             var off = Slot(i, sr);
             if (!p.Cases.TryGetValue(i, out var c))
             {
-                c = CsNewCase(p.Items[i], i, new Vector2(RgW, RgH), radiusK: RwRound, circle: true);
+                c = CsNewCase(p.Items[i], i, new Vector2(RgW, RgH), radiusK: RwRound);
                 c.Root.CenterPoint = new Vector3(RgW / 2, RgH / 2, 0);
                 c.Ring.Opacity = 0; c.Dim.Opacity = 0; c.Glow.Opacity = 0;
                 c.Root.Offset = move ? Slot(i, psr) : off;
@@ -993,7 +1261,8 @@ public sealed partial class WallStage
             }
             c.Offset = off; c.Size = new Vector2(RgW, RgH);
             bool big = i == s && (p.Rw?.PanelFocus ?? -1) < 0;   // 焦点在左上面板时卡片不放大
-            var scale = new Vector3(big ? RwFocus : 1, big ? RwFocus : 1, 1);
+            var scale = new Vector3(big ? RgFocus : 1, big ? RgFocus : 1, 1);
+            c.Shadow.Opacity = big ? 0.66f : 0.48f;
             if (move) { c.Root.StartAnimation("Offset", RwSpring(off, 1500)); c.Root.StartAnimation("Scale", RwSpring(scale, 1500)); c.Root.StopAnimation("Opacity"); c.Root.Opacity = 1; }
             else
             {
@@ -1012,15 +1281,19 @@ public sealed partial class WallStage
         }
         if (p.Rw is { } rw)
         {
-            var (W, H, _, _, _) = RwBracketGeom(RgW, RgH);
+            var (W, H, _, _, _) = RwBracketGeom(RgW, RgH, RgFocus);
             var o = Slot(s, sr);
             var to = new Vector3(o.X + RgW / 2 - W / 2 - RwCurPad, o.Y + RgH / 2 - H / 2 - RwCurPad, 0);
-            foreach (var v in new Visual[] { rw.Glow, rw.Line, rw.Rim })
+            rw.CurAt = to; rw.CurBoxSize = new Vector2(W, H);
+            var all = new Visual[] { rw.Glow, rw.Line, rw.Rim };
+            foreach (var v in all)
             {
-                if (move) v.StartAnimation("Offset", RwSpring(to));
+                if (move) v.StartAnimation("Offset", RwSpring(to, CurMoveK));
                 else { v.StopAnimation("Offset"); v.Offset = to; }
                 if (entry && !Reduced && !move && rw.PanelFocus < 0) { v.Opacity = 0; v.StartAnimation("Opacity", CsS(1, 420, CsQuart, 300)); }
             }
+            if (move && s != p.Prev && rw.PanelFocus < 0 && !rw.XFocus) FocusHoop(all, fade: rw.Line.Opacity > 0.5f);
+            RwCursorFly(rw);
         }
         p.Prev = s;
     }
@@ -1029,7 +1302,7 @@ public sealed partial class WallStage
 
     // Cocoon 在圆按钮上的焦点：同一套四角括号变成圆，被上下左右四个缺口分成四段弧（jinyu 11-20 截图）。
     // 线宽、光晕、边光、流光都和封面焦点框一样；只是画在图标外面一圈，焦点左右移动时弹簧滑过去。
-    private const float RwRingR = 36, RwRingPad = 30, RwRingSpan = 52;   // 每段弧 52°，缺口 38°
+    private const float RwRingR = 36, RwRingPad = 30;   // 每段弧 52°，缺口 38°
     private static float RwRingSize => (RwRingR + RwRingPad) * 2;
     private Vector2? _rwRingFrom;
 
@@ -1089,11 +1362,73 @@ public sealed partial class WallStage
     private void RwRingTo(RwChrome rw, int i, bool show, bool move)
     {
         var to = RwRingOffset(Math.Max(0, i));
-        foreach (var v in new Visual[] { rw.RGlow, rw.RLine, rw.RRim })
+        var all = new Visual[] { rw.RGlow, rw.RLine, rw.RRim };
+        bool wasShown = rw.RLine.Opacity > 0.5f;
+        foreach (var v in all)
         {
-            if (move && !Reduced) v.StartAnimation("Offset", RwSpring(to)); else RwJump(v, to);
+            if (move && !Reduced) v.StartAnimation("Offset", RwSpring(to, CurMoveK)); else RwJump(v, to);
             v.StopAnimation("Opacity");
             v.StartAnimation("Opacity", CsS(show ? 1 : 0, CsMs(160), CsQuart));
         }
+        if (move && show && wasShown) FocusHoop(all, fade: true);
+        else if (show && !move && HandTake(out var hc, out var hs, out var hsrc))
+            FlyFrom(all, hc, hs, to, new Vector2(RwRingSize, RwRingSize), new Vector2(2 * RwRingR, 2 * RwRingR), hsrc);
+    }
+
+    /// <summary>A：启动。11-28 jinyu：不放插卡和启动画面，卡片按下去弹一下，正在游戏的标记等会话起来自己出现。</summary>
+    private void CsLaunch(LibraryItem g, Visual source)
+    {
+        Cue(Sfx.Activate);
+        if (_cs?.Page is { } rp && !Reduced)
+        {
+            float fk = RwFocusOf(rp);
+            source.StopAnimation("Scale");
+            source.Scale = new Vector3(fk * 0.92f, fk * 0.92f, 1);
+            source.StartAnimation("Scale", RwSpring(new Vector3(fk, fk, 1), 900));
+        }
+        LaunchOrInstall(g);
+    }
+
+}
+
+public sealed partial class WallStage
+{
+    /// <summary>设置里改了背景亮度：已经建好的首页马上换，磨砂面板重画。</summary>
+    private void RwBgBrightApply()
+    {
+        float o = 1 - _prefs.BgBright / 100f;
+        if (_cs == null) return;
+        foreach (var page in _cs.Leaving.Append(_cs.Page))
+            if (page?.Rw is { Disposed: false, BgDim: { } d }) { d.Opacity = o; RwPaintPanels(page); }
+    }
+}
+
+public sealed partial class WallStage
+{
+    /// <summary>视频壁纸的「第一帧」存在缓存里（按路径 + 大小 + 修改时间），下次打开立刻有底图。</summary>
+    private static string? RwPosterFile(string video)
+    {
+        try
+        {
+            var fi = new FileInfo(video);
+            if (!fi.Exists) return null;
+            string key = $"{video.ToLowerInvariant()}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}";
+            var hash = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(key)))[..16];
+            return Path.Combine(App.CacheDir, "bg-poster", hash + ".jpg");
+        }
+        catch { return null; }
+    }
+
+    private static async Task RwPosterSave(CanvasBitmap bmp, string file)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            string tmp = file + ".tmp";
+            await bmp.SaveAsync(tmp, CanvasBitmapFileFormat.Jpeg, 0.92f);
+            File.Move(tmp, file, true);
+            Log.Info($"video wallpaper poster saved {Path.GetFileName(file)}");
+        }
+        catch (Exception ex) { Log.Warn($"video wallpaper poster: {ex.Message}"); }
     }
 }
