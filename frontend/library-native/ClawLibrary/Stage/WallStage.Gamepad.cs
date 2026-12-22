@@ -155,6 +155,7 @@ public sealed partial class WallStage
         CgpOnOpen();
         BuildGpItems();
         _gpShown = _pad?.Last ?? default;
+        PadStatPoll();
         PaintGp();
         _gp!.IsVisible = true;
         _gp.Opacity = 0;
@@ -230,6 +231,7 @@ public sealed partial class WallStage
         t.Tick += (_, _) =>
         {
             if (!_gpOpen) return;
+            if (++_padStatTicks >= 30) PadStatPoll();
             // 每 3 秒重读一次（长按 ≡ 换了模式要跟上）；正在调、映射选择开着、有没写完的改动时不读，免得把本地值冲掉
             if (++_gpPollTicks >= 90)
             {

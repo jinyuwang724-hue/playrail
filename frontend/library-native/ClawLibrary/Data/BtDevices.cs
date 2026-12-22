@@ -33,6 +33,20 @@ public static class BtDevices
         catch (Exception ex) { Log.Warn($"bluetooth status: {ex.Message}"); return BtIcon.Off; }
     }
 
+    /// <summary>现在连着的蓝牙设备：地址（12 位大写十六进制）→ 名字；问不到 = null。后台线程调用。</summary>
+    public static Dictionary<string, string>? ConnectedNames()
+    {
+        try
+        {
+            var map = new Dictionary<string, string>();
+            foreach (var sel in new[] { BluetoothDevice.GetDeviceSelectorFromConnectionStatus(BluetoothConnectionStatus.Connected),
+                                        BluetoothLEDevice.GetDeviceSelectorFromConnectionStatus(BluetoothConnectionStatus.Connected) })
+                foreach (var d in Find(sel)) map[d.Id[(d.Id.LastIndexOf('-') + 1)..].Replace(":", "").ToUpperInvariant()] = d.Name;
+            return map;
+        }
+        catch (Exception ex) { Log.Warn($"bluetooth connected list: {ex.Message}"); return null; }
+    }
+
     private static DeviceInformationCollection Find(string selector) => DeviceInformation.FindAllAsync(selector).AsTask().GetAwaiter().GetResult();
 
     private static BtIcon Kind(string id, bool le)

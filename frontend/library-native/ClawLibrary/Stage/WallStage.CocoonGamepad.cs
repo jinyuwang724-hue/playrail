@@ -1,6 +1,6 @@
 // 从 Cocoon 左侧栏进入的全屏「手柄」页及 ModalSheet 子页面：
 //   主页面（1920×1200）：左上「B ←」返回胶囊 +「手柄」标题；
-//   左列上方 5 个分类（按键映射 / 摇杆 / 扳机 / 震动 / 桌面模式），下方立体卡片内嵌实时硬件视窗（Claw 8 EX 陶瓷正反面线稿 / 摇杆死区同心圆 / 扳机 270° 圆环仪表 + 底部状态与模式胶囊）；
+//   左列上方 5 个分类（按键映射 / 摇杆 / 扳机 / 震动 / 桌面模式），下方立体卡片内嵌实时硬件视窗（Claw 8 EX 陶瓷正反面线稿 / 摇杆死区同心圆 / 扳机 270° 圆环仪表 + 底部模式胶囊）；
 //   右列立体分组卡片（控制模式下拉、背键与专用键、ABXY、肩键与扳机、十字键、摇杆按下与功能键，以及摇杆 / 扳机 / 震动 / 桌面模式的开关、下拉与双层滑块）；
 //   子页面 ModalSheet（1728×1060 圆角面板）：
 //     1. 选择指令（Chooser）：完整 5 页签（手柄 26 键位 + 线稿联动 / 鼠标 9 键位 + 引线图 / 键盘 87 键 3D 键帽 + 组合预览 / 数字键盘媒体与小键盘 / 系统动作三栏卡片）；
@@ -64,13 +64,13 @@ public sealed partial class WallStage
     private sealed class CgpView
     {
         public required ContainerVisual Root, PanelWell, Sel, ListBox, ModalRoot, ModalBox, ModalListClip;
-        public required SpriteVisual Bg, Head, Left, PanelLive, List, Press, ModalScrim, ModalSheet, ModalList, ModalPress, ModalBody, ModalHead, Toast;
+        public required SpriteVisual Bg, Head, Pads, Left, PanelLive, List, Press, ModalScrim, ModalSheet, ModalList, ModalPress, ModalBody, ModalHead, Toast;
         public readonly List<SpriteVisual> CatItems = new();
         public readonly List<CompositionDrawingSurface> CatSurfs = new();
         public required CurSet Cur, ModalCur;
-        public CompositionDrawingSurface? HeadS, LeftS, PanelLiveS, ListS, ModalSheetS, ModalListS, ModalBodyS, ModalHeadS, ToastS;
+        public CompositionDrawingSurface? HeadS, PadsS, LeftS, PanelLiveS, ListS, ModalSheetS, ModalListS, ModalBodyS, ModalHeadS, ToastS;
         public int SelOn = -1, ToastGen, ModalSeq;
-        public string HeadKey = "", LeftKey = "", PanelLiveKey = "", SelKey = "", ListKey = "", ModalHeadKey = "", ModalBodyKey = "", ModalListKey = "";
+        public string HeadKey = "", PadsKey = "", LeftKey = "", PanelLiveKey = "", SelKey = "", ListKey = "", ModalHeadKey = "", ModalBodyKey = "", ModalListKey = "";
         public float Scroll, ListH, ModalScroll, ModalListH, ModalSheetRaster;
         public bool Manual, OffsetInit, ModalManual, ModalOffsetInit, ModalShown;
         public List<(int I, float Y, float H)> Lay = new();
@@ -122,7 +122,7 @@ public sealed partial class WallStage
             v.Scroll = v.ModalScroll = 0;
             v.Manual = v.ModalManual = false;
             v.OffsetInit = v.ModalOffsetInit = false;
-            v.HeadKey = v.LeftKey = v.PanelLiveKey = v.SelKey = v.ListKey = v.ModalHeadKey = v.ModalBodyKey = v.ModalListKey = "";
+            v.HeadKey = v.PadsKey = v.LeftKey = v.PanelLiveKey = v.SelKey = v.ListKey = v.ModalHeadKey = v.ModalBodyKey = v.ModalListKey = "";
             v.SelOn = -1;
             v.Sel.IsVisible = false;
             v.ModalShown = false;
@@ -226,12 +226,13 @@ public sealed partial class WallStage
         var modalCur = CurNew(modalRoot);
 
         var head = Sp();
+        var pads = Sp();
         var left = Sp();
         var sel = G.Container(relative: false);
         var toast = Sp();
         toast.Opacity = 0;
 
-        foreach (var x in new Visual[] { bg, head, left, panelWell, sel, listBox }) root.Children.InsertAtTop(x);
+        foreach (var x in new Visual[] { bg, head, left, panelWell, sel, listBox, pads }) root.Children.InsertAtTop(x);
         var cur = CurNew(root);
         root.Children.InsertAtTop(modalRoot);
         root.Children.InsertAtTop(toast);
@@ -243,6 +244,7 @@ public sealed partial class WallStage
             Root = root,
             Bg = bg,
             Head = head,
+            Pads = pads,
             Left = left,
             PanelWell = panelWell,
             PanelLive = panelLive,
@@ -295,6 +297,7 @@ public sealed partial class WallStage
             _cgpActiveKey = ks;
 
         CgpPaintHead(v);
+        CgpPaintPads(v);
         CgpPaintLeft(v);
         CgpPaintSel(v);
         CgpPaintPanelInner(v);
@@ -826,9 +829,8 @@ public sealed partial class WallStage
 
     private void CgpPaintLeft(CgpView v)
     {
-        bool connected = _pad?.Connected ?? false;
         string modeText = _gpFw == null ? "读取中" : !GpWantDesktop ? "手柄模式" : _gpDesktopHeld ? "桌面模式 · 待生效" : "桌面模式";
-        string key = $"{connected}|{modeText}|{CsRaster}|{CocoonThemeStamp}";
+        string key = $"{modeText}|{CsRaster}|{CocoonThemeStamp}";
         if (v.LeftKey == key) return;
         v.LeftKey = key;
 
@@ -847,12 +849,10 @@ public sealed partial class WallStage
             ds.DrawText(name, new Rect(CpLeftX + 118, y, CpLeftW - 140, CgpSlot), RmInk, f);
         }
 
-        // 左下动态视窗外框 Card3D + 底部双状态胶囊
+        // 左下动态视窗外框 Card3D + 底部模式胶囊
         CpCard(ds, CpLeftX, CgpCardTop, CpLeftW, CgpCardH, null, ApCardR);
-        float chipY = CgpCardTop + CgpCardH - 28 - 62, gap = 14;
-        float w1 = (CgpWellW - gap) * 0.46f, w2 = CgpWellW - gap - w1;
-        CgpDrawStatusChip(ds, CgpWellX, chipY, w1, 62, "状态", connected ? "已连接" : "未连接", connected ? RmInk : RsSub);
-        CgpDrawStatusChip(ds, CgpWellX + w1 + gap, chipY, w2, 62, "模式", modeText, CpAccentInk);
+        float chipY = CgpCardTop + CgpCardH - 28 - 62;
+        CgpDrawStatusChip(ds, CgpWellX, chipY, CgpWellW, 62, "模式", modeText, CpAccentInk);
     }
 
     private static void CgpDrawStatusChip(CanvasDrawingSession ds, float x, float y, float w, float h, string label, string value, Color valCol)

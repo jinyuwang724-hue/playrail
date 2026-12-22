@@ -36,6 +36,7 @@ public static class Bench
                 case "recflick": await s.RecFlickAsync(); break;
                 case "recakey": await s.RecAkeyAsync(); break;
                 case "recgpc": await s.RecGpcAsync(); break;
+                case "recpads": await s.RecPadsAsync(); break;
                 case "recalbum": await s.RecAlbumAsync(); break;
                 case "recplay": await s.RecPlayAsync(); break;
                 case "recach": await s.RecAchAsync(); break;
