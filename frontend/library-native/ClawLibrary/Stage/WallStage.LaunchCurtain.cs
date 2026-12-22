@@ -322,6 +322,7 @@ public sealed partial class WallStage
             c.Root.Dispose();
         }
         (_window as MainWindow)?.CoverLaunch(false);
+        if (animate && !Reduced) LgMovingAll(420);
         CurtainRestoreHome(c, !animate || Reduced ? 1 : 380);
         if (!animate || Reduced) { Drop(); return; }
         c.BlurFx?.StartAnimation("b.BlurAmount", G.Scalar(CurtainBlur, 0, 380, new Bezier(0.3f, 0f, 0.2f, 1f)));

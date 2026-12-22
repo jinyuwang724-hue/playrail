@@ -22,6 +22,8 @@ public sealed class FrameRecorder
     /// <summary>只留这块（窗口像素），录长一点的演示用；MinGapMs 跳过太密的帧。</summary>
     public Windows.Foundation.Rect? Crop;
     public double MinGapMs;
+    /// <summary>最多留几帧（截静帧用）；0 = 不限。</summary>
+    public int MaxFrames;
     private long _keptQpc;
 
     public static double QpcMs(long qpc) => qpc * 1000.0 / Stopwatch.Frequency;
@@ -103,6 +105,7 @@ public sealed class FrameRecorder
         try
         {
             long qpc = (long)(frame.SystemRelativeTime.TotalSeconds * Stopwatch.Frequency);
+            if (MaxFrames > 0) lock (_gate) if (_frames.Count >= MaxFrames) return;
             if (MinGapMs > 0 && _keptQpc != 0 && QpcMs(qpc - _keptQpc) < MinGapMs) return;
             _keptQpc = qpc;
             using var bmp = CanvasBitmap.CreateFromDirect3D11Surface(_dev, frame.Surface);

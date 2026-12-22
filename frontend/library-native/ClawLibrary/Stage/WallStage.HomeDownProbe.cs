@@ -171,12 +171,12 @@ public sealed partial class WallStage
             var c = new FrameRecorder { CountOnly = true }; c.Start(HostWindow);
             async Task Phase(string name) { long q0 = System.Diagnostics.Stopwatch.GetTimestamp(); Log.Info("lgidle " + name); await Task.Delay(8000); var sl = c.Slice(q0, System.Diagnostics.Stopwatch.GetTimestamp()); Log.Info($"lgidle {name} fps {sl.Fps:0} gaps {sl.Long}"); }
             await Phase("normal");
-            foreach (var g in _glass.Values) if (g.Live != null) g.Live.Root.IsVisible = false;
+            foreach (var g in _glass.Values) if (g.Live != null) g.Live.Visible = false;
             await Phase("noglass");
             var flows = new List<Microsoft.UI.Composition.CompositionPropertySet>();
             if (_cs?.Page?.Rw?.FlowProps is { } fp) { fp.StopAnimation("a"); flows.Add(fp); }
             await Phase("noglass-noflow");
-            foreach (var g in _glass.Values) if (g.Live != null) g.Live.Root.IsVisible = true;
+            foreach (var g in _glass.Values) if (g.Live != null) g.Live.Visible = true;
             await Phase("noflow");
             await Phase("noflow-nodrift");
             c.StopCount();

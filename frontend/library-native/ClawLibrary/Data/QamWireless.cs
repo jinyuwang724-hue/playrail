@@ -106,7 +106,7 @@ internal static class QamWireless
         Check(WlanDeleteProfile(h, ref id, entry.Profile!, 0));
     }));
 
-    private static readonly string[] BtProperties = ["System.Devices.Aep.IsConnected", "System.Devices.Aep.Bluetooth.Cod.Major", "System.Devices.Aep.Bluetooth.Cod.Minor"];
+    private static readonly string[] BtProperties = ["System.Devices.Aep.IsConnected", "System.Devices.Aep.Bluetooth.Cod.Major", "System.Devices.Aep.Bluetooth.Cod.Minor", BtConnect.ContainerProp];
     internal static DeviceWatcher WatchBluetooth() => DeviceInformation.CreateWatcher(
         "(" + BluetoothDevice.GetDeviceSelectorFromPairingState(true) + ") OR (" +
         BluetoothDevice.GetDeviceSelectorFromPairingState(false) + ") OR (" +

@@ -198,7 +198,7 @@ public sealed partial class WallStage
     }
 
     private UpRecState? _upRec;
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _upTicker;
+    private bool _upTicking;
     private static volatile bool _upM1, _upM2;
     private static IntPtr _upHook;
     private static LowLevelKeyboardProc? _upHookProc;
@@ -313,23 +313,18 @@ public sealed partial class WallStage
         catch (Exception ex) { Log.Warn($"upscale record {on}: {ex.Message}"); }
     }
 
-    /// <summary>录键 / 忙的时候让那一行动起来（胶囊呼吸、转圈）：30 fps 重画当前页，停了就停。</summary>
+    /// <summary>录键 / 忙的时候让那一行动起来（胶囊呼吸、转圈）：每个屏幕帧重画当前页，停了就停。</summary>
     private void UpTick()
     {
-        if (_upTicker != null) return;
-        var t = _dq.CreateTimer();
-        t.Interval = TimeSpan.FromMilliseconds(33);
-        t.Tick += (_, _) =>
+        if (_upTicking) return;
+        _upTicking = true;
+        NextFrame(Step);
+        void Step()
         {
-            if ((_upRec == null && _upBusy == null) || _rs is not { } rs || rs.Stack.Count == 0 || rs.Stack[^1].Title is not ("OptiScaler" or DuckTitle))
-            {
-                t.Stop(); _upTicker = null;
-                return;
-            }
+            if ((_upRec == null && _upBusy == null) || _rs is not { } rs || rs.Stack.Count == 0 || rs.Stack[^1].Title is not ("OptiScaler" or DuckTitle)) { _upTicking = false; return; }
+            NextFrame(Step);
             RsPaintRows(rs, rs.Stack[^1]);
-        };
-        _upTicker = t;
-        t.Start();
+        }
     }
 
     // 低级键盘钩子：只认 F22 / F23（M1 / M2），照常往下传

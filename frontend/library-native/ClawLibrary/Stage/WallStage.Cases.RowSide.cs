@@ -164,7 +164,7 @@ public sealed partial class WallStage
     /// <summary>12-12：面板玻璃的模糊在「和胶囊一样」与「再加 SpBlurPlusDp」之间动画（展开加、收起退），首尾都和胶囊对得上。</summary>
     private void SpGlassBlur(SpState sp, bool open, bool instant = false)
     {
-        if (sp.GlassAnchor is not { } ga || !_glass.TryGetValue(ga, out var g) || g.Live is not { BlurFullPx: > 0 } lv || lv.Layer.Effect is not CompositionEffectBrush eb) return;
+        if (sp.GlassAnchor is not { } ga || !_glass.TryGetValue(ga, out var g) || g.Live is not { BlurFullPx: > 0 } lv || (lv.Layer as LayerVisual)?.Effect is not CompositionEffectBrush eb) return;
         float to = open ? lv.BlurFullPx : lv.BlurBasePx;
         try
         {

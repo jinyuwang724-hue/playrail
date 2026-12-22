@@ -16,6 +16,8 @@ public static class Bench
             switch (state)
             {
                 case "fps": await s.FpsAllAsync(); break;
+                case "fps2": await s.FpsShortAsync(); break;
+                case "fpsab": await s.FpsAbAsync(); break;
                 case "recrow": await s.RecRowAsync(); break;
                 case "recside": await s.RecSideAsync(); break;
                 case "recscan": await s.RecScanAsync(); break;
