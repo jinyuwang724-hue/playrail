@@ -49,6 +49,7 @@ public static class Bench
                 case "recdl": await s.RecDlAsync(); break;
                 case "recfocus": await s.RecFocusAsync(); break;
                 case "recsearch": await s.RecSearchAsync(); break;
+                case "recsearchwords": await s.RecSearchWordsAsync(); break;
                 case "recsearchime": await s.RecSearchImeAsync(); break;
                 case "rectoggle": await s.RecToggleAsync(); break;
                 case "recback": await s.RecBackAsync(); break;

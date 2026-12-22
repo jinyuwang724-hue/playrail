@@ -277,6 +277,33 @@ public sealed partial class WallStage
         Log.Info("recsearch done");
     }
 
+    /// <summary>自测（--state=recsearchwords）：把 rec/search-words.txt 里的词逐个放进搜索框，记下结果；行尾带 ! 的截一张图。</summary>
+    internal async Task RecSearchWordsAsync()
+    {
+        await Task.Delay(3000);
+        string dir = Path.Combine(App.CacheDir, "rec");
+        try
+        {
+            if (_cs?.Page is not { } p) throw new InvalidOperationException("no page");
+            await SearchIndexRefresh();
+            SrOpen(p); await Task.Delay(1200);
+            foreach (var line in File.ReadAllLines(Path.Combine(dir, "search-words.txt")).Where(l => l.Trim().Length > 0))
+            {
+                string w = line.TrimEnd('!');
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                _srBox!.Text = w; _srBox.Select(w.Length, 0); await Task.Delay(300);
+                sw.Restart(); SearchItems(w); double ms = sw.Elapsed.TotalMilliseconds;
+                Log.Info($"recsearchwords [{w}] {_srState?.Results.Count} in {ms:0.0} ms: {string.Join(" | ", _srState!.Results.Take(3).Select(g => g.Title))}");
+                if (!line.EndsWith('!')) continue;
+                await Task.Delay(500); SrCaretShow(true);
+                var r = new FrameRecorder { Full = true };
+                if (r.Start(HostWindow)) { await Task.Delay(120); await r.StopAndSaveAsync(Path.Combine(dir, "words-" + w), System.Diagnostics.Stopwatch.GetTimestamp()); }
+            }
+        }
+        catch (Exception ex) { Log.Error("recsearchwords", ex); }
+        Log.Info("recsearchwords done");
+    }
+
     [DllImport("user32.dll")] private static extern void keybd_event(byte vk, byte scan, uint flags, nint extra);
     [DllImport("user32.dll")] private static extern uint MapVirtualKeyW(uint code, uint type);
 
