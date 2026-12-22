@@ -742,9 +742,10 @@ namespace winrt::ClawWidget::implementation
         auto type = text(L"ScalingType");
         if (type == L"LS1") pick(L"LS1Sharpness", L"锐化强度", L"", true);
         else if (type == L"FSR" || type == L"NIS" || type == L"BicubicCAS") pick(L"Sharpness", L"锐化强度", L"", true);
-        pick(L"FrameGeneration", L"帧生成", L"qamFrames", false);
+        pick(L"FrameGeneration", L"帧生成版本", L"qamFrames", false);
         auto fg = text(L"FrameGeneration");
-        bool lsfg3 = fg == L"LSFG3", frames = lsfg3 || fg == L"LSFG2";
+        // LSFG 4.0 uses the 3.x mode / multiplier / target fields.
+        bool lsfg3 = fg == L"LSFG3" || fg == L"LSFG4", frames = lsfg3 || fg == L"LSFG2";
         pick(L"LSFG3Mode1", L"模式", L"", true, !lsfg3);
         if (fg == L"LSFG2") pick(L"LSFG2Mode", L"倍率", L"", true);
         else if (lsfg3 && text(L"LSFG3Mode1") == L"ADAPTIVE") pick(L"LSFG3Target", L"目标帧率", L"", true);
