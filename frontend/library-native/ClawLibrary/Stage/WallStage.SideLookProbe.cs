@@ -493,7 +493,7 @@ public sealed partial class WallStage
                             ds.FillRoundedRectangle(4, 4, 292, 104, 36, 36, Windows.UI.Color.FromArgb(46, 255, 255, 255));
                             ds.DrawRoundedRectangle(4, 4, 292, 104, 36, 36, Windows.UI.Color.FromArgb(97, 255, 255, 255), 1);
                             ds.Transform = System.Numerics.Matrix3x2.CreateTranslation(-1530, -23);
-                            RwDrawRight(ds, rw, 0, "12:54", "上午", Windows.UI.Color.FromArgb(255, 0xF6, 0xF7, 0xFA));
+                            RwDrawRight(ds, rw, "12:54", "上午", Windows.UI.Color.FromArgb(255, 0xF6, 0xF7, 0xFA));
                         }
                         Directory.CreateDirectory(dir);
                         await rt.SaveAsync(Path.Combine(dir, "batoff-" + (dark ? "dark" : "light") + "-" + n + ".png"));

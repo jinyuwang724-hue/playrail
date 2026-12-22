@@ -143,7 +143,7 @@ public sealed partial class WallStage
     {
         var now = DateTime.Now;
         float w = RwClockWidth(G.Device, RwClock(now), now.Hour < 12 ? "上午" : "下午");
-        return 1496 - MathF.Round(w - RwClockW0) - RwRightExtra(_cs?.Page?.Rw);
+        return RwRightLayout(_cs?.Page?.Rw, w).Left;
     }
 
     /// <summary>首页搭好后在后台把右侧栏搭好、读一次状态（藏着）：按 R1 时直接开始动画，不用等现画（第一次现画要 ~130 ms）。</summary>
@@ -635,7 +635,6 @@ public sealed partial class WallStage
         if (sp.Page.Rw is not { } rw) return;
         var now = DateTime.Now;
         string clock = RwClock(now), ampm = now.Hour < 12 ? "上午" : "下午";
-        float dx = MathF.Round(RwClockWidth(G.Device, clock, ampm) - RwClockW0);
         sp.StatusKey = RwStatusKey(rw);
         float x0 = 1300, y0 = SpT, w = SpR - x0, h = SpH0;
         var surf = SpSurf(ref sp.StatusSurf, sp.Status, x0, y0, w, h);
@@ -643,7 +642,7 @@ public sealed partial class WallStage
         ds.Clear(Colors.Transparent);
         ds.Transform = Matrix3x2.CreateTranslation(-x0, -y0) * Matrix3x2.CreateScale(CsRaster);
         ds.Antialiasing = CanvasAntialiasing.Antialiased;
-        RwDrawRight(ds, rw, -dx, clock, ampm, RmInk);   // 快捷面板是白卡（暗色模式下深灰），时间跟着换色
+        RwDrawRight(ds, rw, clock, ampm, RmInk);   // 快捷面板是白卡（暗色模式下深灰），时间跟着换色
     }
 
     /// <summary>不随数值动的部分：滑块两端圆按钮和轨道、分组卡片（照二级页）、功耗单位。</summary>

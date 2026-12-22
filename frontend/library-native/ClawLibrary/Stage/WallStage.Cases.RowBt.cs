@@ -19,10 +19,11 @@ public sealed partial class WallStage
     /// <summary>自测用（--state=recbt）：替代真实状态。</summary>
     private BtIcon? _rwBtFake;
 
-    private static float RwBtWidth(BtIcon k, bool linking) => linking ? 40 : k switch
+    /// <summary>图形本身的实际宽度（不含白边）；顶栏等距靠它，改图形要跟着改（--state=recbt 会逐个量）。</summary>
+    private static float RwBtWidth(BtIcon k, bool linking) => linking ? 39.8f : k switch
     {
-        BtIcon.Idle => 18, BtIcon.Connected => 40, BtIcon.Headphones => 36, BtIcon.Speaker => 24,
-        BtIcon.Gamepad => 44, BtIcon.Keyboard => 44, BtIcon.Mouse => 24, BtIcon.Phone => 22, _ => 0,
+        BtIcon.Idle => 21.6f, BtIcon.Connected => 39.8f, BtIcon.Headphones => 36, BtIcon.Speaker => 24,
+        BtIcon.Gamepad => 43, BtIcon.Keyboard => 44, BtIcon.Mouse => 24, BtIcon.Phone => 22, _ => 0,
     };
 
     /// <summary>从「没连」变成「连着」时播一次；Windows 不告诉应用「正在连接」，能读到的只有连上那一刻。</summary>
@@ -59,13 +60,13 @@ public sealed partial class WallStage
         return rune.Stroke(4.6f, st);
     }
 
-    /// <summary>right = 图标右边缘（和 Wi-Fi 隔 26）。</summary>
-    private static void RwDrawBt(CanvasDrawingSession ds, BtIcon kind, int phase, float right)
+    /// <summary>left = 图标看得见的左边缘（含白边）。</summary>
+    private static void RwDrawBt(CanvasDrawingSession ds, BtIcon kind, int phase, float left)
     {
         if (kind == BtIcon.Off) return;
         var dev = ds.Device;
         bool linking = phase >= 0;
-        float w = RwBtWidth(kind, linking), cx = right - w / 2, cy = 80;
+        float w = RwBtWidth(kind, linking), cx = left + RwStickerEdge + w / 2, cy = 80;
         CanvasLinearGradientBrush Grad(bool blue) => blue
             ? new(dev, Color.FromArgb(255, 0x8C, 0xC9, 0xF9), Color.FromArgb(255, 0x5B, 0xA3, 0xFF)) { StartPoint = new Vector2(0, 62), EndPoint = new Vector2(0, 98) }
             : new(dev, Color.FromArgb(255, 0xC6, 0xC8, 0xD0), Color.FromArgb(255, 0xA4, 0xA7, 0xB2)) { StartPoint = new Vector2(0, 62), EndPoint = new Vector2(0, 98) };
@@ -160,28 +161,59 @@ public sealed partial class WallStage
         }
     }
 
-    /// <summary>自测：每种状态停一下各拍一张，再放一次「刚连上」的动效。</summary>
+    /// <summary>
+    /// 自测：把右上顶栏按每种蓝牙状态 × 电量标记 × 时钟宽度画到透明画布上，逐列量看得见的间距写进日志；
+    /// 蓝牙各状态另存一张图，最后拍两张真实首页。不改真实状态。
+    /// </summary>
     internal async Task RecBtAsync()
     {
         await Task.Delay(4000);
-        string dir = Path.Combine(App.CacheDir, "rec");
-        async Task Rec(string name, int ms)
-        {
-            var r = new FrameRecorder { Full = true };
-            if (!r.Start(HostWindow)) return;
-            await Task.Delay(ms);
-            Log.Info($"recbt {name}: {await r.StopAndSaveAsync(Path.Combine(dir, "bt-" + name), System.Diagnostics.Stopwatch.GetTimestamp())} frames");
-        }
+        string dir = Path.Combine(App.CacheDir, "rec", "bt");
+        Directory.CreateDirectory(dir);
+        var old = RbOverride;
         try
         {
-            // 先拍动效再拍各状态：整轮要在屏保出来之前跑完
-            _rwBtFake = BtIcon.Idle; await Task.Delay(1800);
-            _rwBtFake = BtIcon.Phone;
-            await Rec("link", 3200);
-            foreach (var k in Enum.GetValues<BtIcon>().Reverse())
+            if (_cs?.Page is not { Rw: { } rw }) throw new InvalidOperationException("no page");
+            var bt0 = rw.Bt;
+            var bats = new (string Name, BatteryState B)[] { ("bat", new(true, 80, false, false)), ("chg", new(true, 91, true, true)), ("ac", new(false, 0, false, true)) };
+            try
             {
-                _rwBtFake = k; await Task.Delay(1500);
-                await Rec(((int)k).ToString(), 150);
+                foreach (var k in Enum.GetValues<BtIcon>())
+                foreach (var (bn, b) in bats)
+                foreach (var clock in new[] { "9:11", "12:58" })
+                {
+                    rw.Bt = k; RbOverride = b;
+                    float left = RwRightLayout(rw, RwClockWidth(G.Device, clock, "下午")).Left;
+                    using var rt = new CanvasRenderTarget(G.Device, 500, 112, 192);
+                    using (var ds = rt.CreateDrawingSession())
+                    {
+                        ds.Clear(Color.FromArgb(0, 0, 0, 0));
+                        ds.Transform = Matrix3x2.CreateTranslation(-1390, -23);
+                        RwDrawRight(ds, rw, clock, "下午", Color.FromArgb(255, 0xF6, 0xF7, 0xFA));
+                    }
+                    var px = rt.GetPixelBytes();
+                    int W = (int)rt.SizeInPixels.Width, H = (int)rt.SizeInPixels.Height;
+                    var runs = new List<(int A, int B)>();
+                    for (int x = 0; x < W; x++)
+                    {
+                        bool hit = false;
+                        for (int y = 0; y < H && !hit; y++) hit = px[(y * W + x) * 4 + 3] >= 160;
+                        if (!hit) continue;
+                        if (runs.Count > 0 && x - runs[^1].B <= 3) runs[^1] = (runs[^1].A, x); else runs.Add((x, x));
+                    }
+                    int items = k == BtIcon.Off ? 3 : 4;
+                    var gaps = Enumerable.Range(1, items - 1).Select(i => ((runs[i].A - runs[i - 1].B - 1) / 2f).ToString("0.0"));
+                    string all = string.Join(" ", gaps);
+                    Log.Info($"recbt {k} {bn} {clock}: pad {1390 + runs[0].A / 2f - left:0.0} gaps {all} pad {RwPanelRRight - 1390 - (runs[^1].B + 1) / 2f:0.0}");
+                    if (bn == "bat" && clock == "12:58") await rt.SaveAsync(Path.Combine(dir, (int)k + ".png"));
+                }
+            }
+            finally { rw.Bt = bt0; RbOverride = old; }
+            foreach (var k in new[] { BtIcon.Headphones, BtIcon.Idle })
+            {
+                _rwBtFake = k; await Task.Delay(3600);
+                var r = new FrameRecorder { Full = true };
+                if (r.Start(HostWindow)) { await Task.Delay(150); await r.StopAndSaveAsync(Path.Combine(App.CacheDir, "rec", "bt-home" + (int)k), System.Diagnostics.Stopwatch.GetTimestamp()); }
             }
         }
         catch (Exception ex) { Log.Warn($"recbt: {ex.Message}"); }
