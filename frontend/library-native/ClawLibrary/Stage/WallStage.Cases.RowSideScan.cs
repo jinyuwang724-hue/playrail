@@ -134,9 +134,9 @@ public sealed partial class WallStage
         _ => "qam.bt",
     };
 
-    private string SpBtRight(QamWireless.Entry e) => _spPairing == e.Id ? "正在配对…" : e.Connected ? "已连接" : e.Saved ? "已配对" : "";
+    private string SpBtRight(QamWireless.Entry e) => _spPairing == e.Id ? (e.Saved ? "正在连接…" : "正在配对…") : e.Connected ? "已连接" : e.Saved ? "已配对" : "";
 
-    /// <summary>A：附近的设备 → 配对（要确认 / 显示 PIN 的直接接受，PIN 用提示条显示）；已配对没连的 → 交给系统蓝牙设置连接。</summary>
+    /// <summary>A：附近的设备 → 配对（要确认 / 显示 PIN 的直接接受，PIN 用提示条显示）；已配对没连的 → 在面板里直接连（Data/BtConnect.cs）。</summary>
     private void SpBtActivate(SpState sp, string rowId)
     {
         var e = _spBtDevs.Values.FirstOrDefault(d => "bt:" + d.Id == rowId);
@@ -144,8 +144,21 @@ public sealed partial class WallStage
         if (e.Saved)
         {
             Cue(Sfx.Activate);
-            Toast($"在系统蓝牙设置里连接「{e.Name}」");
-            SystemInfo.Open("ms-settings:bluetooth");
+            _spPairing = e.Id;
+            SpBuildSub(sp); SpPaintSub(sp);
+            _ = Task.Run(async () =>
+            {
+                var r = BtConnect.Result.Failed;
+                try { r = await BtConnect.ConnectAsync(e); } catch (Exception ex) { Log.Warn($"side panel bluetooth connect: {ex.Message}"); }
+                Log.Info($"side panel bluetooth connect {e.Name}: {r}");
+                _dq.TryEnqueue(() =>
+                {
+                    _spPairing = null;
+                    if (r == BtConnect.Result.NeedsDevice) Toast($"「{e.Name}」没有回应：按一下它的电源键或主页键，它会自己连上");
+                    else if (r == BtConnect.Result.Failed) Toast($"没有连上「{e.Name}」");
+                    if (_sp == sp && sp.SubPage == "bt") SpBtScan(sp);
+                });
+            });
             return;
         }
         if (e.Device is not { } dev) { Cue(Sfx.Bump); return; }
