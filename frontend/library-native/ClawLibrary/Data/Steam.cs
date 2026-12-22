@@ -214,6 +214,15 @@ public static class Steam
         return map;
     }
 
+    /// <summary>这些游戏在 Steam 本机资料里的所有名字（原名、简繁中文、英文、日文），搜索用。</summary>
+    public static Dictionary<string, List<string>> LocalizedNames(string root, HashSet<string> ids)
+    {
+        var names = new Dictionary<string, List<string>>();
+        try { ReadAppInfo(Path.Combine(root, "appcache", "appinfo.vdf"), ids, names); }
+        catch (Exception ex) { Log.Warn($"steam names: {ex.Message}"); }
+        return names;
+    }
+
     /// <summary>
     /// 不在游戏库里的 appid 叫什么（截图页用：卸掉的、隐藏的、工具）：appinfo.vdf 里的名字（有中文名用中文名），其次 appmanifest 的 name。
     /// </summary>
@@ -296,7 +305,7 @@ public static class Steam
     }
 
     /// <summary>appinfo.vdf：头（magic、universe、v29 起还有字符串表偏移），然后每个应用一段二进制 KeyValues。</summary>
-    private static Dictionary<string, SteamApp> ReadAppInfo(string path, HashSet<string> want)
+    private static Dictionary<string, SteamApp> ReadAppInfo(string path, HashSet<string> want, Dictionary<string, List<string>>? names = null)
     {
         var result = new Dictionary<string, SteamApp>();
         if (!File.Exists(path)) return result;
@@ -341,6 +350,7 @@ public static class Steam
             var stack = new List<string>();
             string? name = null, zh = null, type = null, dev = null, assocType = null, assocName = null;
             uint release = 0;
+            var all = names != null ? new List<string>() : null;
             while (pos < end)
             {
                 byte t = b[pos++];
@@ -366,7 +376,8 @@ public static class Steam
                             if (key == "name") name = v;
                             else if (key == "type") type = v;
                         }
-                        else if (stack.Count == 3 && stack[1] == "common" && stack[2] == "name_localized" && key == "schinese" && v.Length > 0) zh = v;
+                        else if (stack.Count == 3 && stack[1] == "common" && stack[2] == "name_localized" && key == "schinese" && v.Length > 0) { zh = v; all?.Add(v); }
+                        else if (stack.Count == 3 && stack[1] == "common" && stack[2] == "name_localized" && key is "english" or "tchinese" or "japanese" && v.Length > 0) all?.Add(v);
                         else if (stack.Count == 4 && stack[2] == "associations")
                         {
                             if (key == "type") assocType = v;
@@ -383,6 +394,7 @@ public static class Steam
                 }
             }
             pos = end;
+            if (all != null) { if (name != null) all.Add(name); names![id.ToString()] = all; }
             // 有简体中文名（商店里显示的那个）就用中文名
             if (name != null && type != null)
                 result[id.ToString()] = new SteamApp(id.ToString(), zh ?? name, type, dev,

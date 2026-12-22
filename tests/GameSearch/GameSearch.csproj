@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><InvariantGlobalization>false</InvariantGlobalization><OutputType>Exe</OutputType><TargetFramework>net9.0-windows10.0.19041.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><AllowUnsafeBlocks>true</AllowUnsafeBlocks></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../frontend/library-native/ClawLibrary/Data/GameSearch.cs" Link="GameSearch.cs" />
+    <Compile Include="../../frontend/library-native/ClawLibrary/Data/SearchNames.cs" Link="SearchNames.cs" />
+    <Compile Include="../../frontend/library-native/ClawLibrary/Data/Steam.cs" Link="Steam.cs" />
+  </ItemGroup>
+</Project>
