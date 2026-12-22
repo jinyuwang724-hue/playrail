@@ -174,14 +174,15 @@ public sealed partial class WallStage
         }
         try
         {
-            foreach (var k in Enum.GetValues<BtIcon>())
+            // 先拍动效再拍各状态：整轮要在屏保出来之前跑完
+            _rwBtFake = BtIcon.Idle; await Task.Delay(1800);
+            _rwBtFake = BtIcon.Phone;
+            await Rec("link", 3200);
+            foreach (var k in Enum.GetValues<BtIcon>().Reverse())
             {
-                _rwBtFake = k; await Task.Delay(3800);   // 盖过一次刷新 + 动效
-                await Rec(((int)k).ToString(), 200);
+                _rwBtFake = k; await Task.Delay(1500);
+                await Rec(((int)k).ToString(), 150);
             }
-            _rwBtFake = BtIcon.Idle; await Task.Delay(2200);
-            _rwBtFake = BtIcon.Headphones;
-            await Rec("link", 3400);
         }
         catch (Exception ex) { Log.Warn($"recbt: {ex.Message}"); }
         _rwBtFake = null;
