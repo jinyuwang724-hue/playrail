@@ -2,6 +2,7 @@
 // 一次录像从头录到尾，按时间切段；每段只看有画面在动的那几截（隔 60 ms 以上没有新帧算停住，不计入帧率，但动画开头的停顿单独记）。
 using System.Diagnostics;
 using ClawLibrary.Engine;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml.Media;
 
 namespace ClawLibrary.Stage;
@@ -107,5 +108,78 @@ public sealed partial class WallStage
         catch (Exception ex) { Log.Error("fps", ex); }
         rec.StopCount();
         Log.Info("fps done");
+    }
+
+    /// <summary>首页停着（只有焦点框流光在转）和往下滑，逐样关掉，看是谁把帧率压到一半（--state=fpsab）。</summary>
+    internal async Task FpsAbAsync()
+    {
+        await Task.Delay(4000);
+        for (int k = 0; k < 4 && _cs?.Page is { Tab: not 0 }; k++) { CsSwitchTab(-1); await Task.Delay(1200); }
+        if (_cs?.Page is not { Tab: 0, Rw: { } rw } p) { Log.Info("fpsab: not home"); return; }
+        var rec = new FrameRecorder { CountOnly = true };
+        if (!rec.Start(HostWindow)) return;
+        await Task.Delay(1200);
+        async Task<string> Q(Func<Task> act)
+        {
+            long t0 = Stopwatch.GetTimestamp(); await act(); long t1 = Stopwatch.GetTimestamp();
+            List<double> g = new(); lock (rec.Times) { var t = rec.Times.Where(x => x >= t0 && x <= t1).ToList(); for (int i = 1; i < t.Count; i++) g.Add(FrameRecorder.QpcMs(t[i] - t[i - 1])); }
+            var m = g.Where(x => x < 60).OrderBy(x => x).ToList();
+            return m.Count < 3 ? "-" : $"{m.Count * 1000 / m.Sum():0} (med {m[m.Count / 2]:0.0}, >12.5 {m.Count(x => x > 12.5) * 100 / m.Count}%)";
+        }
+        Dictionary<int, double> Cpu() { var d = new Dictionary<int, double>(); foreach (ProcessThread t in Process.GetCurrentProcess().Threads) try { d[t.Id] = t.TotalProcessorTime.TotalMilliseconds; } catch { } return d; }
+        async Task Phase(string name)
+        {
+            MarkInput();
+            await Task.Delay(500);
+            var c0 = Cpu(); long q0 = Stopwatch.GetTimestamp();
+            string idle = await Q(() => Task.Delay(1500));
+            var c1 = Cpu(); double ms = FrameRecorder.QpcMs(Stopwatch.GetTimestamp() - q0);
+            double fr; lock (rec.Times) fr = rec.Times.Count(x => x >= q0 && FrameRecorder.QpcMs(x - q0) <= ms);
+            var top = c1.Select(x => (x.Key, V: (x.Value - c0.GetValueOrDefault(x.Key)) / ms * 100)).OrderByDescending(x => x.V).Take(4);
+            string move = "";
+            Log.Info($"fps ab {name}: idle {idle} | move {move} | cpu {string.Join(" ", top.Select(x => $"{x.Key}:{x.V * ms / 100 / Math.Max(1, fr):0.0}ms/f"))}");
+        }
+        bool Vis(Visual v) { for (Visual? x = v; x != null; x = x.Parent) if (!x.IsVisible || x.Opacity == 0) return false; return true; }
+        try
+        {
+            foreach (var (pn, g) in _glass) if (g.Live is { } lv) Log.Info($"fps glass {g.P.X:0},{g.P.Y:0} {g.P.W:0}x{g.P.H:0} r{g.P.R:0} sprites {lv.Layer.Children.Count} vis {Vis(lv.Root)} op {pn.Opacity:0.0} xb {g.ExtraBlur}");
+            await Phase("new");
+            var all = _glass.Where(g => g.Value.Live != null && Vis(g.Value.Live.Root)).ToList();
+            void Resync() { foreach (var (pn, g) in all) if (pn.Parent is ContainerVisual host) LgSyncLive(g, pn, host, rw); }
+            string dir = Path.Combine(App.CacheDir, "rec");
+            async Task Still(string name) { var r = new FrameRecorder { Full = true, MaxFrames = 1 }; if (r.Start(HostWindow)) { await Task.Delay(250); await r.StopAndSaveAsync(Path.Combine(dir, "ab-" + name), Stopwatch.GetTimestamp()); } }
+            void Set(bool small, bool pair, bool clip, bool center, bool strips = true) { LgSmallT2DOn = small; LgPairOn = pair; LgRectClipOn = clip; LgCenterPlainOn = center; LgRingStripsOn = strips; Resync(); }
+            void Show(bool on) { foreach (var g in all) g.Value.Live!.Root.IsVisible = on; }
+            Set(false, false, false, false); await Phase("old");
+            Set(true, false, false, false); await Phase("t2d");
+            Set(true, true, false, false); await Phase("t2d+pair");
+            Set(true, true, true, false); await Phase("t2d+pair+clip");
+            Set(true, true, true, true); await Phase("t2d+pair+clip+center");
+            Set(true, true, true, true, false); await Phase("all, no strips");
+            Set(true, true, true, true);
+            var fxs = all.Select(g => g.Value.Live!.Layer.Effect).ToList();
+            foreach (var g in all) g.Value.Live!.Layer.Effect = null; await Phase("dbg no-effect");
+            for (int i = 0; i < all.Count; i++) all[i].Value.Live!.Layer.Effect = fxs[i];
+            foreach (var g in all) foreach (var v in g.Value.Live!.Layer.Children.Skip(1)) v.IsVisible = false; await Phase("dbg no-rings");
+            foreach (var g in all) foreach (var v in g.Value.Live!.Layer.Children) v.IsVisible = true;
+            var dummy = G.Sprite(G.Solid(Microsoft.UI.Colors.Gray), relative: false); dummy.Size = new System.Numerics.Vector2(CsW, CsH);
+            var srcs = all.Select(g => g.Value.Live!.Surf.SourceVisual).ToList();
+            foreach (var g in all) g.Value.Live!.Surf.SourceVisual = dummy; await Phase("dbg dummy-source");
+            for (int i = 0; i < all.Count; i++) all[i].Value.Live!.Surf.SourceVisual = srcs[i];
+            Show(false); await Phase("dbg no-glass"); Show(true);
+            // 画面对比：背景换成不动的底图、停掉流光，新旧画法各截一张
+            rec.StopCount();
+            if (_rwVideo != null) _rwVideo.Sprite.IsVisible = false;
+            rw.FlowProps?.StopAnimation("a");
+            await Task.Delay(800);
+            Set(false, false, false, false); await Task.Delay(500); await Still("old"); await Still("old2");
+            Set(true, false, false, false); await Task.Delay(500); await Still("t2d");
+            Set(true, true, false, false); await Task.Delay(500); await Still("pair");
+            Set(true, true, true, false); await Task.Delay(500); await Still("clip");
+            Set(true, true, true, true); await Task.Delay(500); await Still("center");
+            if (_rwVideo != null) _rwVideo.Sprite.IsVisible = true;
+        }
+        catch (Exception ex) { Log.Error("fpsab", ex); }
+        rec.StopCount();
     }
 }

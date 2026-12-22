@@ -140,9 +140,9 @@ public sealed partial class WallStage
         var clipGeo = G.C.CreateRoundedRectangleGeometry();
         clipGeo.Size = size;
         clipGeo.CornerRadius = new Vector2(p.R);
-        lv.Root.Clip = G.C.CreateGeometricClip(clipGeo);
+        lv.Root.Clip = LgRectClipOn ? LgRoundClip(p, 0) : G.C.CreateGeometricClip(clipGeo);
 
-        string ringKey = $"{p.W:0.#}x{p.H:0.#}r{p.R:0.#}l{mn:0.#}m{m}{(LgRgbOn ? "rgb" + LgRgbMinSide : "")}{(shared ? "s" + lv.Shared!.GetHashCode() : "")}{(LgDbgNoRings ? "nr" : "")}{(LgRingNestedOn ? "n" : LgRingMaskOn ? "k" : "c")}{(LgRingFusedOn ? "f" : "")}{(LgRingT2DOn ? "t" : "")}{(LgRingStripsOn ? "s" : "")}";
+        string ringKey = $"{p.W:0.#}x{p.H:0.#}r{p.R:0.#}l{mn:0.#}m{m}{(LgRgbOn ? "rgb" + LgRgbMinSide : "")}{(shared ? "s" + lv.Shared!.GetHashCode() : "")}{(LgDbgNoRings ? "nr" : "")}{(LgRingNestedOn ? "n" : LgRingMaskOn ? "k" : "c")}{(LgRingFusedOn ? "f" : "")}{(LgRingT2DOn ? "t" : "")}{(LgSmallT2DOn ? "o" : "")}{(LgPairOn ? "2" : "")}{(LgCenterPlainOn ? "p" : "")}{(LgRingStripsOn ? "s" : "")}";
         if (lv.RingKey != ringKey)
         {
             lv.RingKey = ringKey;
@@ -420,6 +420,17 @@ public sealed partial class WallStage
                 foreach (var old in lv.Layer.Children.ToList()) { lv.Layer.Children.Remove(old); LgDisposeTree(old); }
             }
         }
+        // 12-22：小圆按钮（只画一套的）也走效果里做位移的画法，见 LgRingsT2DOne
+        if (!rgb && LgRingT2DOn && LgSmallT2DOn && LgRingMaskOn && !LgRingNestedOn && lv.Shared == null)
+        {
+            try { LgRingsT2DOne(lv, set, n, size, m); return; }
+            catch (Exception ex)
+            {
+                Log.Warn($"liquid glass small rings: {ex.Message}");
+                LgSmallT2DOn = false;
+                foreach (var old in lv.Layer.Children.ToList()) { lv.Layer.Children.Remove(old); LgDisposeTree(old); }
+            }
+        }
         var holder = G.Container(relative: false);
         holder.Offset = new Vector3(-40000, 0, 0);
         if (rgb) lv.Layer.Children.InsertAtBottom(holder);
@@ -521,9 +532,7 @@ public sealed partial class WallStage
             _lgRingFx = G.C.CreateEffectFactory(masked);
         }
         // 中间不偏移：三个通道是同一个变换，直接一张
-        var center = G.Sprite(LgSrcBrush(lv, Matrix3x2.CreateTranslation(-m, -m)), relative: false);
-        center.Size = size;
-        lv.Layer.Children.InsertAtTop(center);
+        LgCenter(lv, size, m);
         string[] names = { "r", "g", "b" };
         for (int i = 0; i < n && !LgDbgNoRings; i++)
         {
@@ -561,9 +570,7 @@ public sealed partial class WallStage
             var rgbFx = new ArithmeticCompositeEffect { Source1 = rg, Source2 = Keep(2, T("b")), MultiplyAmount = 0, Source1Amount = 1, Source2Amount = 1, Offset = 0, ClampOutput = true };
             _lgRingT2DFx = G.C.CreateEffectFactory(new AlphaMaskEffect { Source = rgbFx, AlphaMask = T("m") }, new[] { "tr.TransformMatrix", "tg.TransformMatrix", "tb.TransformMatrix", "tm.TransformMatrix" });
         }
-        var center = G.Sprite(LgSrcBrush(lv, Matrix3x2.CreateTranslation(-m, -m)), relative: false);
-        center.Size = size;
-        lv.Layer.Children.InsertAtTop(center);
+        LgCenter(lv, size, m);
         string[] names = { "r", "g", "b" };
         for (int i = 0; i < n && !LgDbgNoRings; i++)
         {
@@ -598,6 +605,89 @@ public sealed partial class WallStage
             Piece(a0, H - e1, W - 2 * a0, e1 - a0);          // 下
             Piece(a0, e1, xi - a0, H - 2 * e1);              // 左
             Piece(W - xi, e1, xi - a0, H - 2 * e1);          // 右
+        }
+    }
+
+    /// <summary>
+    /// 12-22 jinyu「120 Hz 的屏幕只有 60 帧」：首页卡在 60 是合成器线程的 CPU 不够（每帧 12 ms，120 Hz 只有 8.3 ms），GPU 才用 14 %。
+    /// 最费的是 7 个小圆按钮：它们没走 12-05 那套画法，每圈还是「带变换的取画面刷子 × 遮罩刷子」，合成器给每圈单独起中间图。
+    /// 改成和大面板一样：位移和遮罩都放进一个效果里，刷子不带变换。位移、遮罩、采样都不变。false = 旧画法（对比用）。
+    /// </summary>
+    internal static bool LgSmallT2DOn = true;
+    /// <summary>12-22：小按钮两圈合一个效果；整块玻璃用圆角矩形裁剪（合成器在着色器里裁，不要中间图）；中间那张用不带变换的刷子。false = 旧画法（对比用）。</summary>
+    internal static bool LgPairOn = true, LgRectClipOn = true, LgCenterPlainOn = true;
+    private CompositionEffectFactory? _lgRingPairFx;
+
+    /// <summary>中间不偏移的那一整张：取画面区域比面板四周各多 m，精灵往外摆 m 就正好对上，刷子不用变换（多出来的被玻璃层裁掉）。</summary>
+    private void LgCenter(GlassLive lv, Vector2 size, float m)
+    {
+        SpriteVisual c;
+        if (LgCenterPlainOn && lv.Shared == null)
+        {
+            var b = G.C.CreateSurfaceBrush(lv.Surf);
+            b.Stretch = CompositionStretch.None; b.HorizontalAlignmentRatio = 0; b.VerticalAlignmentRatio = 0;
+            c = G.Sprite(b, relative: false);
+            c.Offset = new Vector3(-m, -m, 0);
+            c.Size = size + new Vector2(2 * m);
+            c.Clip = G.C.CreateInsetClip(m, m, m, m);
+        }
+        else { c = G.Sprite(LgSrcBrush(lv, Matrix3x2.CreateTranslation(-m, -m)), relative: false); c.Size = size; }
+        lv.Layer.Children.InsertAtTop(c);
+    }
+    private CompositionEffectFactory? _lgRingOneFx;
+    private void LgRingsT2DOne(GlassLive lv, LgRingSet set, int n, Vector2 size, float m)
+    {
+        static Transform2DEffect T(string ch) => new() { Name = "t" + ch, Source = new CompositionEffectSourceParameter(ch), BorderMode = EffectBorderMode.Hard, InterpolationMode = CanvasImageInterpolation.Linear };
+        _lgRingOneFx ??= G.C.CreateEffectFactory(new AlphaMaskEffect { Source = T("g"), AlphaMask = T("m") }, new[] { "tg.TransformMatrix", "tm.TransformMatrix" });
+        LgCenter(lv, size, m);
+        CompositionSurfaceBrush Plain(ICompositionSurface surf)
+        {
+            var b = G.C.CreateSurfaceBrush(surf);
+            b.Stretch = CompositionStretch.None; b.HorizontalAlignmentRatio = 0; b.VerticalAlignmentRatio = 0;
+            return b;
+        }
+        if (LgPairOn && !LgDbgNoRings)
+        {
+            // 两圈一个效果（一个效果最多 4 个输入 = 两圈的画面 + 遮罩）：里圈盖外圈，和分两张精灵叠是同一个算法，精灵少一半
+            _lgRingPairFx ??= G.C.CreateEffectFactory(new CompositeEffect
+            {
+                Mode = CanvasComposite.SourceOver,
+                Sources = { new AlphaMaskEffect { Source = T("a"), AlphaMask = T("b") }, new AlphaMaskEffect { Source = T("g"), AlphaMask = T("m") } },
+            }, new[] { "ta.TransformMatrix", "tb.TransformMatrix", "tg.TransformMatrix", "tm.TransformMatrix" });
+            var ok = Enumerable.Range(0, n).Where(i => set.M[1, i] != null).ToList();
+            int at = 0;
+            if (ok.Count % 2 == 1) { One(ok[0]); at = 1; }
+            for (; at + 1 < ok.Count; at += 2)
+            {
+                var eb = _lgRingPairFx.CreateBrush();
+                void Bind(string img, string mask, int i)
+                {
+                    var mk = set.Mask[i];
+                    eb.SetSourceParameter(img, Plain(lv.Surf));
+                    eb.SetSourceParameter(mask, Plain(mk));
+                    eb.Properties.InsertMatrix3x2($"t{img}.TransformMatrix", set.M[1, i]!.Value);
+                    eb.Properties.InsertMatrix3x2($"t{mask}.TransformMatrix", Matrix3x2.CreateScale(size.X / (float)mk.Size.Width, size.Y / (float)mk.Size.Height));
+                }
+                Bind("a", "b", ok[at]); Bind("g", "m", ok[at + 1]);
+                var s = G.Sprite(eb, relative: false);
+                s.Size = size;
+                lv.Layer.Children.InsertAtTop(s);
+            }
+            return;
+        }
+        for (int i = 0; i < n && !LgDbgNoRings; i++) One(i);
+        void One(int i)
+        {
+            if (set.M[1, i] is not { } M) return;
+            var mk = set.Mask[i];
+            var eb = _lgRingOneFx.CreateBrush();
+            eb.SetSourceParameter("g", Plain(lv.Surf));
+            eb.SetSourceParameter("m", Plain(mk));
+            eb.Properties.InsertMatrix3x2("tg.TransformMatrix", M);
+            eb.Properties.InsertMatrix3x2("tm.TransformMatrix", Matrix3x2.CreateScale(size.X / (float)mk.Size.Width, size.Y / (float)mk.Size.Height));
+            var s = G.Sprite(eb, relative: false);
+            s.Size = size;
+            lv.Layer.Children.InsertAtTop(s);
         }
     }
 
