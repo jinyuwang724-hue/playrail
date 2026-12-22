@@ -61,12 +61,31 @@ public sealed class FrameRecorder
             _session = _pool.CreateCaptureSession(item);
             try { _session.IsCursorCaptureEnabled = false; } catch { }
             try { _session.IsBorderRequired = false; } catch { }
+            Uncap(_session);
             StartQpc = Stopwatch.GetTimestamp();
             _on = true;
             _session.StartCapture();
             return true;
         }
         catch (Exception ex) { Log.Error("recorder start", ex); return false; }
+    }
+
+    /// <summary>
+    /// 12-22：系统默认最多每 1/60 秒给一帧，120 Hz 屏上量出来永远封顶 60——放开成每次合成都给。
+    /// IGraphicsCaptureSession5.MinUpdateInterval 要 24H2，工程用的 22621 投影里没有，按 vtable 调。
+    /// </summary>
+    private static unsafe void Uncap(GraphicsCaptureSession session)
+    {
+        try
+        {
+            nint unk = ((WinRT.IWinRTObject)session).NativeObject.ThisPtr;
+            var iid = new Guid("67C0EA62-1F85-5061-925A-239BE0AC09CB");
+            if (System.Runtime.InteropServices.Marshal.QueryInterface(unk, in iid, out nint s5) != 0) { Log.Warn("recorder: capped at 60 (no MinUpdateInterval)"); return; }
+            int hr = ((delegate* unmanaged[Stdcall]<nint, long, int>)(*(void***)s5)[7])(s5, 10000);   // 1 ms
+            System.Runtime.InteropServices.Marshal.Release(s5);
+            if (hr != 0) Log.Warn($"recorder: MinUpdateInterval 0x{hr:X8}");
+        }
+        catch (Exception ex) { Log.Warn($"recorder uncap: {ex.Message}"); }
     }
 
     private void OnFrame(Direct3D11CaptureFramePool pool, object _)
