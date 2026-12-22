@@ -133,7 +133,7 @@ public sealed partial class WallStage
         if (s.Searched) CaChip(ds, $"{s.Results.Count} 款", CaX + CaW - 40, sy + SrFieldH / 2, 0);
         if (s.Sel < 0) RaFocusRect(ds, CaX, sy, CaW, SrFieldH, 30);
         if (!s.Searched) return;
-        if (s.Results.Count == 0) { RaEmpty(ds, CaX + CaW / 2, SrTyping(s) ? 490 : 700, $"没有找到「{s.Query}」", 1); return; }
+        if (s.Results.Count == 0) { RaEmpty(ds, CaX + CaW / 2, SrTyping(s) ? 490 : 700, $"没有找到「{(s.Query.Length > 24 ? s.Query[..24] + "…" : s.Query)}」", 1); return; }
         // 结果
         var (ly, top, count) = SrView(s);
         ScCard(ds, CaX, ly, CaW, SrRowH * count);
