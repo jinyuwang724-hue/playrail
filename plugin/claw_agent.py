@@ -366,6 +366,12 @@ async def run():
         upscale_agent.hook(service_module, METHODS, logging)
     except Exception:
         logging.exception("upscale not installed")
+    # 2026-12-22 小黄鸭 per game: pad key -> Lossless Scaling's hotkey (additive, after claw_upscale).
+    try:
+        import claw_lossless_game
+        claw_lossless_game.hook(service_module, METHODS, logging)
+    except Exception:
+        logging.exception("lossless pad not installed")
     try:
         await agent.start()
         await agent.stopped.wait()
