@@ -3,6 +3,7 @@
 // 标题右边的加载圈（和启动画面同一个，见 WallStage.LaunchCurtain.cs）只在扫描真的在跑时出现，扫完就淡出。
 using System.Numerics;
 using ClawLibrary.Data;
+using ClawLibrary.Engine;
 using Windows.Devices.Enumeration;
 
 namespace ClawLibrary.Stage;
@@ -179,5 +180,34 @@ public sealed partial class WallStage
                 if (_sp == sp && sp.SubPage == "bt") SpBtScan(sp);
             });
         });
+    }
+
+    /// <summary>探针 --state=recscan：打开右侧栏，进 Wi-Fi 页录扫描（转圈出现到淡出），再进蓝牙页录搜索。只读，不连不配对。</summary>
+    internal async Task RecScanAsync()
+    {
+        await Task.Delay(2500);
+        string dir = Path.Combine(App.CacheDir, "rec");
+        async Task Rec(string name, Func<Task> act, int tail)
+        {
+            var r = new FrameRecorder();
+            if (!r.Start(HostWindow)) { await act(); await Task.Delay(tail); return; }
+            long m = System.Diagnostics.Stopwatch.GetTimestamp();
+            await Task.Delay(120);
+            await act();
+            await Task.Delay(tail);
+            Log.Info($"recscan {name}: {await r.StopAndSaveAsync(Path.Combine(dir, "scan-" + name), m)} frames");
+        }
+        try
+        {
+            PadRT(); await Task.Delay(800);
+            Move(Direction.Right); await Task.Delay(150); Move(Direction.Left); await Task.Delay(300);
+            await Rec("wifi", () => { Activate(); return Task.CompletedTask; }, 5000);
+            Back(); await Task.Delay(500);
+            Move(Direction.Right); await Task.Delay(300);
+            await Rec("bt", () => { Activate(); return Task.CompletedTask; }, 9000);
+            Back(); await Task.Delay(400); PadRT(); await Task.Delay(600);
+        }
+        catch (Exception ex) { Log.Error("recscan", ex); }
+        Log.Info("recscan done");
     }
 }
