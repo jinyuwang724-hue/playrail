@@ -22,6 +22,8 @@ public sealed partial class WallStage
     /// <summary>自测用（--state=recdl --dlbadge）：不为 null 时替代 Steam 的真实状态。</summary>
     private DlBadgeState? _dlBadgeFake;
     private bool _dlBadgeFakeOn;
+    /// <summary>上一次画钮时封面已经画上了没有（没有就下一拍再画）。</summary>
+    private bool _dlBadgeArtShown;
 
     private void DlBadgeEnsureLoop()
     {
@@ -59,7 +61,7 @@ public sealed partial class WallStage
                 bool changed = (cur == null) != (next == null)
                     || cur != null && next != null && (cur.AppId != next.AppId || cur.Paused != next.Paused || MathF.Abs(cur.Progress - next.Progress) >= 0.002f);
                 // 封面图第一次是异步加载的：还没到手就继续每拍重画，直到画上为止
-                if (next != null && DlBadgeArt(next.AppId) is null) changed = true;
+                if (next != null && !_dlBadgeArtShown) { DlBadgeArt(next.AppId); changed = true; }
                 if (changed)
                 {
                     _dlBadge = next;
@@ -84,8 +86,10 @@ public sealed partial class WallStage
     private void CgDrawDlBadge(CanvasDrawingSession ds, float cx, float cy, DlBadgeState b, Color ink, bool shadow)
     {
         float rCover = CgR - 9, rRing = CgR - 4.5f, stroke = 5f;
+        _dlBadgeArtShown = false;
         if (DlBadgeArt(b.AppId) is { } bmp)
         {
+            _dlBadgeArtShown = true;
             var sz = bmp.Size;
             float side = (float)Math.Min(sz.Width, sz.Height);
             var src = new Windows.Foundation.Rect((sz.Width - side) / 2, (sz.Height - side) / 2, side, side);
