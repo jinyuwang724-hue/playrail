@@ -138,7 +138,7 @@ public sealed partial class WallStage
             var tint = G.Sprite(G.Solid(Color.FromArgb(0, 0, 0, 0)), relative: false);
             root.Children.InsertAtTop(show ?? layer);
             root.Children.InsertAtTop(tint);
-            lv = new GlassLive { Root = root, Layer = layer, Surf = surf, Tint = tint, Show = show };
+            lv = new GlassLive { Root = root, Layer = layer, Surf = surf, Tint = tint, Show = show, LiteNow = _lgMoveAllOn || _lgMoveNow.Contains(rw) };
             if (atlas) { lv.Atlas = LgAtlasFor(rw); lv.Atlas.Items.Add(lv); lv.Atlas.Layer.Children.InsertAtTop(layer); }
             g.Live = lv;
             // 放在面板正下方（原来底图层的位置）
@@ -215,6 +215,7 @@ public sealed partial class WallStage
         op.SetReferenceParameter("s", panel);
         lv.Root.StartAnimation("Opacity", op);
         LgBindSource(lv, panel, host, src, new Vector2(d.X, d.Y) - new Vector2(m));
+        LgAtlasCullBind(lv);
         lv.Visible = true;
     }
 
@@ -350,7 +351,7 @@ public sealed partial class WallStage
     {
         var hs = new Vector2(p.W / 2, p.H / 2);
         float r = MathF.Min(p.R, MathF.Min(hs.X, hs.Y)), grR = LgGradRadius(p.R, hs);
-        int n = Math.Clamp((int)MathF.Ceiling(lensH / 3) + 4, 5, lite ? LgMoveRings : LgRingMax);   // 环数（深度按平方分布）
+        int n = Math.Clamp((int)MathF.Ceiling(lensH / 3) + 4, lite ? Math.Min(5, LgMoveRings) : 5, lite ? LgMoveRings : LgRingMax);   // 环数（深度按平方分布）
         var size = new Vector2(p.W, p.H);
         // 等深线上的取样点（相对中心）
         Vector2[] Contour(float t, int perCorner, float edgeStep)
@@ -650,21 +651,40 @@ public sealed partial class WallStage
     /// 12-22：往下滑时 9–11 块大玻璃一起动，每块 12 圈，合成器一帧要 7–8 ms，只有 73–82 帧；6 圈时 113–118 帧。
     /// 停着的画面不能减，所以每块大玻璃备两套环：平时显完整的那套，整页在滑的那零点几秒换成 LgMoveRings 圈，一停就换回来（LgMoving）。
     /// </summary>
-    internal static int LgRingMax = 12, LgMoveRings = 6;
+    internal static int LgRingMax = 12, LgMoveRings = 4;
     internal static bool LgMoveLiteOn = true;
+
+    private readonly HashSet<RwChrome> _lgMoveNow = new();
+    private int _lgMoveAll;
+    private bool _lgMoveAllOn;
+    /// <summary>整屏的过场（切页签、启动画面进出）：所有页的玻璃一起，包括这期间新建出来的。</summary>
+    private void LgMovingAll(double ms)
+    {
+        if (!LgMoveLiteOn || ms <= 0) return;
+        int gen = ++_lgMoveAll;
+        Set(true);
+        After(ms + 20, () => { if (_lgMoveAll == gen) Set(false); });
+        void Set(bool lite)
+        {
+            _lgMoveAllOn = lite;
+            foreach (var g in _glass.Values)
+                if (g.Live is { } lv && g.Rw is { Disposed: false } rw && (lite || !_lgMoveNow.Contains(rw))) LgUseLite(lv, lite);
+        }
+    }
 
     private readonly Dictionary<RwChrome, int> _lgMoveGen = new();
     /// <summary>这一页的玻璃接下来 ms 毫秒在滑（负数 = 手指拖着，等下一次调用再收）。</summary>
     private void LgMoving(RwChrome rw, double ms)
     {
         if (!LgMoveLiteOn) return;
-        foreach (var k in _lgMoveGen.Keys.Where(k => k.Disposed).ToList()) _lgMoveGen.Remove(k);
+        foreach (var k in _lgMoveGen.Keys.Where(k => k.Disposed).ToList()) { _lgMoveGen.Remove(k); _lgMoveNow.Remove(k); }
         int gen = _lgMoveGen[rw] = _lgMoveGen.GetValueOrDefault(rw) + 1;
-        if (ms == 0) { Set(false); return; }
+        if (ms == 0) { if (_lgMoveNow.Contains(rw)) Set(false); return; }
         Set(true);
         if (ms > 0) After(ms + 20, () => { if (!rw.Disposed && _lgMoveGen.GetValueOrDefault(rw) == gen) Set(false); });
         void Set(bool lite)
         {
+            if (lite) _lgMoveNow.Add(rw); else _lgMoveNow.Remove(rw);
             foreach (var g in _glass.Values)
                 if (ReferenceEquals(g.Rw, rw) && g.Live is { } lv) LgUseLite(lv, lite);
         }

@@ -318,9 +318,17 @@ public sealed partial class WallStage
     private void HdDisposeGradually(HdState hd)
     {
         var panels = _glass.Keys.Where(p => { for (var q = p.Parent; q != null; q = q.Parent) if (q == hd.Root) return true; return false; }).ToList();
+        // 12-22：图集里的玻璃只是一格，藏起来不再要放掉中间图，先全藏（不藏的话滑回首页后还要多算半秒）
+        foreach (var p in panels) if (_glass.TryGetValue(p, out var g) && g.Live is { } lv) lv.Visible = false;
+        _lgAtlasHold++;
         void Next(int i)
         {
-            if (i >= panels.Count) { HdDispose(hd); return; }
+            if (i >= panels.Count)
+            {
+                HdDispose(hd);
+                if (--_lgAtlasHold == 0) foreach (var a in _lgAtlas.Values) LgAtlasFit(a);
+                return;
+            }
             GlassDrop(panels[i]);
             After(24, () => Next(i + 1));
         }

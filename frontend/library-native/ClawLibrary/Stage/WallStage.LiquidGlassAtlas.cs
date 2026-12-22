@@ -62,7 +62,9 @@ public sealed partial class WallStage
         catch (ObjectDisposedException) { }
     }
 
-    private const float LgAtlasW = 1400, LgAtlasStep = 128;
+    private const float LgAtlasW = 1400, LgAtlasStep = 512;
+    /// <summary>大于 0：正在一块块拆，图集先不收小（每收一次都要重新分配，拆十几块就顿十几下），拆完再收。</summary>
+    private int _lgAtlasHold;
 
     /// <summary>
     /// 给一块玻璃找格子：先用空出来的同尺寸格子，没有就接着往后排（一行最宽 1400，隔开的距离够模糊互不串）。
@@ -89,8 +91,8 @@ public sealed partial class WallStage
         LgAtlasFit(a);
     }
 
-    /// <summary>图集的高度按最下面那块取整到 128 的倍数；下面的卡片拆掉以后收回去。</summary>
-    private static void LgAtlasFit(GlassAtlas a)
+    /// <summary>图集的高度按最下面那块取整到 512 的倍数；下面的卡片拆掉以后收回去。</summary>
+    private void LgAtlasFit(GlassAtlas a)
     {
         float pad = LgAtlasPad, w = 0, h = 0, last = 0;
         foreach (var i in a.Items) if (i.AtlasAt.X > 0) { w = MathF.Max(w, i.AtlasAt.X + i.AtlasCell.X); h = MathF.Max(h, i.AtlasAt.Y + i.AtlasCell.Y); last = MathF.Max(last, i.AtlasAt.Y); }
@@ -98,7 +100,7 @@ public sealed partial class WallStage
         // 最下面几行整行空了：那里的空格子作废，下次从新的一行开始排
         if (a.Free.RemoveAll(f => f.At.Y > last) > 0 || a.Y > last) { a.Y = h + pad; a.X = pad; a.Row = 0; }
         var size = new Vector2(LgAtlasW, MathF.Ceiling((h + pad) / LgAtlasStep) * LgAtlasStep);
-        if (a.Surf.SourceSize == size) return;
+        if (a.Surf.SourceSize == size || (_lgAtlasHold > 0 && size.Y < a.Surf.SourceSize.Y)) return;
         a.Root.Size = size; a.Layer.Size = size; a.Surf.SourceSize = size;
     }
 
@@ -106,6 +108,23 @@ public sealed partial class WallStage
     {
         if (lv.Show?.Brush is CompositionEffectBrush eb)
             eb.Properties.InsertMatrix3x2("T.TransformMatrix", Matrix3x2.CreateTranslation(-lv.AtlasAt) * Matrix3x2.CreateScale(1 / lv.AtlasScale));
+    }
+
+    internal static bool LgAtlasCull = true;
+    /// <summary>
+    /// 图集里的格子不知道自己那块面板此刻在不在屏幕上（图集在屏幕外，合成器没法替它裁）：用表达式按取画面的位置判断，
+    /// 整块在屏幕外时格子不透明度 0，合成器就不画它。滑动、拖动、横向滚动每一帧都是准的，不靠 UI 线程掐时间。
+    /// </summary>
+    private void LgAtlasCullBind(GlassLive lv)
+    {
+        if (lv.Atlas == null) return;
+        if (!LgAtlasCull) { lv.Layer.StopAnimation("Opacity"); lv.Layer.Opacity = 1; return; }
+        var e = G.C.CreateExpressionAnimation("(f.SourceOffset.X + z.X > 0 && f.SourceOffset.X < c.X && f.SourceOffset.Y + z.Y > 0 && f.SourceOffset.Y < c.Y) ? 1 : 0");
+        e.SetReferenceParameter("f", lv.Surf);
+        e.SetVector2Parameter("z", lv.Surf.SourceSize);
+        e.SetVector2Parameter("c", new Vector2(CsW, CsH));
+        try { lv.Layer.StartAnimation("Opacity", e); }
+        catch (Exception ex) { Log.Warn($"glass cull: {ex.Message}"); LgAtlasCull = false; lv.Layer.Opacity = 1; }
     }
 
     /// <summary>这块玻璃的调色（亮度 / 彩度量化过）和模糊档位；面板尺寸变了也从这里重排。</summary>

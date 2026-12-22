@@ -419,6 +419,7 @@ public sealed partial class WallStage
         _csSpotForce = null;
         _cs.Tab = tab;
         CsPaintTabs(animate: old != null);
+        if (old != null && dir != 0 && !Reduced) LgMovingAll(300);
         var page = tab == 0 ? CsBuildHome(spot, entry || dir != 0) : RwBuildCat(tab, spot, entry || dir != 0);
         _cs.Page = page;
         _cs.Pages.Children.InsertAtTop(page.Root);
@@ -429,6 +430,8 @@ public sealed partial class WallStage
         {
             // 旧页面：内容滑走、淡出；背景留在下面，等新页面的背景整层淡进来盖住再拆（不会先暗一下）
             CsLeave(old, page);
+            // 旧页面淡完就看不见了，但要等新背景盖满（约 0.6 秒）才拆：这期间它的玻璃不再算
+            if (old.Rw is { } orw) After((dir != 0 ? ms : CsMs(160)) + 20, () => { if (_cs?.Leaving.Contains(old) == true) foreach (var g in _glass.Values) if (ReferenceEquals(g.Rw, orw) && g.Live is { } lv) lv.Visible = false; });
             if (dir != 0) old.Content.StartAnimation("Offset", CsV3(new Vector3(-40 * dir, 0, 0), ms, CsQuart));
             old.Content.StartAnimation("Opacity", CsS(0, dir != 0 ? ms : CsMs(160), CsQuart));
             if (dir != 0)
