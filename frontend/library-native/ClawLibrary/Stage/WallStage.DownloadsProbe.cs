@@ -25,9 +25,9 @@ public sealed partial class WallStage
             if (Program.Args.Contains("--dlbadge"))
             {
                 // 右上角下载钮的封面 + 进度环：假装一款已装的 Steam 游戏在下载，不真的下
-                var g = p.Items.FirstOrDefault(i => i.Platform == "steam" && i.Installed && uint.TryParse(i.Id, out _));
-                if (g == null) throw new InvalidOperationException("no steam game");
-                uint id = uint.Parse(g.Id);
+                var bg = p.Items.FirstOrDefault(i => i.Platform == "steam" && i.Installed && uint.TryParse(i.Id, out _));
+                if (bg == null) throw new InvalidOperationException("no steam game");
+                uint id = uint.Parse(bg.Id);
                 _dlBadgeFake = new DlBadgeState(id, 0.42f, false); await Task.Delay(4000);
                 await Still("badge");
                 _dlBadgeFake = new DlBadgeState(id, 0.78f, true); await Task.Delay(2500);

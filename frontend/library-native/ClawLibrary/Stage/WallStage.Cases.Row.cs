@@ -100,8 +100,8 @@ public sealed partial class WallStage
     private BatteryState _rwBat;
     private SystemInfo.NetState _rwNet;
     private int _rwBt;
-    /// <summary>蓝牙开着时右面板往左多长这么宽（图标 18 + 和 Wi-Fi 的间距 18）。</summary>
-    private const float RwBtSlot = 36;
+    /// <summary>蓝牙开着时右面板往左多长这么宽（图标 18 + 和 Wi-Fi 的间距 26）。</summary>
+    private const float RwBtSlot = 44;
     private float RwRightExtra(RwChrome? rw) => rw?.Bt > 0 ? RwBtSlot : 0;
     /// <summary>从面板切页签：新页面一建好焦点就停在面板上（不跳回封面）。</summary>
     private bool _rwPanelNext;
@@ -775,7 +775,7 @@ public sealed partial class WallStage
         // 蓝牙（12-18 jinyu）：Wi-Fi 左边，开着才画；连着设备是和 Wi-Fi 一样的蓝，没连是灰。符文高 36（62–98，和 Wi-Fi 同高），宽 18
         if (rw.Bt > 0)
         {
-            float cx = 1543.7f - 18 - 9, top = 62, bot = 98, hw = 8.5f;
+            float cx = 1543.7f - 26 - 9, top = 62, bot = 98, hw = 8.5f;
             using var pb = new CanvasPathBuilder(dev);
             pb.BeginFigure(cx - hw, top + 9.5f);
             pb.AddLine(cx + hw, bot - 9.5f);
