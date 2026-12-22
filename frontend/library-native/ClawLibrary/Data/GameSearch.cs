@@ -10,7 +10,7 @@ namespace ClawLibrary.Data;
 public sealed class GameSearch
 {
     /// <summary>Names：第一个是显示名。Extra：开发商这类，只在名字都对不上时算。Bonus：0–1，最近玩过 / 装着的靠前（只在差不多时起作用）。</summary>
-    public sealed record Doc(string Id, IEnumerable<string?> Names, string? Extra, double Bonus);
+    public sealed record Doc(string Id, IEnumerable<string?> Names, string? Extra, double Bonus, IEnumerable<string>? Tags = null);
 
     private sealed class Name
     {
@@ -20,13 +20,16 @@ public sealed class GameSearch
         public required string[] Syl;         // 每个字的拼音；非汉字 = 它自己
         public required string Py, PyLoose, PyHead;   // 全拼、模糊音全拼、声母首字母
         public required HashSet<int> PyStarts, LooseStarts;
+        public required string Rom;           // 罗马音写法统一后的样子（长音、shi / si 不分），4 个字母以上才有
+        public required HashSet<int> RomStarts;
         public required bool Cjk;
         public double Weight;
     }
 
-    private sealed class Entry { public required string Id; public required List<Name> Names; public required string Extra; public double Bonus; public int Order; }
+    private sealed class Entry { public required string Id; public required List<Name> Names; public required string Extra; public required List<string> Tags; public double Bonus; public int Order; }
 
     private readonly List<Entry> _all = new();
+    private readonly HashSet<string> _tags;
 
     public GameSearch(IEnumerable<Doc> docs)
     {
@@ -40,10 +43,13 @@ public sealed class GameSearch
                 if (string.IsNullOrWhiteSpace(raw)) continue;
                 var n = Parse(raw);
                 if (n.Text.Length > 0 && seen.Add(n.Text)) { n.Weight = first ? 1 : 0.97; names.Add(n); }
+                // 纯假名的名字多一个罗马音：モンスターハンター → monsutahanta
+                if (n.Text.Any(Kana) && !n.Cjk && Parse(Latin.Kana(Normalize(raw))) is { Text.Length: > 2 } rom && seen.Add(rom.Text)) { rom.Weight = 0.95; names.Add(rom); }
                 first = false;
             }
-            _all.Add(new Entry { Id = d.Id, Names = names, Extra = Parse(d.Extra ?? "").Text, Bonus = d.Bonus, Order = _all.Count });
+            _all.Add(new Entry { Id = d.Id, Names = names, Extra = Parse(d.Extra ?? "").Text, Tags = (d.Tags ?? Array.Empty<string>()).Select(t => Parse(t).Text).ToList(), Bonus = d.Bonus, Order = _all.Count });
         }
+        _tags = _all.SelectMany(e => e.Tags).ToHashSet();
     }
 
     public List<string> Find(string query, int max = 60) => Ranked(query).Take(max).Select(r => r.Id).ToList();
@@ -55,6 +61,7 @@ public sealed class GameSearch
         // 空格分开的几个词：可以分别落在不同的名字上（monster world、怪猎 世界）
         var words = Normalize(query).Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(Parse).Where(w => w.Text.Length > 0).ToList();
         var hits = new List<(Entry E, double S)>();
+        var tags = TagQuery(q.Text);
         foreach (var e in _all)
         {
             double s = Best(q, e.Names);
@@ -65,12 +72,49 @@ public sealed class GameSearch
                 s = Math.Max(s, low * 0.95);
             }
             if (s <= 0 && q.Text.Length >= 2 && e.Extra.Contains(q.Text, StringComparison.Ordinal)) s = 300;
+            // 按类型找：「赛车」「种田游戏」「僵尸射击」；标签越靠前（越能代表这款游戏）越靠前
+            if (s < 560 && tags.Count > 0)
+            {
+                int far = 0;
+                foreach (var alt in tags) { int at = e.Tags.FindIndex(alt.Contains); if (at < 0) { far = -1; break; } far = Math.Max(far, at); }
+                if (far >= 0) s = Math.Max(s, 560 - Math.Min(19, far));
+            }
             if (s > 0) hits.Add((e, s));
         }
         if (hits.Count == 0) return new();
         // 有对得很准的就不把「可能打错字」「开发商」那些凑进来
         double top = hits.Max(h => h.S), floor = top >= 700 ? 540 : top >= 540 ? 400 : top * 0.6;
         return hits.Where(h => h.S >= floor).OrderByDescending(h => h.S + h.E.Bonus * 30).ThenBy(h => h.E.Order).Select(h => (h.E.Id, h.S)).ToList();
+    }
+
+    /// <summary>口语里的类型 → Steam 商店标签。</summary>
+    private static readonly Dictionary<string, string[]> TagWords = new()
+    {
+        ["种田"] = new[] { "农场模拟", "农业", "农场管理" }, ["赛车"] = new[] { "竞速", "驾驶" }, ["修仙"] = new[] { "仙侠" }, ["吃鸡"] = new[] { "大逃杀" }, ["枪战"] = new[] { "射击" },
+        ["打枪"] = new[] { "射击" }, ["肉鸽"] = new[] { "类rogue", "轻度rogue", "动作类rogue" }, ["rogue"] = new[] { "类rogue", "轻度rogue", "动作类rogue" }, ["魂类"] = new[] { "类魂系列" }, ["类魂"] = new[] { "类魂系列" },
+        ["恋爱"] = new[] { "恋爱模拟", "爱情" }, ["gal"] = new[] { "视觉小说" }, ["galgame"] = new[] { "视觉小说" }, ["美少女"] = new[] { "视觉小说" }, ["解密"] = new[] { "解谜" }, ["益智"] = new[] { "解谜" }, ["双人"] = new[] { "本地合作", "在线合作", "合作" },
+        ["联机"] = new[] { "多人", "在线合作" }, ["做饭"] = new[] { "烹饪" }, ["格斗"] = new[] { "格斗", "2d格斗", "3d格斗" }, ["恐怖"] = new[] { "恐怖", "心理恐怖", "生存恐怖" }, ["rpg"] = new[] { "角色扮演", "动作角色扮演", "日系角色扮演" },
+        ["fps"] = new[] { "第一人称射击" }, ["moba"] = new[] { "多人在线战术竞技" }, ["银河城"] = new[] { "类银河战士恶魔城" }, ["二次元"] = new[] { "动漫" }, ["卡牌"] = new[] { "卡牌游戏", "卡牌战斗" }, ["像素"] = new[] { "像素图形" },
+    };
+
+    /// <summary>搜的话整个由类型词拼成时，返回每个词对应的标签（都要有）；否则空。</summary>
+    private List<HashSet<string>> TagQuery(string q)
+    {
+        foreach (var tail in new[] { "的游戏", "类游戏", "游戏" }) if (q.Length > tail.Length + 1 && q.EndsWith(tail, StringComparison.Ordinal)) { q = q[..^tail.Length]; break; }
+        List<HashSet<string>>? Go(int i)
+        {
+            if (i == q.Length) return new();
+            for (int len = q.Length - i; len >= 2; len--)
+            {
+                string w = q.Substring(i, len);
+                var set = new HashSet<string>();
+                if (_tags.Contains(w)) set.Add(w);
+                if (TagWords.TryGetValue(w, out var more)) set.UnionWith(more);
+                if (set.Count > 0 && Go(i + len) is { } rest) { rest.Insert(0, set); return rest; }
+            }
+            return null;
+        }
+        return Go(0) ?? new();
     }
 
     private static double Best(Name q, List<Name> names)
@@ -97,6 +141,7 @@ public sealed class GameSearch
         {
             // 英文缩写、拼音首字母、全拼
             if (a.Length >= 2 && n.Initials.Length >= 2 && n.Initials.StartsWith(a, StringComparison.Ordinal)) s = Math.Max(s, (n.Initials.Length == a.Length ? 800 : 740) + near);
+            if (q.Rom.Length >= 4 && n.Rom.Length >= 4 && IndexAt(n.Rom, q.Rom, n.RomStarts) is >= 0 and var rp) s = Math.Max(s, (rp == 0 ? 680 : 610) + near);
             if (n.Cjk)
             {
                 string pq = a.Replace("lv", "lu").Replace("nv", "nu");
@@ -257,8 +302,24 @@ public sealed class GameSearch
             py.Append(syl[i]); head.Append(syl[i][0]);
             loose.Append(Han(t[i]) ? Loose(syl[i]) : syl[i]);
         }
-        return new Name { Text = t, Starts = starts, Initials = ini.ToString(), Syl = syl, Py = py.ToString(), PyLoose = loose.ToString(), PyHead = head.ToString(), PyStarts = ps, LooseStarts = ls, Cjk = t.Any(Han) };
+        // 罗马音按词统一，词首的位置跟着换算
+        var rm = new StringBuilder(); var rs = new HashSet<int>();
+        bool latin = t.Length >= 4 && !t.Any(c => c > 0x7f);
+        if (latin) foreach (var w in norm.Split(' ')) { rs.Add(rm.Length); rm.Append(RomLoose(w)); }
+        return new Name { Rom = rm.ToString(), RomStarts = rs, Text = t, Starts = starts, Initials = ini.ToString(), Syl = syl, Py = py.ToString(), PyLoose = loose.ToString(), PyHead = head.ToString(), PyStarts = ps, LooseStarts = ls, Cjk = t.Any(Han) };
     }
+
+    /// <summary>罗马音的几种写法归成一种：长音不分（ou / oo / oh → o），shi = si、tsu = tu、fu = hu、ja = zya，mb = nb。</summary>
+    private static string RomLoose(string s)
+    {
+        foreach (var (a, b) in Rom) s = s.Replace(a, b);
+        return s;
+    }
+    private static readonly (string, string)[] Rom =
+    {
+        ("ou", "o"), ("oo", "o"), ("uu", "u"), ("shi", "si"), ("sh", "sy"), ("chi", "ti"), ("tchi", "tti"), ("ch", "ty"), ("tsu", "tu"), ("fu", "hu"),
+        ("ji", "zi"), ("ja", "zya"), ("ju", "zyu"), ("jo", "zyo"), ("mb", "nb"), ("mp", "np"), ("wo", "o"),
+    };
 
     /// <summary>平翘舌、前后鼻音不分。</summary>
     private static string Loose(string py) => py.Replace("zh", "z").Replace("ch", "c").Replace("sh", "s").Replace("ang", "an").Replace("eng", "en").Replace("ing", "in");
@@ -279,7 +340,7 @@ public sealed class GameSearch
     /// <summary>查不到别名数据时也认得的叫法：名字里有左边任意一个，就多出右边这些名字（后面的「世界」「2」照样接上）。</summary>
     private static readonly (string[] In, string[] Add)[] Nick =
     {
-        (new[] { "怪物猎人", "monster hunter" }, new[] { "怪猎", "猛汉", "mh" }),
+        (new[] { "怪物猎人", "monster hunter" }, new[] { "怪猎", "猛汉", "mh", "モンハン" }),
         (new[] { "艾尔登法环", "elden ring" }, new[] { "老头环", "法环" }),
         (new[] { "荒野大镖客", "red dead redemption" }, new[] { "大表哥", "大镖客" }),
         (new[] { "侠盗猎车手", "grand theft auto" }, new[] { "给他爱", "gta" }),
@@ -310,6 +371,15 @@ public sealed class GameSearch
         (new[] { "求生之路", "left 4 dead" }, new[] { "l4d" }),
         (new[] { "无人深空", "no mans sky" }, new[] { "无人深空" }),
         (new[] { "真三国无双", "dynasty warriors" }, new[] { "三国无双" }),
+        (new[] { "死或生", "dead or alive" }, new[] { "doa" }),
+        (new[] { "辐射", "fallout" }, new[] { "辐射" }),
+        (new[] { "人中之龙", "如龙", "yakuza", "like a dragon", "龍が如く" }, new[] { "ryu ga gotoku" }),
+        (new[] { "弹丸论破", "danganronpa" }, new[] { "弹丸" }),
+        (new[] { "植物大战僵尸", "plants vs zombies" }, new[] { "pvz" }),
+        (new[] { "古墓丽影", "tomb raider" }, new[] { "古墓" }),
+        (new[] { "孤岛惊魂", "far cry" }, new[] { "孤岛惊魂" }),
+        (new[] { "全面战争", "total war" }, new[] { "全战" }),
+        (new[] { "塞尔达传说", "the legend of zelda" }, new[] { "塞尔达", "zelda" }),
         (new[] { "小丑牌", "balatro" }, new[] { "小丑牌" }),
         (new[] { "杀戮尖塔", "slay the spire" }, new[] { "尖塔" }),
     };
@@ -321,7 +391,8 @@ public sealed class GameSearch
         if (string.IsNullOrWhiteSpace(name)) yield break;
         string t = Normalize(name);
         foreach (var (ins, add) in NickNorm)
-            foreach (var i in ins)
+            // 名字自己就是简称（怪猎：荒野）也认
+            foreach (var i in ins.Concat(add.Where(x => x.Length >= 2 && x.All(Han))))
             {
                 if (!t.StartsWith(i, StringComparison.Ordinal)) continue;
                 string rest = t[i.Length..].Trim();
@@ -332,6 +403,47 @@ public sealed class GameSearch
                 break;
             }
     }
+}
+
+/// <summary>假名 → 罗马音，用 Windows 自带的 ICU。</summary>
+internal static class Latin
+{
+    private static readonly object Gate = new();
+    private static nint _t;
+    private static bool _tried;
+
+    public static string Kana(string s)
+    {
+        lock (Gate)
+        {
+            if (!_tried) { _tried = true; _t = Icu.Open("Katakana-Latin; Hiragana-Latin; Latin-ASCII"); }
+            return Icu.Run(_t, s);
+        }
+    }
+}
+
+internal static class Icu
+{
+    public static nint Open(string id)
+    {
+        try { nint t = utrans_openU(id, -1, 0, 0, 0, 0, out int e); return e > 0 ? 0 : t; }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { return 0; }
+    }
+
+    public static string Run(nint t, string s)
+    {
+        if (t == 0 || s.Length == 0) return "";
+        var b = new char[s.Length * 6 + 16];
+        s.CopyTo(0, b, 0, s.Length);
+        int len = s.Length, limit = s.Length;
+        utrans_transUChars(t, b, ref len, b.Length, 0, ref limit, out int st);
+        return st > 0 ? "" : new string(b, 0, len).Trim().ToLowerInvariant();
+    }
+
+    [DllImport("icu.dll", CharSet = CharSet.Unicode)]
+    private static extern nint utrans_openU(string id, int idLen, int dir, nint rules, int rulesLen, nint parseError, out int status);
+    [DllImport("icu.dll", CharSet = CharSet.Unicode)]
+    private static extern void utrans_transUChars(nint t, [In, Out] char[] text, ref int len, int cap, int start, ref int limit, out int status);
 }
 
 /// <summary>汉字 → 不带声调的拼音，用 Windows 自带的 ICU；游戏名里常见的多音字按词改正。</summary>
@@ -363,27 +475,8 @@ internal static class Pinyin
 
     private static string Convert(char c)
     {
-        try
-        {
-            if (!_tried)
-            {
-                _tried = true;
-                _t = utrans_openU("Han-Latin; Latin-ASCII", -1, 0, 0, 0, 0, out int e);
-                if (e > 0) _t = 0;
-            }
-            if (_t == 0) return c.ToString();
-            var b = new char[32];
-            b[0] = c;
-            int len = 1, limit = 1;
-            utrans_transUChars(_t, b, ref len, b.Length, 0, ref limit, out int st);
-            string r = st > 0 ? "" : new string(b, 0, len).Trim().ToLowerInvariant();
-            return r.Length > 0 && r.All(char.IsAsciiLetter) ? r : c.ToString();
-        }
-        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { return c.ToString(); }
+        if (!_tried) { _tried = true; _t = Icu.Open("Han-Latin; Latin-ASCII"); }
+        string r = Icu.Run(_t, c.ToString());
+        return r.Length > 0 && r.All(char.IsAsciiLetter) ? r : c.ToString();
     }
-
-    [DllImport("icu.dll", CharSet = CharSet.Unicode)]
-    private static extern nint utrans_openU(string id, int idLen, int dir, nint rules, int rulesLen, nint parseError, out int status);
-    [DllImport("icu.dll", CharSet = CharSet.Unicode)]
-    private static extern void utrans_transUChars(nint t, [In, Out] char[] text, ref int len, int cap, int start, ref int limit, out int status);
 }

@@ -29,6 +29,7 @@ public sealed partial class WallStage
     {
         var s = new SrState();
         Cue(Sfx.ModalShow);
+        _ = SearchIndexRefresh();
         RsOpen(new LibraryItem { Id = "__search", Title = "搜索", Kind = ItemKind.Game }, page, SrPage(s));
         After(200, () => SrEdit(s));   // 打开就能打字
     }

@@ -67,10 +67,6 @@ public sealed partial class WallStage
         .Distinct(StringComparer.OrdinalIgnoreCase)
         .ToArray();
 
-    /// <summary>搜索：标题里含有这些字的游戏，最近玩过的在前。</summary>
-    private List<LibraryItem> SearchItems(string query) => _lib.Games.OrderByDescending(g => g.LastPlayed)
-        .Where(i => Contains(i.Title, query) || Contains(i.Main, query) || Contains(i.Kicker, query) || Contains(i.Tail, query) || Contains(i.Subtitle, query)).ToList();
-
     private static bool Contains(string? s, string q) => s != null && s.Contains(q, StringComparison.OrdinalIgnoreCase);
 
     private static DependencyObject? FindChild(DependencyObject root, string name)

@@ -93,6 +93,7 @@ public sealed partial class WallStage
     private void MarkStartupReady()
     {
         if (_startupDisposed) return;
+        _ = SearchIndexLoopAsync();
         bool marked = SetProp(_windowHandle, StartupReadyProperty, 1);
         Log.Info($"startup surface ready: marked={marked} pending={Images.Pending} since-process={App.SinceProcessStartMs():F0}ms");
     }

@@ -88,6 +88,42 @@ public static class SearchNames
         finally { Interlocked.Exchange(ref _busy, 0); }
     }
 
+    // ---------------- 商店标签：编号 → 中文名（农场模拟、竞速、仙侠……），全站一份，取一次存着 ----------------
+
+    private static Dictionary<uint, string>? _tags;
+
+    public static Dictionary<uint, string> Tags(string file)
+    {
+        lock (Gate)
+        {
+            if (_tags != null) return _tags;
+            var map = new Dictionary<uint, string>();
+            try
+            {
+                if (File.Exists(file)) foreach (var t in JsonNode.Parse(File.ReadAllText(file))!.AsArray()) map[t!["tagid"]!.GetValue<uint>()] = t["name"]!.GetValue<string>();
+            }
+            catch (Exception ex) { Log.Warn($"search tags: {ex.Message}"); }
+            return _tags = map;
+        }
+    }
+
+    public static async Task<bool> FillTagsAsync(string file)
+    {
+        if (File.Exists(file) && DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < TimeSpan.FromDays(90) && Tags(file).Count > 0) return true;
+        try
+        {
+            string json = await Http.GetStringAsync("https://store.steampowered.com/tagdata/populartags/schinese");
+            if (JsonNode.Parse(json) is not JsonArray { Count: > 0 }) return false;
+            string tmp = file + ".tmp";
+            await File.WriteAllTextAsync(tmp, json);
+            File.Move(tmp, file, overwrite: true);
+            lock (Gate) _tags = null;
+            Version++;
+            return true;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or JsonException) { return false; }
+    }
+
     private static void Write(string file, Dictionary<string, Saved> saved)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
@@ -157,13 +193,13 @@ public static class SearchNames
             if (vn["title"]?.GetValue<string>() is { } t) l.Add(t);
             foreach (var a in vn["aliases"]?.AsArray() ?? new()) if (a != null) l.Add(a.GetValue<string>());
             foreach (var x in vn["titles"]?.AsArray() ?? new())
-                if (x?["lang"]?.GetValue<string>() is "ja" or "en" or "zh-Hans" or "zh-Hant" && x["title"]?.GetValue<string>() is { } n) l.Add(n);
+                if (x?["lang"]?.GetValue<string>() is "ja" or "en" or "zh-Hans" or "zh-Hant" && x["title"]?.GetValue<string>() is { } n) { l.Add(n); if (x["lang"]!.GetValue<string>() == "ja" && x["latin"]?.GetValue<string>() is { } r) l.Add(r); }
         }
         var steam = games.Where(g => g.Steam != null && g.Vndb == null).ToLookup(g => g.Steam!, g => g.Id);
         if (steam.Count > 0)
         {
             string or = string.Join(',', steam.Select(g => $"[\"extlink\",\"=\",[\"steam\",{g.Key}]]"));
-            var r = await VndbPost("release", $"{{\"filters\":[\"or\",{or}],\"fields\":\"extlinks{{id,name}},vns{{id,title,aliases,titles{{title,lang}}}}\",\"results\":100}}");
+            var r = await VndbPost("release", $"{{\"filters\":[\"or\",{or}],\"fields\":\"extlinks{{id,name}},vns{{id,title,aliases,titles{{title,latin,lang}}}}\",\"results\":100}}");
             foreach (var rel in r["results"]!.AsArray())
                 foreach (var app in rel!["extlinks"]!.AsArray().Where(e => e!["name"]!.GetValue<string>() == "steam").Select(e => e!["id"]!.ToString()).Distinct())
                     if (rel["vns"]!.AsArray() is { Count: 1 } one) foreach (var id in steam[app]) Take(one[0], id);
@@ -172,7 +208,7 @@ public static class SearchNames
         if (known.Count > 0)
         {
             string or = string.Join(',', known.Select(g => $"[\"id\",\"=\",\"{g.Key}\"]"));
-            var r = await VndbPost("vn", $"{{\"filters\":[\"or\",{or}],\"fields\":\"title,aliases,titles{{title,lang}}\",\"results\":100}}");
+            var r = await VndbPost("vn", $"{{\"filters\":[\"or\",{or}],\"fields\":\"title,aliases,titles{{title,latin,lang}}\",\"results\":100}}");
             foreach (var vn in r["results"]!.AsArray()) foreach (var id in known[vn!["id"]!.GetValue<string>()]) Take(vn, id);
         }
         return true;
