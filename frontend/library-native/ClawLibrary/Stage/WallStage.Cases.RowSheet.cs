@@ -63,6 +63,8 @@ public sealed partial class WallStage
         public bool KeyPill, Pulse;
         /// <summary>Action 正在做（一键注入 / 移除）：右边转圈。</summary>
         public bool Busy;
+        /// <summary>12-22 选项页（小黄鸭热键的按键、缩放算法…）：当前这一项右边打勾。</summary>
+        public bool Mark;
     }
 
     private sealed class RsPage
@@ -868,6 +870,14 @@ public sealed partial class WallStage
             case RsKind.Action when row.Busy:
                 RsSpinner(ds, 1720, cy, 20, RsSub);
                 break;
+            case RsKind.Action when row.Mark:
+            {
+                using var pb = new CanvasPathBuilder(ds.Device);
+                pb.BeginFigure(1714, cy + 1); pb.AddLine(1728, cy + 15); pb.AddLine(1754, cy - 14); pb.EndFigure(CanvasFigureLoop.Open);
+                using var tick = CanvasGeometry.CreatePath(pb);
+                ds.DrawGeometry(tick, RmInk, 7, RwRoundStroke);
+                break;
+            }
             case RsKind.Action when row.Value is { Length: > 0 } val:
             {
                 using var vf = new CanvasTextFormat { FontFamily = RmFont(val), FontSize = 36, FontWeight = new Windows.UI.Text.FontWeight(500), HorizontalAlignment = CanvasHorizontalAlignment.Right, VerticalAlignment = CanvasVerticalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap };
@@ -1815,7 +1825,7 @@ public sealed partial class WallStage
             Build = () => new()
             {
                 UpNavRow(g),
-                new RsRow { Kind = RsKind.Nav, Icon = "duck", Title = "小黄鸭", Press = () => RsPush(Sub("小黄鸭", 1, "小黄鸭（Lossless Scaling）")) },
+                new RsRow { Kind = RsKind.Nav, Icon = "duck", Title = "小黄鸭", Press = () => RsPush(DuckPage(g)) },
                 new RsRow { Kind = RsKind.Nav, Icon = "magpie", Title = "Magpie", Press = () => RsPush(Sub("Magpie", 1, "Magpie")) },
                 new RsRow { Kind = RsKind.Nav, Icon = "pad", Title = "手柄档位", Press = () => RsPush(new RsPage { Title = "手柄档位", Build = () => RsFromGs(2, "手柄档案", "预设").Concat(RsPadBindings()).ToList() }) },
                 new RsRow { Kind = RsKind.Nav, Icon = "power", Title = "功耗档位", Press = () => RsPush(Sub("功耗档位", 0, "功耗", "帧率上限（RTSS）", "性能显示（RTSS）")) },
