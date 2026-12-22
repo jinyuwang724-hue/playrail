@@ -130,9 +130,9 @@ public sealed partial class WallStage
         async Task Phase(string name)
         {
             MarkInput();
-            await Task.Delay(500);
+            await Task.Delay(350);
             var c0 = Cpu(); long q0 = Stopwatch.GetTimestamp();
-            string idle = await Q(() => Task.Delay(1500));
+            string idle = await Q(() => Task.Delay(1000));
             var c1 = Cpu(); double ms = FrameRecorder.QpcMs(Stopwatch.GetTimestamp() - q0);
             double fr; lock (rec.Times) fr = rec.Times.Count(x => x >= q0 && FrameRecorder.QpcMs(x - q0) <= ms);
             var top = c1.Select(x => (x.Key, V: (x.Value - c0.GetValueOrDefault(x.Key)) / ms * 100)).OrderByDescending(x => x.V).Take(4);
@@ -148,20 +148,32 @@ public sealed partial class WallStage
             void Resync() { foreach (var (pn, g) in all) if (pn.Parent is ContainerVisual host) LgSyncLive(g, pn, host, rw); }
             string dir = Path.Combine(App.CacheDir, "rec");
             async Task Still(string name) { var r = new FrameRecorder { Full = true, MaxFrames = 1 }; if (r.Start(HostWindow)) { await Task.Delay(250); await r.StopAndSaveAsync(Path.Combine(dir, "ab-" + name), Stopwatch.GetTimestamp()); } }
-            void Set(bool small, bool pair, bool clip, bool center, bool strips = true) { LgSmallT2DOn = small; LgPairOn = pair; LgRectClipOn = clip; LgCenterPlainOn = center; LgRingStripsOn = strips; Resync(); }
-            void Show(bool on) { foreach (var g in all) g.Value.Live!.Root.IsVisible = on; }
-            FrameThreads.Apply(true, false); await Phase("hiqos");
-            FrameThreads.Apply(true, true); await Phase("hiqos+pcore");
-            FrameThreads.Apply(true, true, 2); await Phase("hiqos+pcore+prio2");
-            Set(false, false, false, false); await Phase("old glass, hiqos+pcore+prio2"); Set(true, true, true, true);
-            FrameThreads.Apply(false, false); await Phase("default");
-            FrameThreads.Apply(true, true, 2); await Phase("hiqos+pcore+prio2 b");
-            Show(false); await Phase("dbg no-glass"); Show(true);
-            await Phase("again"); 
-            if (_hd == null) Move(Direction.Down);
-            await Task.Delay(1500); await Phase("down page"); 
-            FrameThreads.Apply(false, false); await Phase("down page default");
-            Back(); await Task.Delay(900); FrameThreads.Apply(true, true, 2);
+            void Set(bool small, bool pair, bool clip, bool center, bool strips = false) { LgSmallT2DOn = small; LgPairOn = pair; LgRectClipOn = clip; LgCenterPlainOn = center; LgRingStripsOn = strips; Resync(); }
+            void Show(bool on) { foreach (var g in all) g.Value.Live!.Visible = on; }
+            Log.Info($"fps atlas {_lgAtlas.Count}: {string.Join(" | ", _lgAtlas.Values.Select(x => $"{x.Items.Count} items {x.Root.Size.X:0}x{x.Root.Size.Y:0}"))}");
+            var lvs = all.Select(x => x.Value.Live!).ToList();
+            HdOpen(p); await Task.Delay(2500);
+            if (_hd is not { } hd) { Log.Info("fpsab: no hd"); return; }
+            Log.Info($"fps atlas {string.Join(" | ", _lgAtlas.Values.Select(x => $"{x.Items.Count} items, on {x.Items.Count(i => i.Visible)}, {x.Root.Size.X:0}x{x.Root.Size.Y:0}"))} end {hd.End}");
+            async Task Scroll(string n)
+            {
+                MarkInput();
+                var c0 = Cpu(); long q0 = Stopwatch.GetTimestamp();
+                string r = await Q(async () => { HdScroll(hd, MathF.Min(hd.End, 500), true); await Task.Delay(420); HdScroll(hd, 0, true); await Task.Delay(420); });
+                var c1 = Cpu(); double fr; lock (rec.Times) fr = rec.Times.Count(x => x >= q0);
+                Log.Info($"fps ab scroll {n}: {r} | on {all.Count(x => x.Value.Live?.Visible == true)} | cpu {string.Join(" ", c1.Select(x => (x.Key, V: x.Value - c0.GetValueOrDefault(x.Key))).OrderByDescending(x => x.V).Take(4).Select(x => $"{x.Key}:{x.V / Math.Max(1, fr):0.0}ms/f"))}");
+            }
+            all = _glass.Where(g => g.Value.Live != null).ToList();
+            await Phase("down idle");
+            await Scroll("normal"); await Scroll("normal2");
+            await Scroll("normal4"); await Scroll("normal5");
+            // 静止背景上比：完整 / 滑动时那套
+            var ws = G.Surface((int)CsW, (int)CsH);
+            using (var ds = Microsoft.Graphics.Canvas.UI.Composition.CanvasComposition.CreateDrawingSession(ws)) { ds.Clear(Microsoft.UI.Colors.Gray); ds.DrawImage(rw.Sharp!); }
+            var still = G.Sprite(G.C.CreateSurfaceBrush(ws), relative: false); still.Size = new System.Numerics.Vector2(CsW, CsH); rw.Back.Children.InsertAtTop(still);
+            HdScroll(hd, 200, true); await Task.Delay(900);
+            await Still("full"); foreach (var x in all) LgUseLite(x.Value.Live!, true); await Task.Delay(200); await Still("lite"); foreach (var x in all) LgUseLite(x.Value.Live!, false);
+            HdNoCull = false;
             rec.StopCount();
         }
         catch (Exception ex) { Log.Error("fpsab", ex); }

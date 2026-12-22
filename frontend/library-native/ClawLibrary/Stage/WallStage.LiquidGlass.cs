@@ -353,7 +353,7 @@ public sealed partial class WallStage
                 g.Video.StartAnimation("Opacity", opv);
             }
         }
-        catch (Exception ex) { Log.Warn($"liquid glass: {ex.Message}"); if (g != null) { g.Wall.IsVisible = false; g.Video.IsVisible = false; if (g.Live != null) g.Live.Root.IsVisible = false; } }
+        catch (Exception ex) { Log.Warn($"liquid glass: {ex.Message}"); if (g != null) { g.Wall.IsVisible = false; g.Video.IsVisible = false; if (g.Live != null) g.Live.Visible = false; } }
     }
 
     /// <summary>旧的玻璃底图盖在新的上面（动图层下面），和背景同一条曲线淡出，淡完拆掉。</summary>

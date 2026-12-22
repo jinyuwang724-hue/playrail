@@ -30,7 +30,20 @@ public sealed partial class WallStage
     private sealed class GlassLive
     {
         public required ContainerVisual Root;
-        public required LayerVisual Layer;
+        /// <summary>装「中间那张 + 环」的容器：单独一层时是带效果的 LayerVisual；进图集时是图集里的一格。</summary>
+        public required ContainerVisual Layer;
+        /// <summary>进图集时（LgAtlasOn）：面板位置上取图集那一格的精灵，和在图集里的位置 / 缩放。</summary>
+        public GlassAtlas? Atlas;
+        public SpriteVisual? Show;
+        /// <summary>不带变换的取画面刷子，整块玻璃的环和中间那张共用一个（LgShareBrush）。</summary>
+        public CompositionSurfaceBrush? Plain;
+        /// <summary>大面板的两套环：完整的，和滑动时用的（LgMoving）。</summary>
+        public ContainerVisual? Full, Lite;
+        public bool LiteNow;
+        public Vector2 AtlasAt, AtlasCell;
+        public float AtlasScale = 1;
+        /// <summary>显示 / 藏起来；图集里的那一格跟着，藏着的不画。</summary>
+        public bool Visible { get => Root.IsVisible; set { Root.IsVisible = value; if (Atlas != null) Layer.IsVisible = value; } }
         public required CompositionVisualSurface Surf;
         public required SpriteVisual Tint;
         public string RingKey = "", FxKey = "", SrcKey = "";
@@ -114,16 +127,19 @@ public sealed partial class WallStage
         float xb = g.ExtraBlur > 0 ? g.ExtraBlur : RwBigCap && g.Src != null && ReferenceEquals(g.Src, RwBigCapSrc) ? RwBigCapBlurDp : 0;
         float m = MathF.Ceiling(amount * (1 + 0.6f * LgDispersion) + 8 + 3 * xb * RwDp);
         var lv = g.Live;
-        if (lv != null && lv.Root.Parent != host) { LgDropLive(g); lv = null; }
+        bool atlas = LgAtlasOn && LgRgbOn && !LgSharedOn && LgDbgFx == 0 && xb <= 0 && g.Src == null;
+        if (lv != null && (lv.Root.Parent != host || (lv.Atlas != null) != atlas || (lv.Atlas != null && lv.Atlas.Rw != rw))) { LgDropLive(g); lv = null; }
         if (lv == null)
         {
             var root = G.Container(relative: false);
-            var layer = G.C.CreateLayerVisual();
+            ContainerVisual layer = atlas ? G.Container(relative: false) : G.C.CreateLayerVisual();
+            var show = atlas ? G.Sprite(null!, relative: false) : null;
             var surf = G.C.CreateVisualSurface();
             var tint = G.Sprite(G.Solid(Color.FromArgb(0, 0, 0, 0)), relative: false);
-            root.Children.InsertAtTop(layer);
+            root.Children.InsertAtTop(show ?? layer);
             root.Children.InsertAtTop(tint);
-            lv = new GlassLive { Root = root, Layer = layer, Surf = surf, Tint = tint };
+            lv = new GlassLive { Root = root, Layer = layer, Surf = surf, Tint = tint, Show = show };
+            if (atlas) { lv.Atlas = LgAtlasFor(rw); lv.Atlas.Items.Add(lv); lv.Atlas.Layer.Children.InsertAtTop(layer); }
             g.Live = lv;
             // 放在面板正下方（原来底图层的位置）
             host.Children.InsertBelow(root, panel);
@@ -137,15 +153,17 @@ public sealed partial class WallStage
 
         var size = new Vector2(p.W, p.H);
         lv.Root.Size = size; lv.Layer.Size = size; lv.Tint.Size = size;
+        if (lv.Show != null) lv.Show.Size = size;
         var clipGeo = G.C.CreateRoundedRectangleGeometry();
         clipGeo.Size = size;
         clipGeo.CornerRadius = new Vector2(p.R);
         lv.Root.Clip = LgRectClipOn ? LgRoundClip(p, 0) : G.C.CreateGeometricClip(clipGeo);
 
-        string ringKey = $"{p.W:0.#}x{p.H:0.#}r{p.R:0.#}l{mn:0.#}m{m}{(LgRgbOn ? "rgb" + LgRgbMinSide : "")}{(shared ? "s" + lv.Shared!.GetHashCode() : "")}{(LgDbgNoRings ? "nr" : "")}{(LgRingNestedOn ? "n" : LgRingMaskOn ? "k" : "c")}{(LgRingFusedOn ? "f" : "")}{(LgRingT2DOn ? "t" : "")}{(LgSmallT2DOn ? "o" : "")}{(LgPairOn ? "2" : "")}{(LgCenterPlainOn ? "p" : "")}{(LgRingStripsOn ? "s" : "")}";
+        string ringKey = $"{p.W:0.#}x{p.H:0.#}r{p.R:0.#}l{mn:0.#}m{m}{(LgRgbOn ? "rgb" + LgRgbMinSide : "")}{(shared ? "s" + lv.Shared!.GetHashCode() : "")}{(LgDbgNoRings ? "nr" : "")}{(LgRingNestedOn ? "n" : LgRingMaskOn ? "k" : "c")}{(LgRingFusedOn ? "f" : "")}{(LgRingT2DOn ? "t" : "")}{(LgSmallT2DOn ? "o" : "")}{(LgShareBrush ? "h" : "")}M{LgRingMax}/{(LgMoveLiteOn ? LgMoveRings : 0)}{(LgPairOn ? "2" : "")}{(LgCenterPlainOn ? "p" : "")}{(LgRingStripsOn ? "s" : "")}";
         if (lv.RingKey != ringKey)
         {
             lv.RingKey = ringKey;
+            lv.Full = lv.Lite = null;
             foreach (var old in lv.Layer.Children.ToList()) { lv.Layer.Children.Remove(old); LgDisposeTree(old); } foreach (var x in lv.Extra) x.Dispose(); lv.Extra.Clear();
             {
                 if (LgRgbOn) try { LgRingsRgb(lv, p, m, lensH, amount, MathF.Min(p.W, p.H) >= LgRgbMinSide, g.Raster > 0 ? g.Raster : 1); }
@@ -162,8 +180,9 @@ public sealed partial class WallStage
         // 模糊 + 饱和 / 压黑：按面板背后的亮度、彩度（量化一下，工厂按键复用）
         float lq = MathF.Round(g.Lum * 40) / 40, cq = MathF.Round(g.Chroma * 40) / 40;
         string fxKey = $"{lq:0.###}|{cq:0.###}|{LgDbgFx}|{xb:0.#}";
-        if (LgDbgFx == 2) { lv.FxKey = fxKey; lv.Layer.Effect = null; }
-        else if (lv.FxKey != fxKey || lv.Layer.Effect == null)
+        if (lv.Layer is not LayerVisual own) LgAtlasSync(lv, lq, cq);
+        else if (LgDbgFx == 2) { lv.FxKey = fxKey; own.Effect = null; }
+        else if (lv.FxKey != fxKey || own.Effect == null)
         {
             lv.FxKey = fxKey;
             if (!_lgFx.TryGetValue(fxKey, out var f))
@@ -177,7 +196,7 @@ public sealed partial class WallStage
                 f = xb > 0 && LgDbgFx == 0 ? G.C.CreateEffectFactory(fx, new[] { "Blur.BlurAmount" }) : G.C.CreateEffectFactory(fx);
                 _lgFx[fxKey] = f;
             }
-            lv.Layer.Effect = f.CreateBrush();
+            own.Effect = f.CreateBrush();
         }
         lv.BlurBasePx = xb > 0 ? MathF.Max(0.01f, LgAdapt(lq).BlurDp * RwDp) : 0;
         lv.BlurFullPx = xb > 0 ? MathF.Max(0.01f, (LgAdapt(lq).BlurDp + xb) * RwDp) : 0;
@@ -196,7 +215,7 @@ public sealed partial class WallStage
         op.SetReferenceParameter("s", panel);
         lv.Root.StartAnimation("Opacity", op);
         LgBindSource(lv, panel, host, src, new Vector2(d.X, d.Y) - new Vector2(m));
-        lv.Root.IsVisible = true;
+        lv.Visible = true;
     }
 
     /// <summary>
@@ -327,11 +346,11 @@ public sealed partial class WallStage
     internal static bool LgRingNestedOn = false;   // 实测比遮罩慢（55 vs 60 帧），留作对比
     private readonly Dictionary<string, LgRingSet> _lgRingSets = new();
 
-    private void LgRingsRgb(GlassLive lv, (float X, float Y, float W, float H, float R, int Kind) p, float m, float lensH, float amount, bool rgb, float R)
+    private void LgRingsRgb(GlassLive lv, (float X, float Y, float W, float H, float R, int Kind) p, float m, float lensH, float amount, bool rgb, float R, bool lite = false)
     {
         var hs = new Vector2(p.W / 2, p.H / 2);
         float r = MathF.Min(p.R, MathF.Min(hs.X, hs.Y)), grR = LgGradRadius(p.R, hs);
-        int n = Math.Clamp((int)MathF.Ceiling(lensH / 3) + 4, 5, 12);   // 环数（深度按平方分布）
+        int n = Math.Clamp((int)MathF.Ceiling(lensH / 3) + 4, 5, lite ? LgMoveRings : LgRingMax);   // 环数（深度按平方分布）
         var size = new Vector2(p.W, p.H);
         // 等深线上的取样点（相对中心）
         Vector2[] Contour(float t, int perCorner, float edgeStep)
@@ -402,7 +421,17 @@ public sealed partial class WallStage
         // 小面板（短边 < LgRgbMinSide）色散只有一两个像素，只画一套（绿通道那套位移，直接画在玻璃层里），省掉三次屏外取画面
         if (rgb && LgRingT2DOn && LgRingMaskOn && !LgRingNestedOn && lv.Shared == null)
         {
-            try { LgRingsT2D(lv, set, n, size, m, p.R); return; }
+            try
+            {
+                var box = G.Container(relative: false);
+                box.Size = size;
+                LgRingsT2D(lv, set, n, size, m, p.R, box, center: !lite);
+                lv.Layer.Children.InsertAtTop(box);
+                if (lite) { lv.Lite = box; return; }
+                lv.Full = box;
+                if (LgMoveLiteOn && n > LgMoveRings) { LgRingsRgb(lv, p, m, lensH, amount, rgb, R, lite: true); LgUseLite(lv, lv.LiteNow); }
+                return;
+            }
             catch (Exception ex)
             {
                 Log.Warn($"liquid glass t2d rings: {ex.Message}");
@@ -555,8 +584,9 @@ public sealed partial class WallStage
     /// 一圈只落在面板边上那一条（加四角的圆角那块）：拆成上 / 下 / 左 / 右四条精灵，各自只盖这一圈可能出现的范围（外沿 t0 到 max(内沿, 圆角)，各多留 2 px 给抗锯齿），
     /// 刷子的变换跟着精灵的位置平移——每个像素算出来的值和整块画一样，只是不再算遮罩为 0 的地方。
     /// </summary>
-    internal static bool LgRingStripsOn = true;
-    private void LgRingsT2D(GlassLive lv, LgRingSet set, int n, Vector2 size, float m, float pr)
+    // 12-22：进图集以后反过来，精灵少的快（首页停着：四条 108、整块 120 帧，GPU 有余量）
+    internal static bool LgRingStripsOn = false;
+    private void LgRingsT2D(GlassLive lv, LgRingSet set, int n, Vector2 size, float m, float pr, ContainerVisual box, bool center)
     {
         if (_lgRingT2DFx == null)
         {
@@ -570,8 +600,8 @@ public sealed partial class WallStage
             var rgbFx = new ArithmeticCompositeEffect { Source1 = rg, Source2 = Keep(2, T("b")), MultiplyAmount = 0, Source1Amount = 1, Source2Amount = 1, Offset = 0, ClampOutput = true };
             _lgRingT2DFx = G.C.CreateEffectFactory(new AlphaMaskEffect { Source = rgbFx, AlphaMask = T("m") }, new[] { "tr.TransformMatrix", "tg.TransformMatrix", "tb.TransformMatrix", "tm.TransformMatrix" });
         }
-        LgCenter(lv, size, m);
         string[] names = { "r", "g", "b" };
+        if (center) LgCenter(lv, size, m);
         for (int i = 0; i < n && !LgDbgNoRings; i++)
         {
             if (set.M[0, i] == null || set.M[1, i] == null || set.M[2, i] == null) continue;
@@ -584,9 +614,7 @@ public sealed partial class WallStage
                 var eb = _lgRingT2DFx.CreateBrush();
                 for (int ch = 0; ch < 3; ch++)
                 {
-                    var sb = G.C.CreateSurfaceBrush(lv.Surf);
-                    sb.Stretch = CompositionStretch.None; sb.HorizontalAlignmentRatio = 0; sb.VerticalAlignmentRatio = 0;
-                    eb.SetSourceParameter(names[ch], sb);
+                    eb.SetSourceParameter(names[ch], LgPlain(lv));
                     eb.Properties.InsertMatrix3x2($"t{names[ch]}.TransformMatrix", set.M[ch, i]!.Value * o);
                 }
                 var mb = G.C.CreateSurfaceBrush(mk);
@@ -596,7 +624,7 @@ public sealed partial class WallStage
                 var s = G.Sprite(eb, relative: false);
                 s.Offset = new Vector3(x, y, 0);
                 s.Size = new Vector2(w, h);
-                lv.Layer.Children.InsertAtTop(s);
+                box.Children.InsertAtTop(s);
             }
             float W = size.X, H = size.Y, rc = MathF.Min(pr, MathF.Min(W, H) / 2);
             float a0 = MathF.Max(0, MathF.Floor(set.T0[i] - 2)), e1 = MathF.Ceiling(MathF.Max(set.TI[i], rc) + 2), xi = MathF.Ceiling(set.TI[i] + 2);
@@ -618,14 +646,53 @@ public sealed partial class WallStage
     internal static bool LgPairOn = true, LgRectClipOn = true, LgCenterPlainOn = true;
     private CompositionEffectFactory? _lgRingPairFx;
 
+    /// <summary>
+    /// 12-22：往下滑时 9–11 块大玻璃一起动，每块 12 圈，合成器一帧要 7–8 ms，只有 73–82 帧；6 圈时 113–118 帧。
+    /// 停着的画面不能减，所以每块大玻璃备两套环：平时显完整的那套，整页在滑的那零点几秒换成 LgMoveRings 圈，一停就换回来（LgMoving）。
+    /// </summary>
+    internal static int LgRingMax = 12, LgMoveRings = 6;
+    internal static bool LgMoveLiteOn = true;
+
+    private readonly Dictionary<RwChrome, int> _lgMoveGen = new();
+    /// <summary>这一页的玻璃接下来 ms 毫秒在滑（负数 = 手指拖着，等下一次调用再收）。</summary>
+    private void LgMoving(RwChrome rw, double ms)
+    {
+        if (!LgMoveLiteOn) return;
+        foreach (var k in _lgMoveGen.Keys.Where(k => k.Disposed).ToList()) _lgMoveGen.Remove(k);
+        int gen = _lgMoveGen[rw] = _lgMoveGen.GetValueOrDefault(rw) + 1;
+        if (ms == 0) { Set(false); return; }
+        Set(true);
+        if (ms > 0) After(ms + 20, () => { if (!rw.Disposed && _lgMoveGen.GetValueOrDefault(rw) == gen) Set(false); });
+        void Set(bool lite)
+        {
+            foreach (var g in _glass.Values)
+                if (ReferenceEquals(g.Rw, rw) && g.Live is { } lv) LgUseLite(lv, lite);
+        }
+    }
+
+    private static void LgUseLite(GlassLive lv, bool lite)
+    {
+        lv.LiteNow = lite;
+        if (lv.Full == null || lv.Lite == null) return;
+        try { lv.Lite.IsVisible = lite; lv.Full.IsVisible = !lite; } catch (ObjectDisposedException) { }
+    }
+    internal static bool LgShareBrush = true;
+    private CompositionSurfaceBrush LgPlain(GlassLive lv)
+    {
+        if (LgShareBrush && lv.Plain != null) return lv.Plain;
+        var b = G.C.CreateSurfaceBrush(lv.Surf);
+        b.Stretch = CompositionStretch.None; b.HorizontalAlignmentRatio = 0; b.VerticalAlignmentRatio = 0;
+        if (LgShareBrush) lv.Plain = b;
+        return b;
+    }
+
     /// <summary>中间不偏移的那一整张：取画面区域比面板四周各多 m，精灵往外摆 m 就正好对上，刷子不用变换（多出来的被玻璃层裁掉）。</summary>
     private void LgCenter(GlassLive lv, Vector2 size, float m)
     {
         SpriteVisual c;
         if (LgCenterPlainOn && lv.Shared == null)
         {
-            var b = G.C.CreateSurfaceBrush(lv.Surf);
-            b.Stretch = CompositionStretch.None; b.HorizontalAlignmentRatio = 0; b.VerticalAlignmentRatio = 0;
+            var b = LgPlain(lv);
             c = G.Sprite(b, relative: false);
             c.Offset = new Vector3(-m, -m, 0);
             c.Size = size + new Vector2(2 * m);
@@ -663,7 +730,7 @@ public sealed partial class WallStage
                 void Bind(string img, string mask, int i)
                 {
                     var mk = set.Mask[i];
-                    eb.SetSourceParameter(img, Plain(lv.Surf));
+                    eb.SetSourceParameter(img, LgPlain(lv));
                     eb.SetSourceParameter(mask, Plain(mk));
                     eb.Properties.InsertMatrix3x2($"t{img}.TransformMatrix", set.M[1, i]!.Value);
                     eb.Properties.InsertMatrix3x2($"t{mask}.TransformMatrix", Matrix3x2.CreateScale(size.X / (float)mk.Size.Width, size.Y / (float)mk.Size.Height));
@@ -681,7 +748,7 @@ public sealed partial class WallStage
             if (set.M[1, i] is not { } M) return;
             var mk = set.Mask[i];
             var eb = _lgRingOneFx.CreateBrush();
-            eb.SetSourceParameter("g", Plain(lv.Surf));
+            eb.SetSourceParameter("g", LgPlain(lv));
             eb.SetSourceParameter("m", Plain(mk));
             eb.Properties.InsertMatrix3x2("tg.TransformMatrix", M);
             eb.Properties.InsertMatrix3x2("tm.TransformMatrix", Matrix3x2.CreateScale(size.X / (float)mk.Size.Width, size.Y / (float)mk.Size.Height));
@@ -745,10 +812,13 @@ public sealed partial class WallStage
         {
             (lv.Root.Parent as ContainerVisual)?.Children.Remove(lv.Root);
             foreach (var v in lv.Layer.Children.ToList()) LgDisposeTree(v);
-            lv.Layer.Effect?.Dispose();
+            LgAtlasLeave(lv);
+            lv.Show?.Brush?.Dispose();
+            (lv.Layer as LayerVisual)?.Effect?.Dispose();
             foreach (var x in lv.Extra) x.Dispose();
-            lv.Pos?.Dispose();
+            lv.Pos?.Dispose(); lv.Plain?.Dispose();
             lv.Surf.Dispose();
+            lv.Layer.Dispose();
             lv.Root.Dispose();
         }
         catch (ObjectDisposedException) { }
