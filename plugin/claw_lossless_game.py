@@ -21,6 +21,7 @@ import ntpath
 import os
 from pathlib import Path
 import re
+import time
 
 from claw_upscale import insert as pad
 
@@ -236,14 +237,53 @@ async def hotkey_set(service, module, text):
     if modifiers == "None" and not ALONE.fullmatch(key):
         raise ValueError("这个键要配 Ctrl、Alt、Shift 或 Win")
     async with service._lossless_lock:
-        editor = await asyncio.to_thread(service._lossless_editor.read)
-        if module._lossless_module.parse_hotkey(editor["globalValues"]["Hotkey"]) != (key, modifiers):
-            result = await service._save_lossless_settings(
-                {"revision": editor["revision"], "globalValues": {"Hotkey": text}, "profiles": [], "remove": []})
+        for attempt in range(3):
+            editor = await asyncio.to_thread(service._lossless_editor.read)
+            if module._lossless_module.parse_hotkey(editor["globalValues"]["Hotkey"]) == (key, modifiers):
+                break
+            try:
+                result = await service._save_lossless_settings(
+                    {"revision": editor["revision"], "globalValues": {"Hotkey": text}, "profiles": [], "remove": []})
+            except ValueError as error:      # LS rewrote its file in between
+                if "已在别处修改" not in str(error) or attempt == 2:
+                    raise
+                await asyncio.sleep(.05)
+                continue
             if result.get("warning"):
                 raise RuntimeError(result["warning"])
+            break
     await sync(service, module)
     return {"hotkey": (await asyncio.to_thread(_hotkey, service, module))[0]}
+
+
+# ---- LS rewrites Settings.xml while it starts: don't read half a file, don't kill it half way ---
+
+SETTLE = 2.0
+
+
+async def settle(service):
+    """Before LS is stopped again: it has been up for SETTLE seconds and is not writing its file."""
+    until = time.monotonic() + 5
+    while time.monotonic() < until:
+        try:
+            quiet = time.time() - service._lossless_editor.path.stat().st_mtime
+        except OSError:
+            quiet = SETTLE
+        if time.monotonic() - getattr(service, "_lossless_saved", -SETTLE) >= SETTLE and not 0 <= quiet < .5:
+            return
+        await asyncio.sleep(.1)
+
+
+def patient(load):
+    def _load(self):
+        for attempt in range(20):
+            try:
+                return load(self)
+            except (ValueError, PermissionError) as error:
+                if attempt == 19 or isinstance(error, ValueError) and "无法读取" not in str(error):
+                    raise
+                time.sleep(.1)
+    return _load
 
 
 # ---- launch: LS has to be running for its hotkey (and its own auto scaling) to work -------------
@@ -281,6 +321,9 @@ def hook(service_module, methods, logging):
         save_original = Service._save_lossless_settings
         launch_original = Controller.launch
 
+        Editor = service_module._lossless_module.SettingsEditor
+        Editor._load = patient(Editor._load)
+
         async def game_settings_get(self, item):
             result = await get_original(self, item)
             ls = result.get("lossless") or {}
@@ -293,7 +336,9 @@ def hook(service_module, methods, logging):
             return result
 
         async def _save_lossless_settings(self, value, start_if_stopped=False):
+            await settle(self)
             result = await save_original(self, value, start_if_stopped)
+            self._lossless_saved = time.monotonic()
             if "Hotkey" in (value.get("globalValues") or {}):
                 try:
                     await sync(self, service_module)

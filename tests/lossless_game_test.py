@@ -50,7 +50,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         cls = type("S", (Service,), {})
         self.methods = set()
         self.module = NS(Service=cls, _lossless_module=NS(hotkey_text=ls.hotkey_text, parse_hotkey=ls.parse_hotkey,
-                         LaunchController=type("C", (ls.LaunchController,), {})))
+                         SettingsEditor=ls.SettingsEditor, LaunchController=type("C", (ls.LaunchController,), {})))
         import logging
         lg.hook(self.module, self.methods, logging)
         self.s = cls(self.tmp.name)
@@ -97,6 +97,15 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         await self.s.lossless_pad(GAME, {"source": "M1"})
         await self.s.lossless_pad(GAME, None)
         self.assertEqual(list(self.s._input.layouts.get("Game.exe")["buttons"]), ["M2"])
+
+    async def test_half_written_file(self):
+        import threading, time
+        path = self.s._lossless_editor.path; whole = path.read_bytes()
+        path.write_bytes(whole[:200]); threading.Timer(.4, path.write_bytes, [whole]).start()
+        self.assertEqual((await self.s.lossless_hotkey("Alt+F2"))["hotkey"], "Alt+F2")
+        t = time.monotonic()
+        await self.s.lossless_hotkey("Alt+F3")
+        self.assertGreater(time.monotonic() - t, 1.8)     # LS just restarted: not killed straight away
 
     async def test_launch_starts_app(self):
         started = []
